@@ -53,6 +53,8 @@ func (c *Client) ManifestCreateURL(account, state string, org bool) (string, err
 	return relativeEndpoint(c.webURL, path+"?"+url.Values{"state": {state}}.Encode())
 }
 
+// ConvertManifest consumes the one-time code. Save the returned credentials
+// before validating the remaining App metadata with ValidateManifestResult.
 func (c *Client) ConvertManifest(ctx context.Context, code string) (ManifestResult, error) {
 	if strings.TrimSpace(code) == "" || code == "." || code == ".." {
 		return ManifestResult{}, errors.New("github: manifest conversion code is missing or invalid")
@@ -98,17 +100,24 @@ func (c *Client) ConvertManifest(ctx context.Context, code string) (ManifestResu
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return ManifestResult{}, errors.New("github: could not decode manifest conversion response")
 	}
-	if payload.ID <= 0 || !manifestSlugPattern.MatchString(payload.Slug) || strings.TrimSpace(payload.Owner.Login) == "" ||
-		strings.TrimSpace(payload.ClientID) == "" || strings.TrimSpace(payload.ClientSecret) == "" ||
+	// Only accept safe credential filenames and complete secrets here.
+	if !manifestSlugPattern.MatchString(payload.Slug) || strings.TrimSpace(payload.ClientSecret) == "" ||
 		strings.TrimSpace(payload.WebhookSecret) == "" || strings.TrimSpace(payload.PEM) == "" {
-		return ManifestResult{}, errors.New("github: invalid or incomplete manifest conversion response")
-	}
-	appURL, err := relativeEndpoint(c.webURL, "/apps/"+payload.Slug)
-	if err != nil || strings.TrimSuffix(payload.HTMLURL, "/") != appURL {
-		return ManifestResult{}, errors.New("github: invalid app URL in manifest conversion response")
+		return ManifestResult{}, errors.New("github: invalid or incomplete manifest credentials")
 	}
 	return ManifestResult{
 		ID: payload.ID, Slug: payload.Slug, ClientID: payload.ClientID, ClientSecret: payload.ClientSecret,
-		WebhookSecret: payload.WebhookSecret, PEM: payload.PEM, HTMLURL: appURL, Owner: payload.Owner.Login,
+		WebhookSecret: payload.WebhookSecret, PEM: payload.PEM, HTMLURL: strings.TrimSuffix(payload.HTMLURL, "/"), Owner: payload.Owner.Login,
 	}, nil
+}
+
+func (c *Client) ValidateManifestResult(result ManifestResult) error {
+	if result.ID <= 0 || strings.TrimSpace(result.Owner) == "" || strings.TrimSpace(result.ClientID) == "" {
+		return errors.New("github: invalid or incomplete manifest conversion response")
+	}
+	appURL, err := relativeEndpoint(c.webURL, "/apps/"+result.Slug)
+	if err != nil || result.HTMLURL != appURL {
+		return errors.New("github: invalid app URL in manifest conversion response")
+	}
+	return nil
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -92,5 +93,43 @@ func TestCommandReloadsOnlyAfterChange(t *testing.T) {
 	}
 	if reloads != 1 {
 		t.Fatalf("reloads = %d, want 1", reloads)
+	}
+}
+
+func TestCommandRestoresSnippetOnReloadFailure(t *testing.T) {
+	for _, state := range []string{"missing", "existing", "empty"} {
+		t.Run(state, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "hooks.caddy")
+			old := ""
+			if state == "existing" {
+				old = "previous contents\n"
+			}
+			if state != "missing" {
+				if err := os.WriteFile(path, []byte(old), 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			failure := errors.New("reload failed")
+			calls := 0
+			useCaddyIPsTestCommand(t, `{"hooks":["192.0.2.0/24"]}`, func(context.Context, []string) error {
+				calls++
+				if calls == 1 {
+					return failure
+				}
+				return nil
+			})
+			args := []string{"-out", path, "-api", "https://api.example", "-reload", "reload-test"}
+			runCommand := func() error { return commands["caddy-ips"](t.Context(), args, io.Discard, io.Discard) }
+			if err := runCommand(); !errors.Is(err, failure) {
+				t.Errorf("lost reload error: %v", err)
+			}
+			data, err := os.ReadFile(path)
+			if state == "missing" && !os.IsNotExist(err) || state != "missing" && (err != nil || string(data) != old) {
+				t.Errorf("previous state not restored: %q %v", data, err)
+			}
+			if err := runCommand(); err != nil || calls != 2 {
+				t.Errorf("retry: %d reloads, %v", calls, err)
+			}
+		})
 	}
 }

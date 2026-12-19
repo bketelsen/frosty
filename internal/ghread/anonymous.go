@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bketelsen/frosty/internal/github"
 	"github.com/bketelsen/frosty/internal/redact"
 )
 
@@ -18,7 +19,7 @@ type Anonymous struct {
 	HTTP              *http.Client
 }
 
-func (a Anonymous) get(ctx context.Context, repo, path string, q url.Values, redirect bool) (*http.Response, error) {
+func (a Anonymous) get(ctx context.Context, repo, path string, q url.Values, redirect bool, token github.Token) (*http.Response, error) {
 	repo, err := ValidRepo(repo)
 	if err != nil {
 		return nil, err
@@ -32,6 +33,9 @@ func (a Anonymous) get(ctx context.Context, repo, path string, q url.Values, red
 		return nil, errors.New("invalid GitHub request")
 	}
 	req.URL.RawQuery = q.Encode()
+	if token.Value != "" {
+		req.Header.Set("Authorization", "Bearer "+token.Value)
+	}
 	if a.UserAgent != "" {
 		req.Header.Set("User-Agent", a.UserAgent)
 	}
@@ -59,7 +63,11 @@ func (a Anonymous) get(ctx context.Context, repo, path string, q url.Values, red
 }
 
 func (a Anonymous) JSON(ctx context.Context, repo, path string, q url.Values, out any) (bool, error) {
-	resp, err := a.get(ctx, repo, path, q, false)
+	return a.json(ctx, repo, path, q, out, github.Token{})
+}
+
+func (a Anonymous) json(ctx context.Context, repo, path string, q url.Values, out any, token github.Token) (bool, error) {
+	resp, err := a.get(ctx, repo, path, q, false, token)
 	if err != nil {
 		return false, err
 	}
@@ -79,7 +87,11 @@ func (a Anonymous) JSON(ctx context.Context, repo, path string, q url.Values, ou
 }
 
 func (a Anonymous) Text(ctx context.Context, repo, path string) (string, error) {
-	resp, err := a.get(ctx, repo, path, nil, true)
+	return a.text(ctx, repo, path, github.Token{})
+}
+
+func (a Anonymous) text(ctx context.Context, repo, path string, token github.Token) (string, error) {
+	resp, err := a.get(ctx, repo, path, nil, true, token)
 	if err != nil {
 		return "", err
 	}

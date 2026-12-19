@@ -72,9 +72,22 @@ func FetchWithUserAgent(ctx context.Context, apiURL string, hc *http.Client, use
 		if err != nil {
 			return nil, fmt.Errorf("invalid prefix at GitHub /meta hooks index %d", i)
 		}
+		if err := validatePrefix(prefix); err != nil {
+			return nil, err
+		}
 		prefixes = append(prefixes, prefix)
 	}
 	return prefixes, nil
+}
+
+func validatePrefix(prefix netip.Prefix) error {
+	if !prefix.IsValid() {
+		return errors.New("invalid webhook prefix")
+	}
+	if (prefix.Addr().Is4() && prefix.Bits() < 12) || (prefix.Addr().Is6() && prefix.Bits() < 24) {
+		return fmt.Errorf("webhook prefix %s is too broad", prefix)
+	}
+	return nil
 }
 
 // Render builds a Caddy snippet with a sorted webhook source matcher.
@@ -97,8 +110,8 @@ func Render(prefixes []netip.Prefix, matcher string) ([]byte, error) {
 		`)
 	snippet.WriteString(matcher)
 	for _, prefix := range sorted {
-		if !prefix.IsValid() {
-			return nil, errors.New("cannot render an invalid prefix")
+		if err := validatePrefix(prefix); err != nil {
+			return nil, err
 		}
 		snippet.WriteByte(' ')
 		snippet.WriteString(prefix.String())
@@ -109,31 +122,51 @@ func Render(prefixes []netip.Prefix, matcher string) ([]byte, error) {
 
 // WriteIfChanged atomically replaces path when its content differs.
 func WriteIfChanged(path string, content []byte) (changed bool, err error) {
+	restore, err := ReplaceIfChanged(path, content)
+	return restore != nil, err
+}
+
+// ReplaceIfChanged returns a rollback function on replacement, or nil if
+// the snippet was unchanged. A failed reload can then be retried next run.
+func ReplaceIfChanged(path string, content []byte) (restore func() error, err error) {
 	existing, err := os.ReadFile(path)
-	if err == nil && bytes.Equal(existing, content) {
-		return false, nil
+	missing := errors.Is(err, os.ErrNotExist)
+	if err != nil && !missing {
+		return nil, err
 	}
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return false, err
+	if !missing && bytes.Equal(existing, content) {
+		return nil, nil
 	}
+	if err := writeAtomic(path, content); err != nil {
+		return nil, err
+	}
+	return func() error {
+		if missing {
+			return os.Remove(path)
+		}
+		return writeAtomic(path, existing)
+	}, nil
+}
+
+func writeAtomic(path string, content []byte) error {
 	file, err := os.CreateTemp(filepath.Dir(path), ".frosty-caddy-ips-*")
 	if err != nil {
-		return false, err
+		return err
 	}
 	defer os.Remove(file.Name())
 	defer file.Close()
 
 	if _, err := file.Write(content); err != nil {
-		return false, err
+		return err
 	}
 	if err := file.Chmod(0644); err != nil {
-		return false, err
+		return err
 	}
 	if err := file.Close(); err != nil {
-		return false, err
+		return err
 	}
 	if err := os.Rename(file.Name(), path); err != nil {
-		return false, err
+		return err
 	}
-	return true, nil
+	return nil
 }

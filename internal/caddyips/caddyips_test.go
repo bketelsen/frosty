@@ -113,3 +113,24 @@ func TestWriteIfChanged(t *testing.T) {
 		t.Fatalf("mode = %o, want 644", info.Mode().Perm())
 	}
 }
+
+func TestHookPrefixLimits(t *testing.T) {
+	for _, tc := range []struct {
+		prefix string
+		ok     bool
+	}{
+		{"0.0.0.0/0", false}, {"10.0.0.0/11", false}, {"10.0.0.0/12", true},
+		{"::/0", false}, {"2001::/23", false}, {"2001::/24", true},
+	} {
+		t.Run(tc.prefix, func(t *testing.T) {
+			hc := metaClient(t, `{"hooks":["192.0.2.0/24","`+tc.prefix+`"]}`, 200)
+			_, fetchErr := Fetch(t.Context(), "https://api.example", hc)
+			_, renderErr := Render([]netip.Prefix{netip.MustParsePrefix(tc.prefix)}, "remote_ip")
+			for op, err := range map[string]error{"fetch": fetchErr, "render": renderErr} {
+				if (err == nil) != tc.ok || err != nil && !strings.Contains(err.Error(), tc.prefix) {
+					t.Errorf("%s: unexpected error %v", op, err)
+				}
+			}
+		})
+	}
+}

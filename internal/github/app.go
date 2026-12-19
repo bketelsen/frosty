@@ -6,7 +6,9 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/bketelsen/frosty/internal/config"
@@ -32,9 +34,9 @@ func NewApp(name, account, clientID string, appID int64, key *rsa.PrivateKey, cl
 func LoadApps(apps []config.App) ([]*App, error) {
 	loaded := make([]*App, 0, len(apps))
 	for _, app := range apps {
-		keyPEM, err := config.ReadSecret(app.PrivateKeyFile)
+		keyPEM, err := readPrivateKey(app.PrivateKeyFile)
 		if err != nil {
-			return nil, fmt.Errorf("github: app %q: could not read private_key_file", app.Name)
+			return nil, fmt.Errorf("github: app %q: private_key_file: %w", app.Name, err)
 		}
 		key, err := parseRSAKey(keyPEM)
 		if err != nil {
@@ -47,6 +49,26 @@ func LoadApps(apps []config.App) ([]*App, error) {
 		loaded = append(loaded, NewApp(app.Name, app.Account, app.ClientID, app.AppID, key, secret))
 	}
 	return loaded, nil
+}
+
+func readPrivateKey(name string) (string, error) {
+	f, err := config.OpenSecret(name)
+	if err != nil {
+		return "", errors.New("could not open private key")
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return "", errors.New("could not stat private key")
+	}
+	if info.Mode()&0077 != 0 {
+		return "", fmt.Errorf("%q must have mode 0600", f.Name())
+	}
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return "", errors.New("could not read private key")
+	}
+	return strings.TrimSpace(string(data)), nil
 }
 
 func parseRSAKey(value string) (*rsa.PrivateKey, error) {

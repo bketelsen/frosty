@@ -12,13 +12,19 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/bketelsen/frosty/internal/config"
+	"github.com/bketelsen/frosty/internal/ghread"
 	"github.com/bketelsen/frosty/internal/github"
+	"github.com/bketelsen/frosty/internal/store"
 	"github.com/bketelsen/frosty/internal/tsauth"
+	"github.com/bketelsen/frosty/internal/webhook"
 )
 
 type peers map[string]tsauth.Identity
@@ -211,4 +217,201 @@ func TestInstallationSyncLogsAppAndStatus(t *testing.T) {
 	if !strings.Contains(out.String(), "fixture-app") || !strings.Contains(out.String(), "403") || strings.Contains(out.String(), "external-marker") {
 		t.Fatal("expected only sanitized app and HTTP status context")
 	}
+}
+
+func TestServeMemoryReaders(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := github.NewApp("fixture", "a", "client", 1, key, "")
+	for _, configured := range []bool{false, true} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/repos/a/b/installation":
+				fmt.Fprint(w, `{"id":42}`)
+			case "/app/installations/42/access_tokens":
+				fmt.Fprint(w, `{"token":"fixture","expires_at":"2099-01-01T00:00:00Z"}`)
+			default:
+				want := ""
+				if configured {
+					want = "Bearer fixture"
+				}
+				if r.Header.Get("Authorization") != want {
+					t.Error("incorrect reader authorization", configured)
+				}
+				fmt.Fprint(w, `{"n":1}`)
+			}
+		}))
+		defer srv.Close()
+		var client *github.Client
+		if configured {
+			client = github.NewClient([]*github.App{app}, github.Options{APIURL: srv.URL})
+		}
+		col, api := newMemoryAPI(nil, client, srv.URL, slog.Default())
+		_, isApp := col.Reader.(ghread.App)
+		if isApp != configured {
+			t.Errorf("collector reader = %T, configured = %t", col.Reader, configured)
+		}
+		if _, _, err := api.Evidence(t.Context(), "a/b", "/issues", nil); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+func TestNoticeRefresh(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		st, err := store.Open(ctx, filepath.Join(t.TempDir(), "test.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer st.Close()
+		for _, repo := range []string{"a/one", "a/two", "a/paused"} {
+			enabled := repo != "a/paused"
+			if _, err := st.SaveWatch(ctx, store.WatchInput{Repo: repo, Enabled: &enabled}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		calls := make(chan string, 20)
+		block := make(chan struct{})
+		h := &noticeHandler{st: st, syncRequests: make(installationSync, 1), log: slog.Default(),
+			refresh: func(ctx context.Context, repo string) (store.Snapshot, error) {
+				calls <- repo
+				if repo == "a/two" {
+					<-block
+				}
+				return store.Snapshot{}, nil
+			}}
+		send := func(event, repo, want string) {
+			t.Helper()
+			h.HandleNotice(ctx, webhook.Notice{Event: event, Repo: repo})
+			synctest.Wait()
+			got := ""
+			select {
+			case got = <-calls:
+			default:
+			}
+			if got != want {
+				t.Errorf("%s %s: refresh %q, want %q", event, repo, got, want)
+			}
+		}
+		for _, event := range []string{"installation", "installation_repositories"} {
+			send(event, "a/one", "")
+			select {
+			case <-h.syncRequests:
+			default:
+				t.Errorf("no sync for %s", event)
+			}
+		}
+		send("check_run", "a/one", "")
+		send("push", "a/paused", "")
+		send("issues", "a/missing", "")
+		send("push", "a/one", "a/one")
+		send("issues", "A/One", "")
+		send("pull_request", "a/two", "a/two")
+		send("issues", "a/two", "") // a/two is still refreshing
+		close(block)
+		synctest.Wait()
+		// Both repositories had notices within a minute of their first refresh,
+		// so each gets exactly one more refresh when that minute is up.
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		var later []string
+		for len(calls) > 0 {
+			later = append(later, <-calls)
+		}
+		slices.Sort(later)
+		if !slices.Equal(later, []string{"a/one", "a/two"}) {
+			t.Errorf("refreshes after the minute = %v, want [a/one a/two]", later)
+		}
+		h.wg.Wait()
+	})
+}
+
+// A notice that arrives within a minute of the last refresh must not be lost:
+// one more refresh runs when the minute is up, covering every notice since.
+func TestNoticeRefreshTrailingEdge(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		st, err := store.Open(ctx, filepath.Join(t.TempDir(), "test.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer st.Close()
+		enabled := true
+		if _, err := st.SaveWatch(ctx, store.WatchInput{Repo: "a/one", Enabled: &enabled}); err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		var mu sync.Mutex
+		var calls []time.Duration
+		got := func() []time.Duration {
+			mu.Lock()
+			defer mu.Unlock()
+			return slices.Clone(calls)
+		}
+		h := &noticeHandler{st: st, syncRequests: make(installationSync, 1), log: slog.Default(),
+			refresh: func(context.Context, string) (store.Snapshot, error) {
+				mu.Lock()
+				calls = append(calls, time.Since(start))
+				mu.Unlock()
+				return store.Snapshot{}, nil
+			}}
+		h.HandleNotice(ctx, webhook.Notice{Event: "push", Repo: "a/one"})
+		synctest.Wait()
+		time.Sleep(30 * time.Second)
+		h.HandleNotice(ctx, webhook.Notice{Event: "workflow_run", Repo: "a/one"})
+		h.HandleNotice(ctx, webhook.Notice{Event: "check_suite", Repo: "a/one"})
+		synctest.Wait()
+		if c := got(); !slices.Equal(c, []time.Duration{0}) {
+			t.Fatalf("refreshes before the minute = %v, want [0s]", c)
+		}
+		time.Sleep(30 * time.Second)
+		synctest.Wait()
+		if c := got(); !slices.Equal(c, []time.Duration{0, time.Minute}) {
+			t.Fatalf("refreshes = %v, want [0s 1m0s]", c)
+		}
+		time.Sleep(5 * time.Minute)
+		synctest.Wait()
+		if c := got(); len(c) != 2 {
+			t.Fatalf("refreshes without notices = %v, want two", c)
+		}
+		cancel()
+		h.wg.Wait()
+	})
+}
+
+func TestHourlyDeliveryPruning(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		st, err := store.Open(ctx, filepath.Join(t.TempDir(), "test.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer st.Close()
+		record := func(want bool) {
+			t.Helper()
+			fresh, err := st.RecordDelivery(ctx, "delivery", "push", "a/b")
+			if err != nil || fresh != want {
+				t.Fatalf("fresh=%v, want %v, err=%v", fresh, want, err)
+			}
+		}
+		record(true)
+		time.Sleep(14*24*time.Hour - time.Hour)
+		go pruneDeliveries(ctx, st, slog.Default())
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		record(false)
+		time.Sleep(time.Hour - time.Nanosecond)
+		synctest.Wait()
+		record(false)
+		time.Sleep(time.Nanosecond)
+		synctest.Wait()
+		record(true)
+		cancel()
+		synctest.Wait()
+	})
 }

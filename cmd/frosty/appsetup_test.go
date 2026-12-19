@@ -172,6 +172,9 @@ func TestAppSetupRefusesOverwrite(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
+			if err := os.Chmod(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
 			const original = "existing fixture"
 			protected := filepath.Join(dir, "frosty-example.webhook-secret")
 			if symlink {
@@ -195,16 +198,17 @@ func TestAppSetupRefusesOverwrite(t *testing.T) {
 				t.Fatal("existing credential was modified")
 			}
 			entries, err := os.ReadDir(dir)
-			if err != nil || len(entries) != 1 || out.Len() != 0 {
-				t.Fatal("failed setup left new credentials or configuration output")
+			if err != nil || len(entries) != 3 || out.Len() != 0 {
+				t.Fatal("expected two preserved credentials, the original file, and no configuration output")
 			}
+			checkSavedCredential(t, dir, "private-key.pem", "fixture-private-key")
+			checkSavedCredential(t, dir, "client-secret", "fixture-client-secret")
 		})
 	}
 }
 
 func TestAppSetupRejectsUnexpectedOwnerAndUnsafePaths(t *testing.T) {
 	for _, tc := range []struct{ name, owner, slug string }{
-		{"wrong owner", "another-owner", "frosty-example"},
 		{"unsafe slug", "example-owner", "../frosty-example"},
 		{"directory symlink", "example-owner", "frosty-example"},
 		{"insecure directory", "example-owner", "frosty-example"},
@@ -237,6 +241,47 @@ func TestAppSetupRejectsUnexpectedOwnerAndUnsafePaths(t *testing.T) {
 			entries, err := os.ReadDir(target)
 			if (err != nil && !os.IsNotExist(err)) || len(entries) != 0 || out.Len() != 0 {
 				t.Fatal("rejected setup left credentials or configuration output")
+			}
+		})
+	}
+}
+
+func checkSavedCredential(t *testing.T, dir, suffix, want string) {
+	t.Helper()
+	path := filepath.Join(dir, "frosty-example."+suffix)
+	info, err := os.Stat(path)
+	data, readErr := os.ReadFile(path)
+	if err != nil || readErr != nil || info.Mode().Perm() != 0600 || string(data) != want {
+		t.Errorf("missing or incorrect 0600 credential %s", suffix)
+	}
+}
+
+func TestAppSetupKeepsCredentialsOnValidationFailure(t *testing.T) {
+	for _, owner := range []string{"another-owner", ""} {
+		t.Run("owner="+owner, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "credentials")
+			var out bytes.Buffer
+			var calls atomic.Int32
+			h, done := setupAppTestHandler(t, fakeAppSetupGitHub(t, owner, "frosty-example", &calls), dir, false, &out)
+			w := sendAppSetupRequest(h, "/callback?state="+appSetupTestState+"&code="+appSetupTestCode)
+			err := appSetupTestResult(t, done)
+			if w.Code != 500 || err == nil {
+				t.Fatal("expected failed setup")
+			}
+			message := err.Error()
+			for _, want := range []string{"frosty-example", "101", "delete", "GitHub"} {
+				if !strings.Contains(message, want) {
+					t.Errorf("missing recovery guidance %q", want)
+				}
+			}
+			if out.Len() != 0 {
+				t.Error("unexpected configuration output")
+			}
+			for suffix, secret := range map[string]string{"private-key.pem": "fixture-private-key", "client-secret": "fixture-client-secret", "webhook-secret": "fixture-webhook-secret"} {
+				checkSavedCredential(t, dir, suffix, secret)
+				if strings.Contains(message+w.Body.String(), secret) {
+					t.Error("credential surfaced in error")
+				}
 			}
 		})
 	}
