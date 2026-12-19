@@ -166,3 +166,29 @@ func TestGitHubStoreNotifiesAfterWrites(t *testing.T) {
 		})
 	}
 }
+
+func TestRevocationRollsBackWithEvent(t *testing.T) {
+	ctx := t.Context()
+	s := openStore(t, filepath.Join(t.TempDir(), "test.db"))
+	if err := s.SaveGitHubUserToken(ctx, GitHubUserToken{App: "first", Login: "user", Refresh: "fixture"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, `CREATE TRIGGER fail_event BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT, 'injected'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if fresh, err := s.RevokeGitHubUserToken(ctx, "first", "retry"); err == nil || fresh {
+		t.Fatal("reported successful revocation after failed event")
+	}
+	if _, ok, err := s.GitHubUserToken(ctx, "first"); err != nil || !ok {
+		t.Fatal("lost link after failed event")
+	}
+	if _, err := s.db.ExecContext(ctx, "DROP TRIGGER fail_event"); err != nil {
+		t.Fatal(err)
+	}
+	if fresh, err := s.RevokeGitHubUserToken(ctx, "first", "retry"); err != nil || !fresh {
+		t.Fatal("failed to retry revocation")
+	}
+	if _, ok, err := s.GitHubUserToken(ctx, "first"); err != nil || ok {
+		t.Fatal("link remained after retry")
+	}
+}

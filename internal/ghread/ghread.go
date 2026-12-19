@@ -2,11 +2,10 @@ package ghread
 
 import (
 	"context"
-	"errors"
 	"net/url"
-	"regexp"
 	"strconv"
-	"strings"
+
+	"github.com/bketelsen/frosty/internal/ghrepo"
 )
 
 type Reader interface {
@@ -14,15 +13,7 @@ type Reader interface {
 	Text(ctx context.Context, repo, path string) (string, error)
 }
 
-var repoPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*/[a-z0-9_.-]{1,100}$`)
-
-func ValidRepo(repo string) (string, error) {
-	repo = strings.ToLower(repo)
-	if !repoPattern.MatchString(repo) || strings.HasSuffix(repo, "/.") || strings.HasSuffix(repo, "/..") {
-		return "", errors.New("invalid repository name")
-	}
-	return repo, nil
-}
+func ValidRepo(repo string) (string, error) { return ghrepo.Normalize(repo) }
 
 type HTTPError struct {
 	Status int

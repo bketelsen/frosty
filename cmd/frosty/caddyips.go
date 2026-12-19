@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"net/http"
 	"os/exec"
@@ -49,13 +50,16 @@ func newCaddyIPsCommand(hc *http.Client, reload func(context.Context, []string) 
 		if err != nil {
 			return err
 		}
-		changed, err := caddyips.WriteIfChanged(*out, content)
+		restore, err := caddyips.ReplaceIfChanged(*out, content)
 		if err != nil {
 			return err
 		}
-		if changed && len(reloadArgs) != 0 {
+		if restore != nil && len(reloadArgs) != 0 {
 			if err := reload(ctx, reloadArgs); err != nil {
-				return errors.New("snippet updated, but reload command failed")
+				if restoreErr := restore(); restoreErr != nil {
+					return errors.Join(err, fmt.Errorf("restore Caddy snippet: %w", restoreErr))
+				}
+				return err
 			}
 		}
 		return nil

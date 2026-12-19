@@ -19,6 +19,11 @@ type fakeUserTokenStore struct {
 	saveErr error
 }
 
+func (s *fakeUserTokenStore) RevokeGitHubUserToken(ctx context.Context, app, deliveryID string) (bool, error) {
+	delete(s.tokens, app)
+	return true, nil
+}
+
 func (s *fakeUserTokenStore) SaveGitHubUserToken(ctx context.Context, token store.GitHubUserToken) error {
 	if s.saveErr != nil {
 		return s.saveErr

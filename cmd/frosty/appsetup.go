@@ -180,14 +180,16 @@ func newAppSetupHandler(client *github.Client, opts appSetupOptions, redirectURL
 	}), done, nil
 }
 
-func completeAppSetup(ctx context.Context, client *github.Client, opts appSetupOptions, code string, stdout io.Writer) error {
+func completeAppSetup(ctx context.Context, client *github.Client, opts appSetupOptions, code string, stdout io.Writer) (err error) {
 	result, err := client.ConvertManifest(ctx, code)
 	if err != nil {
 		return err
 	}
-	if !strings.EqualFold(result.Owner, opts.account) {
-		return errors.New("GitHub App owner does not match -account")
-	}
+	defer func() {
+		if err != nil {
+			err = fmt.Errorf("%w. GitHub App %s (ID %d) was created. Check credentials in %s and delete the App on GitHub if unwanted", err, result.Slug, result.ID, opts.out)
+		}
+	}()
 	app := config.App{
 		Name: opts.name, Account: opts.account, AppID: result.ID, ClientID: result.ClientID,
 		PrivateKeyFile:    filepath.Join(opts.out, result.Slug+".private-key.pem"),
@@ -196,6 +198,12 @@ func completeAppSetup(ctx context.Context, client *github.Client, opts appSetupO
 	}
 	if err := writeAppCredentials(opts.out, app, result); err != nil {
 		return err
+	}
+	if err := client.ValidateManifestResult(result); err != nil {
+		return err
+	}
+	if !strings.EqualFold(result.Owner, opts.account) {
+		return errors.New("GitHub App owner does not match -account")
 	}
 	block := struct {
 		Apps []config.App `toml:"apps"`
@@ -220,7 +228,7 @@ func appSetupDirectoryInfo(dir string) (os.FileInfo, error) {
 	return info, nil
 }
 
-func writeAppCredentials(dir string, app config.App, result github.ManifestResult) (err error) {
+func writeAppCredentials(dir string, app config.App, result github.ManifestResult) error {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return errors.New("could not create the credential directory")
 	}
@@ -242,34 +250,34 @@ func writeAppCredentials(dir string, app config.App, result github.ManifestResul
 		{filepath.Base(app.ClientSecretFile), result.ClientSecret},
 		{filepath.Base(app.WebhookSecretFile), result.WebhookSecret},
 	}
-	created := 0
-	defer func() {
-		if err != nil {
-			for _, file := range files[:created] {
-				if removeErr := root.Remove(file.name); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
-					err = errors.Join(err, errors.New("could not remove an incomplete credential file"))
-				}
-			}
-		}
-	}()
+	// Each credential is returned only once. Preserve successful writes and
+	// attempt the remaining files even when one of them already exists.
+	var failures []error
 	for _, file := range files {
-		f, err := root.OpenFile(file.name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-		if errors.Is(err, os.ErrExist) {
-			return errors.New("refusing to overwrite an existing credential file")
+		if err := writeAppCredential(root, file.name, file.contents); err != nil {
+			failures = append(failures, fmt.Errorf("%s: %w", file.name, err))
 		}
-		if err != nil {
-			return errors.New("could not create a credential file")
-		}
-		created++
-		if err := f.Chmod(0600); err != nil {
-			_ = f.Close()
-			return errors.New("could not set credential file permissions")
-		}
-		_, writeErr := f.WriteString(file.contents)
-		closeErr := f.Close()
-		if writeErr != nil || closeErr != nil {
-			return errors.New("could not write a credential file")
-		}
+	}
+	return errors.Join(failures...)
+}
+
+func writeAppCredential(root *os.Root, name, contents string) error {
+	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if errors.Is(err, os.ErrExist) {
+		return errors.New("refusing to overwrite an existing credential file")
+	}
+	if err != nil {
+		return errors.New("could not create a credential file")
+	}
+
+	if err := f.Chmod(0600); err != nil {
+		_ = f.Close()
+		return errors.New("could not set credential file permissions")
+	}
+	_, writeErr := f.WriteString(contents)
+	closeErr := f.Close()
+	if writeErr != nil || closeErr != nil {
+		return errors.New("could not write a credential file")
 	}
 	return nil
 }

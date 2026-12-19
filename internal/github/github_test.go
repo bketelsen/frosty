@@ -468,3 +468,60 @@ func TestRESTDiscardsResponseWithNilOutput(t *testing.T) {
 		t.Fatalf("unexpected REST result: %v", err)
 	}
 }
+
+func TestRepoTokenRenewsCachedToken(t *testing.T) {
+	app, _ := newTestApp(t, "example", "client", 1)
+	var mints atomic.Int32
+	srv := newFakeGitHub(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/a/b/installation":
+			writeFakeJSON(t, w, 200, map[string]int{"id": 42})
+		case "/app/installations/42/access_tokens":
+			n := mints.Add(1)
+			writeFakeJSON(t, w, 201, map[string]any{"token": fmt.Sprintf("fixture-%d", n), "expires_at": fakeGitHubNow().Add(time.Duration(n) * time.Hour)})
+		default:
+			t.Error("unexpected request")
+			http.NotFound(w, r)
+		}
+	})
+	now := fakeGitHubNow()
+	c := NewClient([]*App{app}, Options{APIURL: srv.URL, Now: func() time.Time { return now }})
+	for _, tc := range []struct {
+		minutes int
+		want    int32
+	}{{0, 1}, {54, 1}, {56, 2}, {57, 2}} {
+		now = fakeGitHubNow().Add(time.Duration(tc.minutes) * time.Minute)
+		tok, err := c.RepoToken(t.Context(), "a/b", ReadPermissions)
+		if err != nil || mints.Load() != tc.want || tok.Value != fmt.Sprintf("fixture-%d", tc.want) {
+			t.Fatalf("at minute %d got %d mints, want %d, err %v", tc.minutes, mints.Load(), tc.want, err)
+		}
+	}
+}
+
+func TestLoadAppsPrivateKeyMode(t *testing.T) {
+	_, key := newTestApp(t, "example", "client", 7)
+	dir := t.TempDir()
+	t.Setenv("CREDENTIALS_DIRECTORY", dir)
+	path := filepath.Join(dir, "app.pem")
+	if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "secret"), []byte("client-secret"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []os.FileMode{0600, 0400, 0640, 0620, 0610, 0604, 0602, 0601} {
+		if err := os.Chmod(path, mode); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"app.pem", path} {
+			_, err := LoadApps([]config.App{{Name: "test", PrivateKeyFile: name, ClientSecretFile: "secret"}})
+			if mode&0077 == 0 {
+				if err != nil {
+					t.Errorf("%o: %v", mode, err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), name) || !strings.Contains(err.Error(), "0600") {
+				t.Errorf("%o %s: want error naming file and mode 0600, got %v", mode, name, err)
+			}
+		}
+	}
+}

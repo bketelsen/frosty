@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"tailscale.com/tsnet"
@@ -139,34 +140,35 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	}
 	defer ln.Close()
 
-	reader := ghread.Anonymous{UserAgent: "frosty/" + version}
-	collector := &memory.Collector{Store: st, Reader: reader, Log: log}
-	api := agentapi.New(st, reader, collector, version, log)
+	var client *github.Client
+	if len(apps) > 0 {
+		client = github.NewClient(apps, github.Options{
+			APIURL: cfg.GitHub.APIURL, WebURL: cfg.GitHub.WebURL, UserAgent: "frosty/" + version,
+		})
+	}
+	collector, api := newMemoryAPI(st, client, cfg.GitHub.APIURL, log)
 	mcp := mcpserver.Handler(mcpserver.New(api, version, log), log)
 	workerCtx, stopWorker := context.WithCancel(ctx)
-	workerDone := make(chan struct{})
-	go func() {
-		defer close(workerDone)
-		collector.Loop(workerCtx, time.Minute)
-	}()
-	defer func() { stopWorker(); <-workerDone }()
+	var workers sync.WaitGroup
+	workers.Go(func() { collector.Loop(workerCtx, time.Minute) })
+	workers.Go(func() { pruneDeliveries(workerCtx, st, log) })
+	defer func() { stopWorker(); workers.Wait() }()
 
 	if len(apps) == 0 {
 		return serveHTTP(ctx, ln, newRootHandler(dashboard.Handler(), mcp, who, cfg, log))
 	}
 
-	client := github.NewClient(apps, github.Options{
-		APIURL: cfg.GitHub.APIURL, WebURL: cfg.GitHub.WebURL, UserAgent: "frosty/" + version,
-	})
+	users := github.NewUserTokens(client, st, cfg.GitHub.UserLogin)
 	dashboard.WithGitHub(web.GitHubDeps{
-		Client: client, Users: github.NewUserTokens(client, st, cfg.GitHub.UserLogin), Store: st, BaseURL: baseURL,
+		Client: client, Users: users, Store: st, BaseURL: baseURL,
 	})
 	handler := newRootHandler(dashboard.Handler(), mcp, who, cfg, log)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
 	syncRequests := make(installationSync, 1)
-	noticeListener := webhook.Listener{Path: cfg.Webhook.Socket, Store: st, Handler: syncRequests, Log: log}
+	notices := &noticeHandler{syncRequests: syncRequests, st: st, refresh: collector.Refresh, log: log}
+	noticeListener := webhook.Listener{Path: cfg.Webhook.Socket, Store: st, Handler: notices, Revoke: users.Revoke, Log: log}
 	listenerDone := make(chan error, 1)
 	go func() {
 		listenerDone <- noticeListener.Serve(ctx)
@@ -180,10 +182,57 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	httpErr := serveHTTP(ctx, ln, handler)
 	cancel()
 	<-syncDone
-	return errors.Join(httpErr, <-listenerDone)
+	listenerErr := <-listenerDone
+	notices.wg.Wait()
+	return errors.Join(httpErr, listenerErr)
+}
+
+func pruneDeliveries(ctx context.Context, st *store.Store, log *slog.Logger) {
+	ticker := time.NewTicker(time.Hour)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-ticker.C:
+			if err := st.PruneDeliveries(ctx, now.Add(-14*24*time.Hour)); err != nil && ctx.Err() == nil {
+				log.Warn("webhook delivery pruning failed", "error", err)
+			}
+		}
+	}
+}
+
+func newMemoryAPI(st *store.Store, client *github.Client, apiURL string, log *slog.Logger) (*memory.Collector, *agentapi.API) {
+	anonymous := ghread.Anonymous{APIURL: apiURL, UserAgent: "frosty/" + version}
+	var reader ghread.Reader = anonymous
+	if client != nil {
+		reader = ghread.App{Anonymous: anonymous, Client: client}
+	}
+	collector := &memory.Collector{Store: st, Reader: reader, Log: log}
+	return collector, agentapi.New(st, reader, collector, version, log)
 }
 
 type installationSync chan struct{}
+
+type noticeHandler struct {
+	syncRequests installationSync
+	st           *store.Store
+	refresh      func(context.Context, string) (store.Snapshot, error)
+	log          *slog.Logger
+
+	wg    sync.WaitGroup
+	mu    sync.Mutex
+	repos map[string]*refreshState
+}
+
+// refreshState debounces webhook refreshes for one repository: the first
+// notice refreshes at once, and notices within the following minute are
+// covered by one more refresh when the minute is up.
+type refreshState struct {
+	busy    bool      // a goroutine owns this repository's refreshes
+	pending bool      // a notice arrived while busy
+	next    time.Time // earliest time of the next refresh
+}
 
 func (s installationSync) HandleNotice(_ context.Context, n webhook.Notice) {
 	switch n.Event {
@@ -193,6 +242,76 @@ func (s installationSync) HandleNotice(_ context.Context, n webhook.Notice) {
 		case s <- struct{}{}:
 		default:
 		}
+	}
+}
+
+func (h *noticeHandler) HandleNotice(ctx context.Context, n webhook.Notice) {
+	h.syncRequests.HandleNotice(ctx, n)
+	switch n.Event {
+	case "push", "issues", "pull_request", "workflow_run", "check_suite":
+		if n.Repo != "" {
+			h.schedule(ctx, strings.ToLower(n.Repo))
+		}
+	}
+}
+
+func (h *noticeHandler) schedule(ctx context.Context, repo string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.repos == nil {
+		h.repos = make(map[string]*refreshState)
+	}
+	state := h.repos[repo]
+	if state == nil {
+		state = &refreshState{}
+		h.repos[repo] = state
+	}
+	if state.busy {
+		state.pending = true
+		return
+	}
+	state.busy = true
+	h.wg.Go(func() { h.refreshLoop(ctx, repo, state) })
+}
+
+func (h *noticeHandler) refreshLoop(ctx context.Context, repo string, state *refreshState) {
+	for {
+		h.mu.Lock()
+		wait := time.Until(state.next)
+		h.mu.Unlock()
+		if wait > 0 {
+			timer := time.NewTimer(wait)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				h.mu.Lock()
+				state.busy = false
+				h.mu.Unlock()
+				return
+			case <-timer.C:
+			}
+		}
+		// This refresh covers every notice received so far.
+		h.mu.Lock()
+		state.pending = false
+		h.mu.Unlock()
+		var next time.Time
+		item, err := h.st.GetMemory(ctx, "watch:"+repo)
+		if watch, ok := item.(store.Watch); err == nil && ok && watch.Enabled {
+			next = time.Now().Add(time.Minute)
+			_, err = h.refresh(ctx, repo)
+		}
+		if err != nil && !errors.Is(err, store.ErrNotFound) && ctx.Err() == nil {
+			h.log.Warn("webhook watch refresh failed", "repo", repo)
+		}
+		h.mu.Lock()
+		state.next = next
+		if !state.pending || ctx.Err() != nil {
+			state.busy = false
+			h.mu.Unlock()
+			return
+		}
+		h.mu.Unlock()
 	}
 }
 

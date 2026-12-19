@@ -113,17 +113,61 @@ func (s *Store) InstallationRepos(ctx context.Context) ([]InstallationRepo, erro
 }
 
 func (s *Store) RecordDelivery(ctx context.Context, id, event, repo string) (bool, error) {
-	result, err := s.db.ExecContext(ctx, `INSERT INTO webhook_deliveries
+	fresh, err := insertDelivery(ctx, s.db, id, event, repo)
+	if fresh && err == nil {
+		s.notify()
+	}
+	return fresh, err
+}
+
+func insertDelivery(ctx context.Context, db executor, id, event, repo string) (bool, error) {
+	result, err := db.ExecContext(ctx, `INSERT INTO webhook_deliveries
  (delivery_id, received_at, event, repo) VALUES (?, ?, ?, ?) ON CONFLICT(delivery_id) DO NOTHING`,
 		id, time.Now().UTC().Format(time.RFC3339Nano), event, strings.ToLower(repo))
 	if err != nil {
 		return false, err
 	}
 	count, err := result.RowsAffected()
-	if count != 0 {
-		s.notify()
-	}
 	return count != 0, err
+}
+
+// RecordDeliveryEvent commits the dedupe marker and audit event together.
+// A failed write leaves the delivery eligible for redelivery.
+func (s *Store) RecordDeliveryEvent(ctx context.Context, id, event string, e Event) (bool, error) {
+	return s.recordDeliveryEvent(ctx, id, event, e, "")
+}
+
+// RevokeGitHubUserToken only removes the link for a fresh delivery, so a
+// redelivery after the user has linked again cannot remove the new link.
+func (s *Store) RevokeGitHubUserToken(ctx context.Context, app, deliveryID string) (bool, error) {
+	const event = "github_app_authorization"
+	e := Event{Kind: "github." + event, Summary: "GitHub authorization revoked for " + app}
+	return s.recordDeliveryEvent(ctx, deliveryID, event, e, app)
+}
+
+func (s *Store) recordDeliveryEvent(ctx context.Context, id, event string, e Event, revokeApp string) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	fresh, err := insertDelivery(ctx, tx, id, event, e.Subject)
+	if err != nil || !fresh {
+		return false, err
+	}
+	if revokeApp != "" {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM github_user_tokens WHERE app = ?", revokeApp); err != nil {
+			return false, err
+		}
+	}
+	if _, err := insertEvent(ctx, tx, e); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	s.notify()
+	return true, nil
 }
 
 func (s *Store) PruneDeliveries(ctx context.Context, olderThan time.Time) error {

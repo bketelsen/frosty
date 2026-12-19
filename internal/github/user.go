@@ -121,6 +121,7 @@ func (c *Client) UserLogin(ctx context.Context, access string) (string, error) {
 }
 
 type UserTokenStore interface {
+	RevokeGitHubUserToken(ctx context.Context, app, deliveryID string) (bool, error)
 	SaveGitHubUserToken(ctx context.Context, t store.GitHubUserToken) error
 	GitHubUserToken(ctx context.Context, app string) (store.GitHubUserToken, bool, error)
 }
@@ -203,6 +204,28 @@ func (u *UserTokens) Link(ctx context.Context, app *App, code, redirectURI strin
 		return "", err
 	}
 	return login, nil
+}
+
+// Revoke serializes a webhook revocation with linking and token rotation.
+// Only clear cached and pending tokens if the delivery was newly committed.
+func (u *UserTokens) Revoke(ctx context.Context, appID int64, deliveryID string) (bool, error) {
+	for _, app := range u.client.apps {
+		if app.AppID != appID {
+			continue
+		}
+		state, err := u.acquire(ctx, app)
+		if err != nil {
+			return false, err
+		}
+		defer func() { <-state.inUse }()
+		fresh, err := u.store.RevokeGitHubUserToken(ctx, app.Name, deliveryID)
+		if err == nil && fresh {
+			state.access = UserToken{}
+			state.pending = store.GitHubUserToken{}
+		}
+		return fresh, err
+	}
+	return false, errors.New("github: unknown app for authorization revocation")
 }
 
 func (u *UserTokens) Access(ctx context.Context, app *App) (string, error) {

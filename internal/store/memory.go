@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bketelsen/frosty/internal/ghread"
+	"github.com/bketelsen/frosty/internal/ghrepo"
 )
 
 var ErrNotFound = errors.New("store: not found")
@@ -35,7 +35,7 @@ func statusOK(status string, allowed ...string) error {
 }
 
 func repository(repo string) (string, error) {
-	r, err := ghread.ValidRepo(repo)
+	r, err := ghrepo.Normalize(repo)
 	if err != nil {
 		return "", &ValidationError{"repo", "invalid repository name"}
 	}

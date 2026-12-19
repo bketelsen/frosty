@@ -5,6 +5,7 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 type Notice struct {
@@ -51,6 +52,11 @@ func ParseNotice(appID int64, event, deliveryID string, body []byte) (Notice, er
 	if err := json.Unmarshal(body, &payload); err != nil || payload == nil {
 		return Notice{}, errors.New("invalid webhook payload")
 	}
+	// Validate the original spelling before Unicode case conversion can
+	// turn a non-ASCII character into a valid owner or repository letter.
+	if !validRepository(payload.Repo.FullName) {
+		return Notice{}, errors.New("invalid webhook repository")
+	}
 	n := Notice{
 		AppID: appID, Event: event, DeliveryID: deliveryID, Action: payload.Action,
 		InstallationID: payload.Installation.ID, Repo: strings.ToLower(payload.Repo.FullName),
@@ -79,22 +85,44 @@ func ParseNotice(appID int64, event, deliveryID string, body []byte) (Notice, er
 }
 
 var (
-	repoPattern     = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*/[a-z0-9_.-]{1,100}$`)
+	ownerPattern    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}$`)
+	namePattern     = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
+	shaPattern      = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	actionPattern   = regexp.MustCompile(`^[a-z_]{0,64}$`)
 	deliveryPattern = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
 )
+
+func validRepository(repo string) bool {
+	if repo == "" {
+		return true
+	} // App-wide notices have no repository.
+	owner, name, _ := strings.Cut(repo, "/")
+	return ownerPattern.MatchString(owner) && !strings.HasSuffix(owner, "-") && !strings.Contains(owner, "--") &&
+		namePattern.MatchString(name) && name != "." && name != ".." && !strings.HasSuffix(strings.ToLower(name), ".git")
+}
 
 func (n Notice) Validate() error {
 	switch n.Event {
 	case "pull_request", "pull_request_review", "check_run", "check_suite", "status",
-		"workflow_run", "push", "issues", "installation", "installation_repositories", "ping":
+		"workflow_run", "push", "issues", "installation", "installation_repositories", "ping",
+		"github_app_authorization", "installation_target", "meta":
 	default:
 		return errors.New("unsupported webhook event")
 	}
 	if n.AppID <= 0 || n.InstallationID < 0 || n.Number < 0 {
 		return errors.New("invalid webhook app, installation, or item number")
 	}
-	if n.Repo != "" && !repoPattern.MatchString(n.Repo) {
+	if !validRepository(n.Repo) {
 		return errors.New("invalid webhook repository")
+	}
+	if len(n.Ref) > 255 || strings.IndexFunc(n.Ref, unicode.IsControl) >= 0 {
+		return errors.New("invalid webhook ref")
+	}
+	if n.HeadSHA != "" && !shaPattern.MatchString(n.HeadSHA) {
+		return errors.New("invalid webhook head SHA")
+	}
+	if !actionPattern.MatchString(n.Action) {
+		return errors.New("invalid webhook action")
 	}
 	if !deliveryPattern.MatchString(n.DeliveryID) {
 		return errors.New("invalid webhook delivery ID")

@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -24,6 +25,7 @@ type Listener struct {
 	Path    string
 	Store   *store.Store
 	Handler NoticeHandler
+	Revoke  func(ctx context.Context, appID int64, deliveryID string) (bool, error)
 	Log     *slog.Logger
 }
 
@@ -59,16 +61,33 @@ func (l *Listener) Serve(ctx context.Context) error {
 		return fmt.Errorf("set webhook socket permissions: %w", err)
 	}
 
+	return l.serve(ctx, ln)
+}
+
+func (l *Listener) serve(ctx context.Context, ln net.Listener) error {
 	stop := context.AfterFunc(ctx, func() { _ = ln.Close() })
 	defer stop()
+	var delay time.Duration
 	for ctx.Err() == nil {
-		conn, err := ln.AcceptUnix()
+		conn, err := ln.Accept()
 		if err != nil {
-			if ctx.Err() != nil {
+			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
 				return nil
 			}
-			return fmt.Errorf("accept webhook socket connection: %w", err)
+			// Keep the service alive on timeouts, descriptor exhaustion, aborted
+			// connections, and other accept failures until the listener closes.
+			delay = min(max(5*time.Millisecond, delay*2), time.Second)
+			if l.Log != nil {
+				l.Log.Warn("webhook accept failed, retrying", "error", err, "delay", delay)
+			}
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-time.After(delay):
+				continue
+			}
 		}
+		delay = 0
 		n, ok := readNotice(ctx, conn)
 		if ok && ctx.Err() == nil {
 			l.record(ctx, n)
@@ -110,7 +129,7 @@ func (l *Listener) removeStaleSocket(ctx context.Context) error {
 	return os.Remove(l.Path)
 }
 
-func readNotice(ctx context.Context, conn *net.UnixConn) (Notice, bool) {
+func readNotice(ctx context.Context, conn net.Conn) (Notice, bool) {
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
@@ -125,28 +144,30 @@ func readNotice(ctx context.Context, conn *net.UnixConn) (Notice, bool) {
 	if json.Unmarshal(line, &n) != nil || n.Validate() != nil {
 		return Notice{}, false
 	}
+	n.Repo = strings.ToLower(n.Repo)
 	return n, true
 }
 
 func (l *Listener) record(ctx context.Context, n Notice) {
-	fresh, err := l.Store.RecordDelivery(ctx, n.DeliveryID, n.Event, n.Repo)
+	var fresh bool
+	var err error
+	if n.Event == "github_app_authorization" && n.Action == "revoked" {
+		if l.Revoke == nil {
+			err = errors.New("authorization revocation handler missing")
+		} else {
+			fresh, err = l.Revoke(ctx, n.AppID, n.DeliveryID)
+		}
+	} else {
+		event := store.Event{Kind: "github." + n.Event, Subject: n.Repo, Summary: n.summary()}
+		fresh, err = l.Store.RecordDeliveryEvent(ctx, n.DeliveryID, n.Event, event)
+	}
 	if err != nil {
 		if l.Log != nil && ctx.Err() == nil {
 			l.Log.Error("could not record webhook delivery", "delivery_id", n.DeliveryID)
 		}
 		return
 	}
-	if !fresh {
-		return
-	}
-	_, err = l.Store.AppendEvent(ctx, store.Event{Kind: "github." + n.Event, Subject: n.Repo, Summary: n.summary()})
-	if err != nil {
-		if l.Log != nil && ctx.Err() == nil {
-			l.Log.Error("could not append webhook event", "delivery_id", n.DeliveryID)
-		}
-		return
-	}
-	if l.Handler != nil {
+	if fresh && l.Handler != nil {
 		l.Handler.HandleNotice(ctx, n)
 	}
 }
