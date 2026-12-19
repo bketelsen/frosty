@@ -1,0 +1,27 @@
+# Generate github-hooks.caddy with frosty caddy-ips -out github-hooks.caddy.
+# Use the default remote_ip matcher when Caddy receives requests directly.
+# Behind a proxy, add -matcher client_ip and configure trusted_proxies under
+# Caddy's global servers option with the proxy's CIDRs. Enable
+# trusted_proxies_strict if the proxy appends to X-Forwarded-For.
+#
+# If -reload fails after a snippet update, retry the reload command directly
+# after fixing the error. An unchanged snippet skips the reload on the next run.
+import github-hooks.caddy
+
+hooks.example.com {
+	import github_hooks
+
+	request_body {
+		max_size 25MB
+	}
+
+	handle @github_hooks {
+		reverse_proxy https://frosty-hooks.<your-tailnet>.ts.net {
+			header_up Host {upstream_hostport}
+		}
+	}
+
+	handle {
+		respond 404
+	}
+}

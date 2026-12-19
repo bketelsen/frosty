@@ -13,7 +13,7 @@ import (
 )
 
 type memoryPage struct {
-	Identity tsauth.Identity
+	pageLayout
 	Watches  []watchRow
 	Findings []findingRow
 	Plans    []planRow
@@ -40,6 +40,7 @@ type planRow struct {
 func (s *Server) readMemory(ctx context.Context) (memoryPage, error) {
 	var page memoryPage
 	page.Identity, _ = tsauth.FromContext(ctx)
+	page.GitHubConfigured = s.github != nil
 	watches, err := s.st.Watches(ctx)
 	if err != nil {
 		return page, err

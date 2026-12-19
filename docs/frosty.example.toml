@@ -29,9 +29,16 @@ socket = "/run/frosty/events.sock"
 allowed_nodes = ["your-proxy"]
 allowed_tags = ["tag:your-proxy"]
 
-# GitHub Apps (design §7.4). Repeat this section for each account.
+# GitHub (design §7.4).
+[github]
+user_login = "your-github-login"
+api_url = "https://api.github.com"
+web_url = "https://github.com"
+
+# Repeat this section for each GitHub App.
 [[apps]]
 name = "your-account"
+account = "your-github-account"
 app_id = 0
 client_id = "your-client-id"
 private_key_file = "app-private-key"

@@ -5,7 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{.Title}} · Frosty</title>
   <link rel="stylesheet" href="/static/app.css">
+  {{if not .Settings}}
   <script type="module" src="/static/datastar.js"></script>
+  {{end}}
 </head>
 <body>
   <div class="dashboard">
@@ -16,13 +18,14 @@
           <a href="/"{{if eq .Title "Work"}} class="on" aria-current="page"{{end}}>Work</a>
           <span>Pull requests</span>
           <a href="/memory"{{if eq .Title "Memory"}} class="on" aria-current="page"{{end}}>Memory</a>
+          {{if .GitHubConfigured}}<a href="/settings/github"{{if .Settings}} class="on" aria-current="page"{{end}}>Settings</a>{{end}}
         </nav>
         <div class="who">
-          <span id="live" role="status">Connecting…</span>
+          {{if not .Settings}}<span id="live" role="status">Connecting…</span>{{end}}
           <span>{{.Identity.Login}} · {{.Identity.Node}}</span>
         </div>
       </header>
-      {{if eq .Title "Memory"}}{{template "memory" .}}{{else}}{{template "work" .}}{{end}}
+      {{if .Settings}}{{template "settings_github" .}}{{else if eq .Title "Memory"}}{{template "memory" .}}{{else}}{{template "work" .}}{{end}}
     </div>
   </div>
 </body>
