@@ -24,6 +24,7 @@ type Server struct {
 	log       *slog.Logger
 	templates *template.Template
 	github    *githubSettings
+	stageflow bool
 }
 
 func New(st *store.Store, log *slog.Logger) (*Server, error) {
@@ -34,10 +35,14 @@ func New(st *store.Store, log *slog.Logger) (*Server, error) {
 	return &Server{st: st, log: log, templates: templates}, nil
 }
 
+func (s *Server) WithStageflow() { s.stageflow = true }
+
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.work)
 	mux.HandleFunc("GET /live/work", s.liveWork)
+	mux.HandleFunc("GET /batches/{id}", s.batch)
+	mux.Handle("/work/{id}/{action}", protect(http.HandlerFunc(s.workAction)))
 	mux.HandleFunc("GET /memory", s.memory)
 	mux.HandleFunc("GET /live/memory", s.liveMemory)
 	mux.Handle("/memory/watches/pause", protect(http.HandlerFunc(s.pauseWatch)))

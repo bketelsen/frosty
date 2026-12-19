@@ -415,3 +415,37 @@ func TestHourlyDeliveryPruning(t *testing.T) {
 		synctest.Wait()
 	})
 }
+
+func TestDeliverySchedulerConfiguration(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &config.Config{DataDir: dir, Limits: config.Limits{MaxTasks: 4, MaxTasksPerRepo: 2, Budget: 4}}
+	if sched, err := newScheduler(cfg, nil, nil, nil); err != nil || sched != nil {
+		t.Fatal("unexpected delivery worker")
+	}
+	cfg.Stageflow = config.Stageflow{MCPURL: "http://127.0.0.1/mcp", StageAccount: "stage", ProjectRoot: dir, TokenFile: filepath.Join(dir, "credential")}
+	if _, err := newScheduler(cfg, nil, nil, nil); err == nil || !strings.Contains(err.Error(), "stageflow.token_file") {
+		t.Fatal("missing file not detected")
+	}
+	if err := os.WriteFile(cfg.Stageflow.TokenFile, []byte("test-only"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	sched, err := newScheduler(cfg, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sched.Runner.SF.Close()
+	if sched.Runner.Mirrors.Dir != filepath.Join(dir, "mirrors") || sched.Runner.Mirrors.Tokens != nil || sched.Runner.ProjectRoot != dir || sched.Runner.Helper == nil || sched.Defaults != cfg.Limits {
+		t.Fatal("wrong delivery dependencies")
+	}
+	sched, err = newScheduler(cfg, nil, github.NewClient(nil, github.Options{}), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sched.Runner.SF.Close()
+	if sched.Runner.Mirrors.Tokens == nil {
+		t.Fatal("missing callback")
+	}
+	if token, err := sched.Runner.Mirrors.Tokens(t.Context(), "a/b"); err != nil || token != "" {
+		t.Fatal("expected anonymous fallback")
+	}
+}

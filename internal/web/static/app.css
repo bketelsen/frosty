@@ -134,3 +134,9 @@ td { border-bottom: 1px solid var(--line); padding: 8px; vertical-align: top; }
 .mem details { max-height: 16rem; overflow: auto; }
 .mem ul { padding-left: 1.2rem; }
 #plans { grid-column: 1 / -1; }
+
+#work-content, .batch { overflow-wrap: anywhere; }
+#work-content button, .batch summary { cursor: pointer; }
+#work-content .steps { min-width: min(100%, 300px); }
+.batch .panel { margin: 12px 0; }
+.batch pre { white-space: pre-wrap; font-family: var(--mono); }

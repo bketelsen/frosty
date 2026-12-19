@@ -1,0 +1,18 @@
+{{define "batch"}}
+<main class="body batch">
+  <a href="/">← Work</a>
+  <h1>Batch #{{.Batch.ID}} <span class="badge b-you">{{.Batch.Status}}</span></h1>
+  <p>Batch fingerprint <code class="sha">{{.Batch.Digest}}</code></p>
+  {{range .Plans}}
+  <section class="panel">
+    <h2>{{.Name}}</h2>
+    <p class="repo">{{.Repo}} · {{.BaseBranch}} · <code class="sha">{{.BaseSHA}}</code></p>
+    <details open><summary>Specification</summary><pre>{{.Spec}}</pre></details>
+    <h2>Acceptance check</h2><pre>{{.Check}}</pre>
+    <p>Coder <code>{{.Coder}}</code> · Reviewer <code>{{.Reviewer}}</code> · Budget {{.Budget}} attempts</p>
+    <p>Publication target · Draft PR on {{.Repo}} against {{.BaseBranch}}</p>
+    <p>Plan fingerprint <code class="sha">{{.Fingerprint}}</code></p>
+  </section>
+  {{end}}
+</main>
+{{end}}

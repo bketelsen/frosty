@@ -43,6 +43,7 @@ func TestLoadRejectsBadLimits(t *testing.T) {
 		"max_tasks = 2\nmax_tasks_per_repo = 3": "max_tasks_per_repo",
 		"max_tasks_per_repo = 0":                "max_tasks_per_repo",
 		"budget = -1":                           "budget",
+		"budget = 11":                           "budget",
 		"ci_timeout = \"0s\"":                   "ci_timeout",
 	} {
 		if _, err := loadText(t, minimal+"[limits]\n"+input); err == nil || !strings.Contains(err.Error(), key) {
@@ -114,6 +115,50 @@ func TestExampleConfigLoads(t *testing.T) {
 func TestLoadDoesNotEchoInvalidValues(t *testing.T) {
 	if _, err := loadText(t, minimal+"[limits]\nci_timeout = \"private-fixture\""); err == nil || strings.Contains(err.Error(), "private-fixture") {
 		t.Error("invalid value accepted or disclosed")
+	}
+}
+
+func TestValidateServeStageflow(t *testing.T) {
+	for input, key := range map[string]string{
+		"":                 "mcp_url",
+		"mcp_url = '/mcp'": "mcp_url",
+		"mcp_url = 'http://localhost/mcp'\nproject_root = 'relative'":  "project_root",
+		"mcp_url = 'http://localhost/mcp'\nproject_root = '/projects'": "",
+	} {
+		c, err := loadText(t, minimal+"[stageflow]\n"+input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = c.ValidateServe()
+		if key == "" && err != nil || key != "" && (err == nil || !strings.Contains(err.Error(), key)) {
+			t.Errorf("%q: %v", input, err)
+		}
+	}
+}
+
+func TestValidateServeStageflowMCPURL(t *testing.T) {
+	c, err := loadText(t, minimal+"[stageflow]\nproject_root = '/projects'")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, endpoint := range []string{
+		"http://localhost/mcp", "https://stage.example:8443/mcp", "http://[::1]:8080/mcp",
+	} {
+		c.Stageflow.MCPURL = endpoint
+		if err := c.ValidateServe(); err != nil {
+			t.Errorf("%q: %v", endpoint, err)
+		}
+	}
+	for _, endpoint := range []string{
+		"http://[bad/mcp", "ftp://stage.example/mcp", "https:///mcp", "http://:8080/mcp",
+		"http://host", "http://host/mcp/", "http://host/other", "http://host/%6dcp",
+		"http://host/mcp?toolsets=all", "http://host/mcp?", "http://host/mcp#frag", "http://host/mcp#",
+		"http://user@host/mcp", "https://user:password@host/mcp",
+	} {
+		c.Stageflow.MCPURL = endpoint
+		if err := c.ValidateServe(); err == nil || !strings.Contains(err.Error(), "stageflow.mcp_url") {
+			t.Errorf("%q: %v", endpoint, err)
+		}
 	}
 }
 

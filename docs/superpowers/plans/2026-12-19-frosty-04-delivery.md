@@ -20,7 +20,7 @@
 - Coder and reviewer are `provider/model` strings and must differ case-insensitively. Budget default 4, range 1–10.
 - Checkouts live at `<stageflow.project_root>/.frosty/<task id>/<step>-<round>` and are created only through the stage helper. Frosty never writes into the project root as itself.
 - Every Stageflow `task.id` is unique per step: `frosty-<task id>-<step>-<round>`. It is how a lost `start_run` reply is recovered.
-- Tokens for mirror fetches are passed per command (`git -c http.extraHeader=Authorization: Bearer …`), never stored in git config or remote URLs.
+- Tokens for mirror fetches reach git only through its environment config (`GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_0=http.extraHeader`/`GIT_CONFIG_VALUE_0`), never as command arguments (other users on the VM, including the stage account, can read process arguments), git config files or remote URLs.
 - Run evidence Frosty relies on later (verdict, review summary, `pr-summary.md`, candidate SHA, attempt counts) is copied into Frosty's database when a step finishes, because Stageflow slims succeeded runs after 3 days.
 
 ## Review Focus

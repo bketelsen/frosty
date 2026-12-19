@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,6 +22,8 @@ type Config struct {
 	GitHub     GitHub    `toml:"github"`
 	Apps       []App     `toml:"apps"`
 	Stageflow  Stageflow `toml:"stageflow"`
+
+	stageflowPresent bool
 }
 
 type Tailnet struct {
@@ -107,6 +110,7 @@ func Load(path string) (*Config, error) {
 	if keys := md.Undecoded(); len(keys) > 0 {
 		return nil, fmt.Errorf("%s: unknown key %s", path, keys[0])
 	}
+	c.stageflowPresent = md.IsDefined("stageflow")
 	if !md.IsDefined("tailnet", "state_dir") {
 		c.Tailnet.StateDir = filepath.Join(c.DataDir, "tsnet")
 	}
@@ -115,8 +119,8 @@ func Load(path string) (*Config, error) {
 		return nil, errors.New("limits.max_tasks must be positive")
 	case c.Limits.MaxTasksPerRepo < 1 || c.Limits.MaxTasksPerRepo > c.Limits.MaxTasks:
 		return nil, errors.New("limits.max_tasks_per_repo must be between 1 and max_tasks")
-	case c.Limits.Budget < 1:
-		return nil, errors.New("limits.budget must be positive")
+	case c.Limits.Budget < 1 || c.Limits.Budget > 10:
+		return nil, errors.New("limits.budget must be between 1 and 10")
 	case c.Limits.CITimeout.Duration <= 0:
 		return nil, errors.New("limits.ci_timeout must be positive")
 	}
@@ -143,6 +147,16 @@ func (c *Config) ValidateServe() error {
 		return errors.New("tailnet.hostname is required")
 	case strings.TrimSpace(c.Tailnet.StateDir) == "":
 		return errors.New("tailnet.state_dir is required")
+	}
+	if c.stageflowPresent || c.Stageflow != (Stageflow{}) {
+		u, err := url.Parse(c.Stageflow.MCPURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
+			u.RequestURI() != "/mcp" || u.User != nil || strings.Contains(c.Stageflow.MCPURL, "#") {
+			return errors.New("stageflow.mcp_url must be an HTTP or HTTPS URL with a host, path /mcp, and no userinfo, query or fragment")
+		}
+		if !filepath.IsAbs(c.Stageflow.ProjectRoot) {
+			return errors.New("stageflow.project_root must be an absolute path")
+		}
 	}
 	return nil
 }
