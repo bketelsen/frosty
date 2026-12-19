@@ -1,0 +1,204 @@
+// Package agentapi is the entire authority available to MCP tool handlers.
+package agentapi
+
+import (
+	"context"
+	"log/slog"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/bketelsen/frosty/internal/ghread"
+	"github.com/bketelsen/frosty/internal/memory"
+	"github.com/bketelsen/frosty/internal/redact"
+	"github.com/bketelsen/frosty/internal/store"
+)
+
+type API struct {
+	st      *store.Store
+	gh      ghread.Reader
+	col     *memory.Collector
+	version string
+	log     *slog.Logger
+}
+
+func New(st *store.Store, gh ghread.Reader, col *memory.Collector, version string, log *slog.Logger) *API {
+	return &API{st: st, gh: gh, col: col, version: version, log: log}
+}
+
+type Status struct {
+	Version      string `json:"version"`
+	Watches      int    `json:"watches"`
+	WatchErrors  int    `json:"watch_errors"`
+	OpenFindings int    `json:"open_findings"`
+	ActivePlans  int    `json:"active_plans"`
+}
+
+func (a *API) Status(ctx context.Context) (Status, error) {
+	ws, err := a.Watches(ctx)
+	if err != nil {
+		return Status{}, err
+	}
+	fs, err := a.Findings(ctx, "", "open")
+	if err != nil {
+		return Status{}, err
+	}
+	ps, err := a.Plans(ctx, "active")
+	if err != nil {
+		return Status{}, err
+	}
+	v := Status{Version: a.version, Watches: len(ws), OpenFindings: len(fs), ActivePlans: len(ps)}
+	for _, w := range ws {
+		if w.Error != "" {
+			v.WatchErrors++
+		}
+	}
+	return v, nil
+}
+
+func (a *API) record(ctx context.Context, err error, verb, noun, key string) error {
+	if err != nil {
+		return err
+	}
+	key = redact.Scrub(key)
+	_, err = a.st.AppendEvent(ctx, store.Event{Kind: "memory." + noun, Subject: key, Summary: verb + " " + noun + " " + key})
+	return err
+}
+
+var issuePath = regexp.MustCompile(`^/([^/]+/[^/]+)/(?:issues|pull)/([1-9][0-9]*)/?$`)
+
+func (a *API) SaveFinding(ctx context.Context, in store.FindingInput) (store.Finding, error) {
+	repo, err := ghread.ValidRepo(in.Repo)
+	if err != nil {
+		return store.Finding{}, err
+	}
+	in.Repo = repo
+	if in.Key != "" {
+		in.Key = strings.ToLower(strings.TrimSpace(in.Key))
+	} else {
+		u, err := url.Parse(in.SourceURL)
+		if err == nil && u.Scheme == "https" && strings.EqualFold(u.Host, "github.com") && u.User == nil {
+			if m := issuePath.FindStringSubmatch(u.Path); m != nil && strings.EqualFold(m[1], repo) {
+				in.Key = repo + "#" + m[2]
+			}
+		}
+	}
+	f, err := a.st.SaveFinding(ctx, in)
+	return f, a.record(ctx, err, "Saved", "finding", f.Key)
+}
+
+func (a *API) DeferFinding(ctx context.Context, key, reason, revisitWhen string) error {
+	return a.record(ctx, a.st.DeferFinding(ctx, key, reason, revisitWhen), "Deferred", "finding", key)
+}
+
+func (a *API) ResolveFinding(ctx context.Context, key, status, resolution string) error {
+	verb := "Resolved"
+	if status == "dismissed" {
+		verb = "Dismissed"
+	}
+	return a.record(ctx, a.st.ResolveFinding(ctx, key, status, resolution), verb, "finding", key)
+}
+
+func (a *API) SaveInitiative(ctx context.Context, in store.InitiativeInput) (store.Initiative, error) {
+	i, err := a.st.SaveInitiative(ctx, in)
+	return i, a.record(ctx, err, "Saved", "initiative", i.Key)
+}
+
+func (a *API) SaveMilestone(ctx context.Context, in store.MilestoneInput) (store.Milestone, error) {
+	m, err := a.st.SaveMilestone(ctx, in)
+	return m, a.record(ctx, err, "Saved", "milestone", m.Key)
+}
+
+func (a *API) Link(ctx context.Context, l store.Link) error {
+	for _, ref := range []string{l.From, l.To} {
+		kind, key, _ := strings.Cut(ref, ":")
+		if strings.TrimSpace(key) == "" {
+			return &store.ValidationError{Field: "ref", Message: "expected kind:value"}
+		}
+		switch kind {
+		case "finding", "initiative", "milestone", "note", "url":
+		case "pr", "issue":
+			repo, n, _ := strings.Cut(key, "#")
+			if _, err := ghread.ValidRepo(repo); err != nil {
+				return err
+			}
+			if number, err := strconv.Atoi(n); err != nil || number < 1 {
+				return &store.ValidationError{Field: "ref", Message: "expected owner/repo#number"}
+			}
+		default:
+			return &store.ValidationError{Field: "ref", Message: "unknown kind"}
+		}
+	}
+	return a.record(ctx, a.st.SaveLink(ctx, l), "Saved", "link", l.From+" to "+l.To)
+}
+
+func (a *API) SaveNote(ctx context.Context, in store.NoteInput) (store.Note, error) {
+	n, err := a.st.SaveNote(ctx, in)
+	return n, a.record(ctx, err, "Saved", "note", strconv.FormatInt(n.ID, 10))
+}
+
+func (a *API) SaveWatch(ctx context.Context, in store.WatchInput) (store.Watch, error) {
+	w, err := a.st.SaveWatch(ctx, in)
+	err = a.record(ctx, err, "Saved", "watch", w.Repo)
+	if err == nil && w.Enabled && a.col != nil {
+		go func() {
+			// The tool request ends before the first collection finishes.
+			bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+			defer cancel()
+			if _, err := a.col.Refresh(bg, w.Repo); err != nil && a.log != nil {
+				a.log.Warn("initial watch refresh failed")
+			}
+		}()
+	}
+	return w, err
+}
+
+func (a *API) PauseWatch(ctx context.Context, repo string, paused bool) error {
+	repo, err := ghread.ValidRepo(repo)
+	if err != nil {
+		return err
+	}
+	if _, err = a.st.GetMemory(ctx, "watch:"+repo); err != nil {
+		return err
+	}
+	_, err = a.st.SaveWatch(ctx, store.WatchInput{Repo: repo, Enabled: new(!paused)})
+	verb := "Resumed"
+	if paused {
+		verb = "Paused"
+	}
+	return a.record(ctx, err, verb, "watch", repo)
+}
+
+func (a *API) Findings(ctx context.Context, repo, status string) ([]store.Finding, error) {
+	if repo != "" {
+		var err error
+		repo, err = ghread.ValidRepo(repo)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return a.st.Findings(ctx, repo, status)
+}
+
+func (a *API) Plans(ctx context.Context, status string) ([]store.Plan, error) {
+	return a.st.Plans(ctx, status)
+}
+
+func (a *API) Watches(ctx context.Context) ([]store.Watch, error) { return a.st.Watches(ctx) }
+func (a *API) LatestSnapshot(ctx context.Context, repo string) (store.Snapshot, []store.SnapshotItem, bool, error) {
+	repo, err := ghread.ValidRepo(repo)
+	if err != nil {
+		return store.Snapshot{}, nil, false, err
+	}
+	return a.st.LatestSnapshot(ctx, repo)
+}
+
+func (a *API) SearchMemory(ctx context.Context, query string, limit int) ([]store.MemoryHit, error) {
+	return a.st.SearchMemory(ctx, query, limit)
+}
+
+func (a *API) GetMemory(ctx context.Context, ref string) (any, error) {
+	return a.st.GetMemory(ctx, ref)
+}

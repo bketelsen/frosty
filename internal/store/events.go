@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"time"
 )
@@ -14,17 +15,28 @@ type Event struct {
 }
 
 func (s *Store) AppendEvent(ctx context.Context, e Event) (Event, error) {
+	e, err := insertEvent(ctx, s.db, e)
+	if err == nil {
+		s.notify()
+	}
+	return e, err
+}
+
+type executor interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+func insertEvent(ctx context.Context, db executor, e Event) (Event, error) {
 	e.At = time.Now().UTC()
 	var data any
 	if e.Data != nil {
 		data = string(e.Data)
 	}
-	result, err := s.db.ExecContext(ctx, `INSERT INTO events(at, kind, subject, summary, data)
+	result, err := db.ExecContext(ctx, `INSERT INTO events(at, kind, subject, summary, data)
  VALUES (?, ?, ?, ?, ?)`, e.At.Format(time.RFC3339Nano), e.Kind, e.Subject, e.Summary, data)
 	if err != nil {
 		return Event{}, err
 	}
-	s.notify()
 	e.ID, err = result.LastInsertId()
 	return e, err
 }
