@@ -1,0 +1,73 @@
+{{define "memory"}}
+<main class="body mem" data-init="@get('/live/memory')" aria-label="Memory">
+  {{template "memory-panels" .}}
+</main>
+{{end}}
+
+{{define "memory-connected"}}
+<span id="live" class="live" role="status">Live</span>
+{{template "memory-panels" .}}
+{{end}}
+
+{{define "memory-panels"}}
+<section class="panel" id="watches">
+  <h2>Watches <span class="count">{{len .Watches}}</span></h2>
+  {{if .Watches}}
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Repo</th><th>Every</th><th>Last look</th><th>Attention</th><th></th></tr></thead>
+      <tbody>
+        {{range .Watches}}
+        <tr>
+          <td class="repo">{{.Repo}}{{if not .Enabled}} <span class="badge b-ice">Paused</span>{{end}}</td>
+          <td>{{.EveryHours}} h</td>
+          <td>{{if .LastSuccess.IsZero}}Never{{else}}<time datetime="{{.LastSuccess.Format "2006-01-02T15:04:05Z07:00"}}">{{.LastSuccess.Local.Format "Jan 2 15:04"}}</time>{{end}}</td>
+          <td>
+            {{with .Error}}<div class="badge b-bad">{{.}}</div>{{end}}
+            {{if .Attention}}<span class="badge b-warn">{{.Attention}}</span>{{else if and (not .LastSuccess.IsZero) (not .Error)}}<span class="badge b-ok">Quiet</span>{{end}}
+          </td>
+          <td><button class="btn" data-repo="{{.Repo}}" data-paused="{{.Enabled}}"
+             data-on:click="@post('/memory/watches/pause', {payload: {repo: el.dataset.repo, paused: el.dataset.paused === 'true'}})">{{if .Enabled}}Pause{{else}}Resume{{end}}</button></td>
+        </tr>
+        {{with .Items}}
+        <tr><td colspan="5"><details>
+          <summary>Latest snapshot · {{len .}} items</summary>
+          <ul>{{range .}}<li>{{.Kind}} · {{if .URL}}<a href="{{.URL}}" rel="noreferrer">{{.Title}}</a>{{else}}{{.Title}}{{end}} {{.Conclusion}}</li>{{end}}</ul>
+        </details></td></tr>
+        {{end}}
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{else}}<div class="empty">No repositories watched.</div>{{end}}
+</section>
+<section class="panel" id="findings">
+  <h2>Findings <span class="count">{{len .Findings}}</span></h2>
+  {{range .Findings}}
+  <div class="row">
+    <div class="main">
+      <div class="title">{{.Title}}</div>
+      <div class="meta">{{.Repo}}{{with .SourceURL}} · <a href="{{.}}" rel="noreferrer">Source</a>{{end}}{{range .Refs}} · {{.}}{{end}}</div>
+      {{if eq .Status "deferred"}}<div class="meta">{{.DeferReason}} · Revisit when {{.RevisitWhen}}</div>{{end}}
+    </div>
+    <span class="badge {{if eq .Status "deferred"}}b-warn{{else}}b-ice{{end}}">{{.Status}}</span>
+    {{if eq .Status "deferred"}}<button class="btn" data-key="{{.Key}}"
+      data-on:click="@post('/memory/findings/undefer', {payload: {key: el.dataset.key}})">Un-defer</button>{{end}}
+  </div>
+  {{else}}<div class="empty">No findings yet.</div>{{end}}
+</section>
+<section class="panel" id="plans">
+  <h2>Plans <span class="count">{{len .Plans}}</span></h2>
+  {{range .Plans}}
+  <article class="ms">
+    <b>{{.Initiative.Title}}</b> <span class="badge b-ice">{{.Initiative.Status}}</span>
+    <div class="summary">{{.Initiative.Summary}}</div>
+    <div class="done"><b>Done when</b> {{.Initiative.DoneWhen}}</div>
+    <div class="links">{{.Done}}/{{len .Milestones}} milestones done</div>
+    <div class="bar"><b style="width:{{.Percent}}%"></b></div>
+    {{with .Next}}<div>Next · <b>{{.Title}}</b> · {{.Acceptance}}</div>{{end}}
+    {{range .Links}}<div class="links">{{.From}} → {{.To}} {{.Relation}}{{with .URL}} · <a href="{{.}}" rel="noreferrer">Evidence</a>{{end}}</div>{{end}}
+  </article>
+  {{else}}<div class="empty">No plans yet.</div>{{end}}
+</section>
+{{end}}

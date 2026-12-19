@@ -31,6 +31,10 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.work)
 	mux.HandleFunc("GET /live/work", s.liveWork)
+	mux.HandleFunc("GET /memory", s.memory)
+	mux.HandleFunc("GET /live/memory", s.liveMemory)
+	mux.Handle("/memory/watches/pause", protect(http.HandlerFunc(s.pauseWatch)))
+	mux.Handle("/memory/findings/undefer", protect(http.HandlerFunc(s.undeferFinding)))
 	mux.Handle("GET /static/", http.FileServerFS(assets))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := tsauth.FromContext(r.Context()); !ok {

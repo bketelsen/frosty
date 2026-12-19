@@ -36,7 +36,7 @@ func TestRootHandlerAdmitsOnlyOwner(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusOK)
 	})
-	h := newRootHandler(web, who, cfg, slog.Default())
+	h := newRootHandler(web, http.NotFoundHandler(), who, cfg, slog.Default())
 	for remote, want := range map[string]int{"owner": 200, "tagged": 403, "other": 403} {
 		for _, path := range []string{"/", "/live/work", "/static/app.css"} {
 			req := httptest.NewRequest("GET", path, nil)
@@ -93,5 +93,25 @@ func TestServeFailsOnUnwritableDataDir(t *testing.T) {
 	checkServeError(t, "data_dir", "-config", writeConfig(t, dir))
 	if _, err := os.Stat(filepath.Join(dir, "tsnet")); !os.IsNotExist(err) {
 		t.Errorf("unexpected tsnet state: %v", err)
+	}
+}
+
+func TestRootHandlerMCPRule(t *testing.T) {
+	cfg := &config.Config{OwnerLogin: "owner@example", MCP: config.MCP{AllowedNodes: []string{"desk"}}}
+	who := peers{"desk": {Login: cfg.OwnerLogin, Node: "desk"}, "phone": {Login: cfg.OwnerLogin, Node: "phone"}}
+	mcp := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })
+	web := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) })
+	h := newRootHandler(web, mcp, who, cfg, slog.Default())
+	for _, tc := range []struct {
+		node, path string
+		want       int
+	}{{"desk", "/mcp", 204}, {"phone", "/mcp", 403}, {"phone", "/", 200}, {"desk", "/memory", 200}} {
+		r := httptest.NewRequest("GET", tc.path, nil)
+		r.RemoteAddr = tc.node
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != tc.want {
+			t.Errorf("%s %s: %d", tc.node, tc.path, w.Code)
+		}
 	}
 }
