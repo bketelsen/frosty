@@ -17,6 +17,8 @@ type workPage struct {
 	Events []store.Event
 }
 
+func (workPage) Title() string { return "Work" }
+
 func (s *Server) work(w http.ResponseWriter, r *http.Request) {
 	id, _ := tsauth.FromContext(r.Context())
 	events, err := s.st.RecentEvents(r.Context(), activityLimit)

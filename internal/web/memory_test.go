@@ -1,0 +1,170 @@
+package web
+
+import (
+	"bufio"
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/bketelsen/frosty/internal/store"
+)
+
+func TestMemoryPageShowsPlanSummaryAndDoneWhen(t *testing.T) {
+	st, h := testServer(t)
+	c := t.Context()
+	_, err := st.SaveInitiative(c, store.InitiativeInput{Key: "i", Title: "Plan", Summary: "Make releases predictable.", DoneWhen: "Twice weekly"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = st.SaveMilestone(c, store.MilestoneInput{Key: "m", Initiative: "i", Title: "First release", Acceptance: "Install succeeds"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = st.SaveLink(c, store.Link{From: "finding:issue", To: "milestone:m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := get(identified(h), "/memory")
+	if w.Code != 200 {
+		t.Fatal(w.Code)
+	}
+	body := w.Body.String()
+	for _, want := range []string{`data-init="@get('/live/memory')"`, "Plan", "Make releases predictable.", "Done when", "Twice weekly", "0/1", "First release", "Install succeeds", "finding:issue"} {
+		_, tail, ok := strings.Cut(body, want)
+		if !ok {
+			t.Fatalf("missing or out of order %s", want)
+		}
+		body = tail
+	}
+}
+
+func TestMemoryPageEscapesSnapshotText(t *testing.T) {
+	st, h := testServer(t)
+	c := t.Context()
+	_, err := st.SaveWatch(c, store.WatchInput{Repo: "a/b"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = st.SaveSnapshot(c, store.Snapshot{ID: "s", Repo: "a/b", ObservedAt: time.Now()}, []store.SnapshotItem{{Kind: "issue", Title: "<script>bad()</script>"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := get(identified(h), "/memory").Body.String()
+	if !strings.Contains(body, "&lt;script&gt;bad()&lt;/script&gt;") || strings.Contains(body, "<script>bad()") {
+		t.Fatal("snapshot text missing or unsafe")
+	}
+}
+
+func postMemory(h http.Handler, path, body, header, site string) int {
+	r := httptest.NewRequest("POST", path, strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	if header != "" {
+		r.Header.Set("Datastar-Request", header)
+	}
+	r.Header.Set("Sec-Fetch-Site", site)
+	w := httptest.NewRecorder()
+	identified(h).ServeHTTP(w, r)
+	return w.Code
+}
+
+const pausePath = "/memory/watches/pause"
+const undeferPath = "/memory/findings/undefer"
+
+func TestPauseWatchAction(t *testing.T) {
+	st, h := testServer(t)
+	_, err := st.SaveWatch(t.Context(), store.WatchInput{Repo: "frostyard/sled"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []string{"true", "false"} {
+		code := postMemory(h, pausePath, `{"repo":"frostyard/sled","paused":`+v+`}`, "true", "same-origin")
+		ws, err := st.Watches(t.Context())
+		if code/100 != 2 || err != nil || ws[0].Enabled != (v == "false") {
+			t.Fatal(code, ws, err)
+		}
+	}
+	events, err := st.RecentEvents(t.Context(), 2)
+	if err != nil || len(events) != 2 || events[0].Summary != "Resumed watch frostyard/sled" || events[1].Summary != "Paused watch frostyard/sled" {
+		t.Fatal(events, err)
+	}
+}
+
+func TestUndeferFindingAction(t *testing.T) {
+	st, h := testServer(t)
+	c := t.Context()
+	_, err := st.SaveFinding(c, store.FindingInput{Key: "frostyard/sled#12", Title: "Bug", Problem: "failure", Repo: "frostyard/sled"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeferFinding(c, "frostyard/sled#12", "busy", "later"); err != nil {
+		t.Fatal(err)
+	}
+	code := postMemory(h, undeferPath, `{"key":"frostyard/sled#12"}`, "true", "same-origin")
+	fs, err := st.Findings(c, "", "open")
+	if code/100 != 2 || err != nil || len(fs) != 1 {
+		t.Fatal(code, err)
+	}
+	events, err := st.RecentEvents(c, 1)
+	if err != nil || len(events) != 1 || events[0].Summary != "Reopened deferred finding frostyard/sled#12" {
+		t.Fatal(events, err)
+	}
+}
+
+func TestPostWithoutDatastarHeaderForbidden(t *testing.T) {
+	_, h := testServer(t)
+	for _, p := range []string{pausePath, undeferPath} {
+		if got := postMemory(h, p, "{}", "", "same-origin"); got != 403 {
+			t.Error(p, got)
+		}
+	}
+}
+
+func TestCrossSitePostForbidden(t *testing.T) {
+	_, h := testServer(t)
+	for _, p := range []string{pausePath, undeferPath} {
+		if got := postMemory(h, p, "{}", "true", "cross-site"); got != 403 {
+			t.Error(p, got)
+		}
+	}
+}
+
+func TestLiveMemoryStreamsOnChange(t *testing.T) {
+	st, h := testServer(t)
+	server := httptest.NewServer(identified(h))
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "GET", server.URL+"/live/memory", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := server.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatal(resp.Status)
+	}
+	r := bufio.NewReader(resp.Body)
+	readPatch(t, r)
+	_, err = st.SaveWatch(t.Context(), store.WatchInput{Repo: "a/b"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame := readPatch(t, r)
+	for _, want := range []string{`id="watches"`, `id="findings"`, `id="plans"`, "a/b"} {
+		if !strings.Contains(frame, want) {
+			t.Error(want)
+		}
+	}
+	cancel()
+	for deadline := time.Now().Add(time.Second); st.ChangeSubscribers() != 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("subscriber leaked")
+		}
+	}
+}

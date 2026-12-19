@@ -16,16 +16,28 @@ import (
 
 	"tailscale.com/tsnet"
 
+	"github.com/bketelsen/frosty/internal/agentapi"
 	"github.com/bketelsen/frosty/internal/config"
+	"github.com/bketelsen/frosty/internal/ghread"
 	"github.com/bketelsen/frosty/internal/github"
+	"github.com/bketelsen/frosty/internal/mcpserver"
+	"github.com/bketelsen/frosty/internal/memory"
 	"github.com/bketelsen/frosty/internal/store"
 	"github.com/bketelsen/frosty/internal/tsauth"
 	"github.com/bketelsen/frosty/internal/web"
 	"github.com/bketelsen/frosty/internal/webhook"
 )
 
-func newRootHandler(web http.Handler, who tsauth.WhoIser, cfg *config.Config, log *slog.Logger) http.Handler {
-	return tsauth.Middleware(who, tsauth.OwnerRule(cfg.OwnerLogin), log)(web)
+func newRootHandler(web, mcp http.Handler, who tsauth.WhoIser, cfg *config.Config, log *slog.Logger) http.Handler {
+	dashboard := tsauth.Middleware(who, tsauth.OwnerRule(cfg.OwnerLogin), log)(web)
+	agent := tsauth.Middleware(who, tsauth.MCPRule(cfg.OwnerLogin, cfg.MCP.AllowedNodes), log)(mcp)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/mcp" {
+			agent.ServeHTTP(w, r)
+			return
+		}
+		dashboard.ServeHTTP(w, r)
+	})
 }
 
 func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
@@ -126,8 +138,21 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		}
 	}
 	defer ln.Close()
+
+	reader := ghread.Anonymous{UserAgent: "frosty/" + version}
+	collector := &memory.Collector{Store: st, Reader: reader, Log: log}
+	api := agentapi.New(st, reader, collector, version, log)
+	mcp := mcpserver.Handler(mcpserver.New(api, version, log), log)
+	workerCtx, stopWorker := context.WithCancel(ctx)
+	workerDone := make(chan struct{})
+	go func() {
+		defer close(workerDone)
+		collector.Loop(workerCtx, time.Minute)
+	}()
+	defer func() { stopWorker(); <-workerDone }()
+
 	if len(apps) == 0 {
-		return serveHTTP(ctx, ln, newRootHandler(dashboard.Handler(), who, cfg, log))
+		return serveHTTP(ctx, ln, newRootHandler(dashboard.Handler(), mcp, who, cfg, log))
 	}
 
 	client := github.NewClient(apps, github.Options{
@@ -136,7 +161,7 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	dashboard.WithGitHub(web.GitHubDeps{
 		Client: client, Users: github.NewUserTokens(client, st, cfg.GitHub.UserLogin), Store: st, BaseURL: baseURL,
 	})
-	handler := newRootHandler(dashboard.Handler(), who, cfg, log)
+	handler := newRootHandler(dashboard.Handler(), mcp, who, cfg, log)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 

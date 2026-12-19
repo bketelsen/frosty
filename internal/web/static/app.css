@@ -126,3 +126,11 @@ td { border-bottom: 1px solid var(--line); padding: 8px; vertical-align: top; }
   .counter { flex: 1 1 100px; min-width: 0; }
   .who { width: 100%; }
 }
+
+.mem .panel { min-width: 0; overflow-wrap: anywhere; }
+.mem h2 { margin-top: 0; }
+.mem .btn, .mem summary { cursor: pointer; }
+.mem .btn:hover { background: var(--ice-soft); }
+.mem details { max-height: 16rem; overflow: auto; }
+.mem ul { padding-left: 1.2rem; }
+#plans { grid-column: 1 / -1; }

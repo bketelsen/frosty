@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{{if .Settings}}GitHub settings{{else}}Work{{end}} · Frosty</title>
+  <title>{{.Title}} · Frosty</title>
   <link rel="stylesheet" href="/static/app.css">
   {{if not .Settings}}
   <script type="module" src="/static/datastar.js"></script>
@@ -15,17 +15,17 @@
       <header class="top">
         <span class="brand">❄ Frosty</span>
         <nav class="nav">
-          <a {{if not .Settings}}class="on" aria-current="page" {{end}}href="/">Work</a>
+          <a href="/"{{if eq .Title "Work"}} class="on" aria-current="page"{{end}}>Work</a>
           <span>Pull requests</span>
-          <span>Memory</span>
-          {{if .GitHubConfigured}}<a {{if .Settings}}class="on" aria-current="page" {{end}}href="/settings/github">Settings</a>{{end}}
+          <a href="/memory"{{if eq .Title "Memory"}} class="on" aria-current="page"{{end}}>Memory</a>
+          {{if .GitHubConfigured}}<a href="/settings/github"{{if .Settings}} class="on" aria-current="page"{{end}}>Settings</a>{{end}}
         </nav>
         <div class="who">
           {{if not .Settings}}<span id="live" role="status">Connecting…</span>{{end}}
           <span>{{.Identity.Login}} · {{.Identity.Node}}</span>
         </div>
       </header>
-      {{if .Settings}}{{template "settings_github" .}}{{else}}{{template "work" .}}{{end}}
+      {{if .Settings}}{{template "settings_github" .}}{{else if eq .Title "Memory"}}{{template "memory" .}}{{else}}{{template "work" .}}{{end}}
     </div>
   </div>
 </body>

@@ -38,6 +38,8 @@ type githubSettingsPage struct {
 	Apps []githubAppView
 }
 
+func (githubSettingsPage) Title() string { return "GitHub settings" }
+
 type githubAppView struct {
 	Name, Account, LinkURL, Login string
 	Repos                         []store.InstallationRepo
