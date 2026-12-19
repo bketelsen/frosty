@@ -13,10 +13,17 @@ import (
 //go:embed templates/*.html static/*
 var assets embed.FS
 
+type pageLayout struct {
+	Identity         tsauth.Identity
+	GitHubConfigured bool
+	Settings         bool
+}
+
 type Server struct {
 	st        *store.Store
 	log       *slog.Logger
 	templates *template.Template
+	github    *githubSettings
 }
 
 func New(st *store.Store, log *slog.Logger) (*Server, error) {
@@ -32,6 +39,17 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /{$}", s.work)
 	mux.HandleFunc("GET /live/work", s.liveWork)
 	mux.Handle("GET /static/", http.FileServerFS(assets))
+	if s.github != nil {
+		mux.HandleFunc("GET /settings/github", s.settingsGitHub)
+		mux.HandleFunc("GET /github/link/{app}", s.linkGitHub)
+		mux.HandleFunc("GET /github/callback", s.callbackGitHub)
+		headOAuth := func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Allow", "GET")
+			http.Error(w, "Method not allowed.", http.StatusMethodNotAllowed)
+		}
+		mux.HandleFunc("HEAD /github/link/{app}", headOAuth)
+		mux.HandleFunc("HEAD /github/callback", headOAuth)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := tsauth.FromContext(r.Context()); !ok {
 			http.Error(w, "forbidden", http.StatusForbidden)

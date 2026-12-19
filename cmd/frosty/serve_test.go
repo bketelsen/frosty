@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
 	"fmt"
 	"io"
 	"log/slog"
@@ -12,8 +14,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bketelsen/frosty/internal/config"
+	"github.com/bketelsen/frosty/internal/github"
 	"github.com/bketelsen/frosty/internal/tsauth"
 )
 
@@ -93,5 +97,98 @@ func TestServeFailsOnUnwritableDataDir(t *testing.T) {
 	checkServeError(t, "data_dir", "-config", writeConfig(t, dir))
 	if _, err := os.Stat(filepath.Join(dir, "tsnet")); !os.IsNotExist(err) {
 		t.Errorf("unexpected tsnet state: %v", err)
+	}
+}
+
+func TestServeRejectsIncompleteGitHubConfiguration(t *testing.T) {
+	for _, tc := range []struct{ name, github, app, want string }{
+		{"login", "", "app_id = 7\naccount = \"example\"\nclient_id = \"client\"\n", "github.user_login"},
+		{"app id", "[github]\nuser_login = \"example\"\n", "account = \"example\"\nclient_id = \"client\"\n", "app_id"},
+		{"account", "[github]\nuser_login = \"example\"\n", "app_id = 7\nclient_id = \"client\"\n", "account"},
+		{"client id", "[github]\nuser_login = \"example\"\n", "app_id = 7\naccount = \"example\"\n", "client_id"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeConfig(t, t.TempDir())
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			data = append(data, []byte(tc.github+"[[apps]]\nname = \"example\"\n"+tc.app)...)
+			if err := os.WriteFile(path, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			checkServeError(t, tc.want, "-config", path)
+		})
+	}
+}
+
+func TestServeGitHubEndpoints(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	for _, field := range []string{"api_url", "web_url"} {
+		for i, raw := range []string{
+			"", "marker", "ftp://marker.example", "https://:443", "https://marker@github.example",
+			"https://github.example?marker", "https://github.example#marker", "https://marker.example/%zz",
+			"https://marker.example?", "https://marker.example#", "https://marker.example:99999", srv.URL + "/base",
+		} {
+			dir := t.TempDir()
+			path := filepath.Join(t.TempDir(), "test.toml")
+			data := fmt.Sprintf(`owner_login = 'example'
+data_dir = %q
+[github]
+user_login = 'example'
+%s = %q
+[[apps]]
+name = 'example'
+account = 'example'
+client_id = 'example'
+app_id = 1
+`, dir, field, raw)
+			if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+				t.Fatal(err)
+			}
+			want := "github." + field
+			if raw == srv.URL+"/base" {
+				want = "private_key_file" // A local base with a port passes endpoint validation.
+			}
+			err := serve(t.Context(), []string{"-config", path}, io.Discard, io.Discard)
+			if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "marker") {
+				t.Errorf("%s case %d: expected sanitized %s error", field, i, want)
+			}
+			if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+				t.Fatal("startup changed data directory")
+			}
+		}
+	}
+}
+
+type cancelLog struct {
+	bytes.Buffer
+	cancel context.CancelFunc
+}
+
+func (l *cancelLog) Write(p []byte) (int, error) {
+	l.cancel()
+	return l.Buffer.Write(p)
+}
+
+func TestInstallationSyncLogsAppAndStatus(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal("could not generate key")
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		io.WriteString(w, `{"message":"external-marker"}`)
+	}))
+	defer srv.Close()
+	app := github.NewApp("fixture-app", "example", "client", 1, key, "")
+	client := github.NewClient([]*github.App{app}, github.Options{APIURL: srv.URL})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	out := &cancelLog{cancel: cancel}
+	installationSync(nil).run(ctx, client, nil, slog.New(slog.NewTextHandler(out, nil)))
+	if !strings.Contains(out.String(), "fixture-app") || !strings.Contains(out.String(), "403") || strings.Contains(out.String(), "external-marker") {
+		t.Fatal("expected only sanitized app and HTTP status context")
 	}
 }

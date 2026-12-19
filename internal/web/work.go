@@ -13,8 +13,8 @@ import (
 const activityLimit = 50
 
 type workPage struct {
-	Identity tsauth.Identity
-	Events   []store.Event
+	pageLayout
+	Events []store.Event
 }
 
 func (s *Server) work(w http.ResponseWriter, r *http.Request) {
@@ -26,7 +26,8 @@ func (s *Server) work(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := s.templates.ExecuteTemplate(w, "layout.html", workPage{Identity: id, Events: events}); err != nil {
+	data := workPage{pageLayout: pageLayout{Identity: id, GitHubConfigured: s.github != nil}, Events: events}
+	if err := s.templates.ExecuteTemplate(w, "layout.html", data); err != nil {
 		s.log.Error("render Work page", "error", err)
 	}
 }

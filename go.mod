@@ -4,6 +4,7 @@ go 1.27.4
 
 require (
 	github.com/BurntSushi/toml v1.6.0
+	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/starfederation/datastar-go v1.2.2
 	modernc.org/sqlite v1.64.0
 	tailscale.com v1.106.7

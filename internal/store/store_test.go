@@ -58,8 +58,12 @@ func TestOpenTwiceSkipsAppliedMigrations(t *testing.T) {
 		t.Fatal(err)
 	}
 	s = openStore(t, path)
+	files, err := migrations.ReadDir("migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
 	var count, version int
-	if err := s.db.QueryRow("SELECT count(*), min(version) FROM schema_migrations").Scan(&count, &version); err != nil || count != 1 || version != 1 {
+	if err := s.db.QueryRow("SELECT count(*), min(version) FROM schema_migrations").Scan(&count, &version); err != nil || count != len(files) || version != 1 {
 		t.Fatalf("count=%d version=%d err=%v", count, version, err)
 	}
 }
