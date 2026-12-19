@@ -35,3 +35,27 @@ Start with [the example configuration](docs/frosty.example.toml). Set your owner
 ```
 
 The release build has no `-dev-listen` flag. The dashboard admits only untagged devices belonging to the configured owner. Tag machines that run model-written code and restrict access with a Tailscale ACL.
+
+## Set up both GitHub Apps
+
+Create one private App for your organization and one for your personal account. Pick a distinct App name for each. Both Apps can use the same public webhook URL and dashboard OAuth callback URL. Replace the example accounts and hosts below with your own.
+
+```sh
+credentials="$HOME/.local/share/frosty/app-credentials"
+webhook_url='https://hooks.example.com/github/webhook'
+callback_url='https://frosty.your-tailnet.ts.net/github/callback'
+
+./frosty app-setup -account example-org -org -name 'Frosty Example Org' \
+  -webhook-url "$webhook_url" -callback-url "$callback_url" -out "$credentials"
+
+./frosty app-setup -account example-user -name 'Frosty Example User' \
+  -webhook-url "$webhook_url" -callback-url "$callback_url" -out "$credentials"
+```
+
+For each command, open the printed loopback URL in a browser on the machine running the command. Sign in with the account that owns the personal App or has permission to create Apps for the organization. Confirm creation, then follow the printed installation URL and select the repositories Frosty should access.
+
+Copy both printed `[[apps]]` blocks into your local configuration. Set `github.user_login` to the personal GitHub login you will use to link both Apps. Keep the generated files outside the repository. The setup directory and credential files have modes `0700` and `0600`.
+
+Set the same absolute `webhook.socket` path for `frosty serve` and `frosty webhook`, and create its parent directory before startup. It must be writable by `serve` and traversable by both services. For separate service users, give both access to the socket through a shared group and a setgid parent directory so the socket inherits that group. If you use systemd credentials, supply the private keys and client secrets to `serve`, and the webhook secrets to `webhook`. Use the matching relative credential names in the `[[apps]]` blocks. See [the example configuration](docs/frosty.example.toml) and [the Caddy example](docs/caddy.example) for the webhook proxy and allowlist.
+
+Start `frosty serve` and `frosty webhook` with their local configuration. Open the dashboard over Tailscale, go to **Settings**, and click **Link** for each App. Authorize both with the configured GitHub login.

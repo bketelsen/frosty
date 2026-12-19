@@ -18,6 +18,7 @@ type Config struct {
 	MCP        MCP       `toml:"mcp"`
 	Limits     Limits    `toml:"limits"`
 	Webhook    Webhook   `toml:"webhook"`
+	GitHub     GitHub    `toml:"github"`
 	Apps       []App     `toml:"apps"`
 	Stageflow  Stageflow `toml:"stageflow"`
 }
@@ -48,8 +49,15 @@ type Webhook struct {
 	AllowedTags  []string `toml:"allowed_tags"`
 }
 
+type GitHub struct {
+	UserLogin string `toml:"user_login"`
+	APIURL    string `toml:"api_url"`
+	WebURL    string `toml:"web_url"`
+}
+
 type App struct {
 	Name              string `toml:"name"`
+	Account           string `toml:"account"`
 	AppID             int64  `toml:"app_id"`
 	ClientID          string `toml:"client_id"`
 	PrivateKeyFile    string `toml:"private_key_file"`
@@ -81,6 +89,7 @@ func Load(path string) (*Config, error) {
 		Tailnet: Tailnet{Hostname: "frosty"},
 		Limits:  Limits{MaxTasks: 4, MaxTasksPerRepo: 2, Budget: 4, CITimeout: Duration{45 * time.Minute}},
 		Webhook: Webhook{Hostname: "frosty-hooks", Socket: "/run/frosty/events.sock"},
+		GitHub:  GitHub{APIURL: "https://api.github.com", WebURL: "https://github.com"},
 	}
 	md, err := toml.DecodeFile(path, c)
 	if err != nil {
@@ -136,6 +145,30 @@ func (c *Config) ValidateServe() error {
 		return errors.New("tailnet.state_dir is required")
 	}
 	return nil
+}
+
+func (c *Config) ValidateWebhook() error {
+	if !filepath.IsAbs(c.Webhook.Socket) {
+		return errors.New("webhook.socket must be an absolute path")
+	}
+	if !hasAllowlistEntry(c.Webhook.AllowedNodes) && !hasAllowlistEntry(c.Webhook.AllowedTags) {
+		return errors.New("webhook.allowed_nodes or webhook.allowed_tags is required")
+	}
+	for _, app := range c.Apps {
+		if app.AppID > 0 && strings.TrimSpace(app.WebhookSecretFile) != "" {
+			return nil
+		}
+	}
+	return errors.New("at least one entry in apps must provide app_id and webhook_secret_file")
+}
+
+func hasAllowlistEntry(entries []string) bool {
+	for _, entry := range entries {
+		if strings.TrimSpace(entry) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *Config) DBPath() string { return filepath.Join(c.DataDir, "frosty.db") }

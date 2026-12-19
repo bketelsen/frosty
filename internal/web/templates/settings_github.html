@@ -1,0 +1,38 @@
+{{define "settings_github"}}
+<main class="body">
+  <h1>GitHub settings</h1>
+  {{range .Apps}}
+  <section>
+    <h2>{{.Name}} <span class="count">{{.Account}}</span></h2>
+    <div class="row">
+      <div class="main">
+        {{if .Linked}}
+        <div class="title">Linked as {{.Login}}</div>
+        <div class="meta">
+          Refresh token {{if .RefreshExpired}}expired{{else}}expires{{end}}
+          <time datetime="{{.RefreshExpiresAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.RefreshExpiresAt.Format "2006-01-02 15:04 MST"}}</time>
+        </div>
+        {{else}}
+        <div class="title">Not linked</div>
+        {{end}}
+      </div>
+      <a class="btn" href="{{.LinkURL}}">{{if .Linked}}Relink{{else}}Link{{end}}</a>
+    </div>
+    <div class="row">
+      <div class="main">
+        <div class="title">Installed repositories</div>
+        {{if .Repos}}
+        <ul>
+          {{range .Repos}}<li class="repo">{{.FullName}}</li>{{end}}
+        </ul>
+        {{else}}
+        <div class="meta">No installed repositories.</div>
+        {{end}}
+      </div>
+    </div>
+  </section>
+  {{else}}
+  <p>No GitHub Apps are configured.</p>
+  {{end}}
+</main>
+{{end}}

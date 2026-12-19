@@ -10,14 +10,18 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"tailscale.com/tsnet"
 
 	"github.com/bketelsen/frosty/internal/config"
+	"github.com/bketelsen/frosty/internal/github"
 	"github.com/bketelsen/frosty/internal/store"
 	"github.com/bketelsen/frosty/internal/tsauth"
 	"github.com/bketelsen/frosty/internal/web"
+	"github.com/bketelsen/frosty/internal/webhook"
 )
 
 func newRootHandler(web http.Handler, who tsauth.WhoIser, cfg *config.Config, log *slog.Logger) http.Handler {
@@ -49,6 +53,29 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if err := cfg.ValidateServe(); err != nil {
 		return err
 	}
+	if len(cfg.Apps) != 0 {
+		if strings.TrimSpace(cfg.GitHub.UserLogin) == "" {
+			return errors.New("github.user_login is required when GitHub Apps are configured")
+		}
+		if !github.ValidEndpointBase(cfg.GitHub.APIURL) {
+			return errors.New("github.api_url must be an HTTP(S) base URL without credentials, query or fragment")
+		}
+		if !github.ValidEndpointBase(cfg.GitHub.WebURL) {
+			return errors.New("github.web_url must be an HTTP(S) base URL without credentials, query or fragment")
+		}
+		if !filepath.IsAbs(cfg.Webhook.Socket) {
+			return errors.New("webhook.socket must be an absolute path")
+		}
+		for _, app := range cfg.Apps {
+			if app.AppID <= 0 || strings.TrimSpace(app.Account) == "" || strings.TrimSpace(app.ClientID) == "" {
+				return fmt.Errorf("github: app %q must provide a positive app_id, account and client_id", app.Name)
+			}
+		}
+	}
+	apps, err := github.LoadApps(cfg.Apps)
+	if err != nil {
+		return err
+	}
 	if err := checkDataDir(cfg.DataDir); err != nil {
 		return fmt.Errorf("data_dir: %w", err)
 	}
@@ -72,7 +99,10 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if ln == nil {
+	var baseURL string
+	if ln != nil {
+		baseURL = "http://" + ln.Addr().String()
+	} else {
 		node, err := startNode(ctx, cfg.Tailnet, log)
 		if err != nil {
 			return err
@@ -87,8 +117,74 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 			return fmt.Errorf("tsnet local client unavailable: %w", err)
 		}
 		who = tsauth.LocalClient{C: client}
+		if len(apps) != 0 {
+			domains := node.CertDomains()
+			if len(domains) == 0 || domains[0] == "" {
+				return errors.New("tsnet certificate domain is unavailable")
+			}
+			baseURL = "https://" + domains[0]
+		}
 	}
-	return serveHTTP(ctx, ln, newRootHandler(dashboard.Handler(), who, cfg, log))
+	defer ln.Close()
+	if len(apps) == 0 {
+		return serveHTTP(ctx, ln, newRootHandler(dashboard.Handler(), who, cfg, log))
+	}
+
+	client := github.NewClient(apps, github.Options{
+		APIURL: cfg.GitHub.APIURL, WebURL: cfg.GitHub.WebURL, UserAgent: "frosty/" + version,
+	})
+	dashboard.WithGitHub(web.GitHubDeps{
+		Client: client, Users: github.NewUserTokens(client, st, cfg.GitHub.UserLogin), Store: st, BaseURL: baseURL,
+	})
+	handler := newRootHandler(dashboard.Handler(), who, cfg, log)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	syncRequests := make(installationSync, 1)
+	noticeListener := webhook.Listener{Path: cfg.Webhook.Socket, Store: st, Handler: syncRequests, Log: log}
+	listenerDone := make(chan error, 1)
+	go func() {
+		listenerDone <- noticeListener.Serve(ctx)
+		cancel()
+	}()
+	syncDone := make(chan struct{})
+	go func() {
+		defer close(syncDone)
+		syncRequests.run(ctx, client, st, log)
+	}()
+	httpErr := serveHTTP(ctx, ln, handler)
+	cancel()
+	<-syncDone
+	return errors.Join(httpErr, <-listenerDone)
+}
+
+type installationSync chan struct{}
+
+func (s installationSync) HandleNotice(_ context.Context, n webhook.Notice) {
+	switch n.Event {
+	case "installation", "installation_repositories":
+		// One queued request covers all changes arriving during a sync.
+		select {
+		case s <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (s installationSync) run(ctx context.Context, client *github.Client, st *store.Store, log *slog.Logger) {
+	ticker := time.NewTicker(time.Hour)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		if err := client.SyncInstallations(ctx, st); err != nil && ctx.Err() == nil {
+			log.Error("GitHub installation sync failed", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		case <-s:
+		}
+	}
 }
 
 func checkDataDir(dir string) error {

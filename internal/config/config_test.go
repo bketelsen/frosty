@@ -116,3 +116,59 @@ func TestLoadDoesNotEchoInvalidValues(t *testing.T) {
 		t.Error("invalid value accepted or disclosed")
 	}
 }
+
+func TestLoadConfigGitHubDefaults(t *testing.T) {
+	c, err := loadText(t, minimal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.GitHub.APIURL != "https://api.github.com" || c.GitHub.WebURL != "https://github.com" {
+		t.Errorf("GitHub defaults = %+v", c.GitHub)
+	}
+
+	const settings = `
+[github]
+user_login = "example-user"
+api_url = "https://api.example.invalid"
+web_url = "https://github.example.invalid"
+
+[[apps]]
+name = "example"
+account = "example-org"
+`
+	c, err = loadText(t, minimal+settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.GitHub.UserLogin != "example-user" || c.GitHub.APIURL != "https://api.example.invalid" ||
+		c.GitHub.WebURL != "https://github.example.invalid" || c.Apps[0].Account != "example-org" {
+		t.Error("custom GitHub settings did not load")
+	}
+}
+
+func TestValidateWebhook(t *testing.T) {
+	app := App{AppID: 42, WebhookSecretFile: "fixture-secret-file"}
+	for _, tc := range []struct {
+		name    string
+		apps    []App
+		webhook Webhook
+		want    string
+	}{
+		{"no apps", nil, Webhook{Socket: "/run/frosty/hooks.sock", AllowedNodes: []string{"example-node"}}, "apps"},
+		{"no app with both fields", []App{{AppID: 42}, {WebhookSecretFile: "fixture-secret-file"}}, Webhook{
+			Socket: "/run/frosty/hooks.sock", AllowedNodes: []string{"example-node"},
+		}, "apps"},
+		{"relative socket", []App{app}, Webhook{Socket: "hooks.sock", AllowedNodes: []string{"example-node"}}, "webhook.socket"},
+		{"empty allowlist", []App{app}, Webhook{Socket: "/run/frosty/hooks.sock"}, "allowed_nodes"},
+		{"nodes allowed", []App{{}, app}, Webhook{Socket: "/run/frosty/hooks.sock", AllowedNodes: []string{"example-node"}}, ""},
+		{"tags allowed", []App{app}, Webhook{Socket: "/run/frosty/hooks.sock", AllowedTags: []string{"tag:example"}}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := Config{Apps: tc.apps, Webhook: tc.webhook}
+			err := c.ValidateWebhook()
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Errorf("ValidateWebhook error = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
