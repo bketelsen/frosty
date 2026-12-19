@@ -1,0 +1,42 @@
+package web
+
+import (
+	"embed"
+	"html/template"
+	"log/slog"
+	"net/http"
+
+	"github.com/bketelsen/frosty/internal/store"
+	"github.com/bketelsen/frosty/internal/tsauth"
+)
+
+//go:embed templates/*.html static/*
+var assets embed.FS
+
+type Server struct {
+	st        *store.Store
+	log       *slog.Logger
+	templates *template.Template
+}
+
+func New(st *store.Store, log *slog.Logger) (*Server, error) {
+	templates, err := template.ParseFS(assets, "templates/*.html")
+	if err != nil {
+		return nil, err
+	}
+	return &Server{st: st, log: log, templates: templates}, nil
+}
+
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", s.work)
+	mux.HandleFunc("GET /live/work", s.liveWork)
+	mux.Handle("GET /static/", http.FileServerFS(assets))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := tsauth.FromContext(r.Context()); !ok {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+}

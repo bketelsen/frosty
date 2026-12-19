@@ -1,0 +1,60 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+
+	"github.com/bketelsen/frosty/internal/events"
+	_ "modernc.org/sqlite"
+)
+
+type Store struct {
+	db      *sql.DB
+	changes *events.Broadcaster
+}
+
+func Open(ctx context.Context, path string) (*Store, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	dir := filepath.Dir(abs)
+	info, err := os.Stat(dir)
+	if err != nil {
+		return nil, fmt.Errorf("database directory: %w", err)
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("database directory %q is not a directory", dir)
+	}
+
+	// The database will hold credentials (GitHub refresh tokens), so create it owner-only.
+	// SQLite gives its -wal and -shm files the database file's permissions.
+	f, err := os.OpenFile(abs, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("database file: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return nil, err
+	}
+
+	dsn := url.URL{Scheme: "file", Path: filepath.ToSlash(abs), RawQuery: "_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)"}
+	db, err := sql.Open("sqlite", dsn.String())
+	if err != nil {
+		return nil, err
+	}
+	s := &Store{db: db, changes: events.NewBroadcaster()}
+	if err := s.migrate(ctx); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("open database %q: %w", path, err)
+	}
+	return s, nil
+}
+
+func (s *Store) Close() error                       { return s.db.Close() }
+func (s *Store) Changes() (<-chan struct{}, func()) { return s.changes.Subscribe() }
+func (s *Store) ChangeSubscribers() int             { return s.changes.Len() }
+func (s *Store) notify()                            { s.changes.Notify() }

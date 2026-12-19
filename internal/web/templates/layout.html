@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Work · Frosty</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <script type="module" src="/static/datastar.js"></script>
+</head>
+<body>
+  <div class="dashboard">
+    <div class="frame">
+      <header class="top">
+        <span class="brand">❄ Frosty</span>
+        <nav class="nav">
+          <a class="on" href="/" aria-current="page">Work</a>
+          <span>Pull requests</span>
+          <span>Memory</span>
+        </nav>
+        <div class="who">
+          <span id="live" role="status">Connecting…</span>
+          <span>{{.Identity.Login}} · {{.Identity.Node}}</span>
+        </div>
+      </header>
+      {{template "work" .}}
+    </div>
+  </div>
+</body>
+</html>

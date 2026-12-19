@@ -1,0 +1,46 @@
+# Service (design §7.1 and §16). Create a writable data directory before starting.
+owner_login = "you@github"
+data_dir = "/var/lib/frosty"
+
+# Tailscale (design §7.2). Secret paths can be absolute or systemd credential names.
+[tailnet]
+hostname = "frosty"
+state_dir = "/var/lib/frosty/tsnet"
+# Leave empty to use TS_AUTHKEY or existing node state.
+auth_key_file = ""
+
+# Agent access (design §7.2 and §12).
+[mcp]
+allowed_nodes = ["your-workstation"]
+
+# Queue, attempt budget and CI (design §9 and §16).
+[limits]
+max_tasks = 4
+max_tasks_per_repo = 2
+budget = 4
+ci_timeout = "45m"
+
+# Webhook process (design §7.1 and §7.2).
+[webhook]
+hostname = "frosty-hooks"
+state_dir = "/var/lib/frosty-hooks/tsnet"
+auth_key_file = "hooks-auth-key"
+socket = "/run/frosty/events.sock"
+allowed_nodes = ["your-proxy"]
+allowed_tags = ["tag:your-proxy"]
+
+# GitHub Apps (design §7.4). Repeat this section for each account.
+[[apps]]
+name = "your-account"
+app_id = 0
+client_id = "your-client-id"
+private_key_file = "app-private-key"
+client_secret_file = "app-client-secret"
+webhook_secret_file = "app-webhook-secret"
+
+# Stageflow Host and checkout helper (design §7.3).
+[stageflow]
+mcp_url = "https://stageflow.example.invalid/mcp"
+token_file = "stageflow-token"
+project_root = "/srv/stageflow/projects"
+stage_account = "your-stage-account"
