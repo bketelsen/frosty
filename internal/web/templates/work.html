@@ -1,0 +1,44 @@
+{{define "work"}}
+<main class="body" data-init="@get('/live/work')" aria-label="Work">
+  <div class="counters">
+    <div class="counter you"><div class="n">0</div><div class="t">Need you</div></div>
+    <div class="counter"><div class="n">0</div><div class="t">Running</div></div>
+    <div class="counter"><div class="n">0</div><div class="t">Queued</div></div>
+    <div class="counter"><div class="n">0</div><div class="t">Open PRs</div></div>
+    <div class="counter"><div class="n">0</div><div class="t">Merged this week</div></div>
+  </div>
+  <section id="needs-you">
+    <h2>Needs you</h2>
+    <div class="row you empty">Nothing needs you.</div>
+  </section>
+  <section id="running">
+    <h2>Running</h2>
+    <div class="row empty">Nothing running.</div>
+  </section>
+  <section id="queued">
+    <h2>Queued</h2>
+    <div class="row empty">Nothing queued.</div>
+  </section>
+  {{template "activity" .Events}}
+</main>
+{{end}}
+
+{{define "connected"}}
+<span id="live" class="live" role="status">Live</span>
+{{template "activity" .}}
+{{end}}
+
+{{define "activity"}}
+<section id="activity">
+  <h2>Activity</h2>
+  {{range .}}
+  <div class="row">
+    <time class="meta" datetime="{{.At.Format "2006-01-02T15:04:05.999999999Z07:00"}}">{{.At.Local.Format "15:04"}}</time>
+    <div class="main">{{.Summary}}</div>
+    <span class="badge b-ice">{{.Kind}}</span>
+  </div>
+  {{else}}
+  <div class="row empty">No activity yet.</div>
+  {{end}}
+</section>
+{{end}}

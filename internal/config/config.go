@@ -1,0 +1,141 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/BurntSushi/toml"
+)
+
+type Config struct {
+	OwnerLogin string    `toml:"owner_login"`
+	DataDir    string    `toml:"data_dir"`
+	Tailnet    Tailnet   `toml:"tailnet"`
+	MCP        MCP       `toml:"mcp"`
+	Limits     Limits    `toml:"limits"`
+	Webhook    Webhook   `toml:"webhook"`
+	Apps       []App     `toml:"apps"`
+	Stageflow  Stageflow `toml:"stageflow"`
+}
+
+type Tailnet struct {
+	Hostname    string `toml:"hostname"`
+	StateDir    string `toml:"state_dir"`
+	AuthKeyFile string `toml:"auth_key_file"`
+}
+
+type MCP struct {
+	AllowedNodes []string `toml:"allowed_nodes"`
+}
+
+type Limits struct {
+	MaxTasks        int      `toml:"max_tasks"`
+	MaxTasksPerRepo int      `toml:"max_tasks_per_repo"`
+	Budget          int      `toml:"budget"`
+	CITimeout       Duration `toml:"ci_timeout"`
+}
+
+type Webhook struct {
+	Hostname     string   `toml:"hostname"`
+	StateDir     string   `toml:"state_dir"`
+	AuthKeyFile  string   `toml:"auth_key_file"`
+	Socket       string   `toml:"socket"`
+	AllowedNodes []string `toml:"allowed_nodes"`
+	AllowedTags  []string `toml:"allowed_tags"`
+}
+
+type App struct {
+	Name              string `toml:"name"`
+	AppID             int64  `toml:"app_id"`
+	ClientID          string `toml:"client_id"`
+	PrivateKeyFile    string `toml:"private_key_file"`
+	ClientSecretFile  string `toml:"client_secret_file"`
+	WebhookSecretFile string `toml:"webhook_secret_file"`
+}
+
+type Stageflow struct {
+	MCPURL       string `toml:"mcp_url"`
+	TokenFile    string `toml:"token_file"`
+	ProjectRoot  string `toml:"project_root"`
+	StageAccount string `toml:"stage_account"`
+}
+
+type Duration struct{ time.Duration }
+
+func (d *Duration) UnmarshalText(text []byte) error {
+	v, err := time.ParseDuration(string(text))
+	if err != nil {
+		return errors.New("invalid duration")
+	}
+	d.Duration = v
+	return nil
+}
+
+func Load(path string) (*Config, error) {
+	// Decode over defaults so explicit zero limits still fail validation.
+	c := &Config{
+		Tailnet: Tailnet{Hostname: "frosty"},
+		Limits:  Limits{MaxTasks: 4, MaxTasksPerRepo: 2, Budget: 4, CITimeout: Duration{45 * time.Minute}},
+		Webhook: Webhook{Hostname: "frosty-hooks", Socket: "/run/frosty/events.sock"},
+	}
+	md, err := toml.DecodeFile(path, c)
+	if err != nil {
+		// Decoder diagnostics can include the source value.
+		var fileErr *os.PathError
+		if errors.As(err, &fileErr) {
+			return nil, fileErr
+		}
+		var parseErr toml.ParseError
+		if errors.As(err, &parseErr) {
+			return nil, fmt.Errorf("%s:%d: invalid TOML near %q", path, parseErr.Position.Line, parseErr.LastKey)
+		}
+		return nil, fmt.Errorf("%s: invalid configuration value", path)
+	}
+	if keys := md.Undecoded(); len(keys) > 0 {
+		return nil, fmt.Errorf("%s: unknown key %s", path, keys[0])
+	}
+	if !md.IsDefined("tailnet", "state_dir") {
+		c.Tailnet.StateDir = filepath.Join(c.DataDir, "tsnet")
+	}
+	switch {
+	case c.Limits.MaxTasks < 1:
+		return nil, errors.New("limits.max_tasks must be positive")
+	case c.Limits.MaxTasksPerRepo < 1 || c.Limits.MaxTasksPerRepo > c.Limits.MaxTasks:
+		return nil, errors.New("limits.max_tasks_per_repo must be between 1 and max_tasks")
+	case c.Limits.Budget < 1:
+		return nil, errors.New("limits.budget must be positive")
+	case c.Limits.CITimeout.Duration <= 0:
+		return nil, errors.New("limits.ci_timeout must be positive")
+	}
+	seen := make(map[string]bool)
+	for _, app := range c.Apps {
+		if strings.TrimSpace(app.Name) == "" {
+			return nil, errors.New("apps.name is required")
+		}
+		if seen[app.Name] {
+			return nil, fmt.Errorf("duplicate apps.name %q", app.Name)
+		}
+		seen[app.Name] = true
+	}
+	return c, nil
+}
+
+func (c *Config) ValidateServe() error {
+	switch {
+	case strings.TrimSpace(c.OwnerLogin) == "":
+		return errors.New("owner_login is required")
+	case !filepath.IsAbs(c.DataDir):
+		return errors.New("data_dir must be an absolute path")
+	case strings.TrimSpace(c.Tailnet.Hostname) == "":
+		return errors.New("tailnet.hostname is required")
+	case strings.TrimSpace(c.Tailnet.StateDir) == "":
+		return errors.New("tailnet.state_dir is required")
+	}
+	return nil
+}
+
+func (c *Config) DBPath() string { return filepath.Join(c.DataDir, "frosty.db") }
