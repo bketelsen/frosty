@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Frosty dashboard mockups v2</title>
+<style>
+  :root {
+    --bg: #eef2f7; --panel: #ffffff; --ink: #0f172a; --muted: #64748b; --line: #e2e8f0;
+    --ice: #0284c7; --ice-soft: #e0f2fe; --ok: #15803d; --ok-soft: #dcfce7; --warn: #b45309; --warn-soft: #fef3c7;
+    --bad: #b91c1c; --bad-soft: #fee2e2; --you: #6d28d9; --you-soft: #ede9fe;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .intro { max-width: 1100px; margin: 24px auto 8px; padding: 0 16px; }
+  .intro h1 { font-size: 22px; margin: 0 0 6px; }
+  .intro p { margin: 4px 0; color: var(--muted); }
+  .mock { max-width: 1100px; margin: 22px auto; padding: 0 16px; }
+  .mock > .label { font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--ice); margin-bottom: 6px; }
+  .frame { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; box-shadow: 0 1px 2px rgba(15,23,42,.06); }
+  .note { margin: 8px 2px 0; font-size: 13px; color: var(--muted); font-style: italic; }
+  .note b { color: var(--ink); font-style: normal; }
+
+  .top { display: flex; align-items: center; gap: 18px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: #f8fafc; flex-wrap: wrap; }
+  .brand { font-weight: 800; font-size: 16px; color: var(--ice); }
+  .nav { display: flex; gap: 14px; }
+  .nav span { color: var(--muted); }
+  .nav span.on { color: var(--ink); font-weight: 600; border-bottom: 2px solid var(--ice); padding-bottom: 2px; }
+  .who { margin-left: auto; display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); }
+  .live { display: inline-flex; align-items: center; gap: 5px; color: var(--ok); font-weight: 600; }
+  .live::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
+
+  .body { padding: 14px 16px 18px; }
+  .counters { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+  .counter { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; min-width: 120px; }
+  .counter .n { font-size: 20px; font-weight: 700; }
+  .counter .t { font-size: 12px; color: var(--muted); }
+  .counter.you { border-color: #c4b5fd; background: var(--you-soft); }
+  .counter.you .n { color: var(--you); }
+
+  h3 { margin: 16px 0 8px; font-size: 14px; display: flex; align-items: center; gap: 8px; }
+  h3 .count { font-size: 12px; font-weight: 600; color: var(--muted); }
+  .row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; margin-bottom: 8px; flex-wrap: wrap; }
+  .row.you { border-left: 4px solid var(--you); }
+  .row .main { flex: 1 1 260px; min-width: 0; }
+  .row .title { font-weight: 600; }
+  .row .meta { font-size: 12px; color: var(--muted); }
+  .repo { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  .sha { font-family: var(--mono); font-size: 12px; background: #f1f5f9; padding: 1px 5px; border-radius: 4px; }
+  a { color: var(--ice); text-decoration: none; }
+  .btn { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 5px 10px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+  .btn.primary { background: var(--ice); border-color: var(--ice); color: #fff; }
+  .btn.you { background: var(--you); border-color: var(--you); color: #fff; }
+  .btn.danger { color: var(--bad); }
+  .key { font-size: 12px; }
+  .badge { display: inline-block; font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 999px; }
+  .b-ok { background: var(--ok-soft); color: var(--ok); }
+  .b-warn { background: var(--warn-soft); color: var(--warn); }
+  .b-bad { background: var(--bad-soft); color: var(--bad); }
+  .b-ice { background: var(--ice-soft); color: var(--ice); }
+  .b-you { background: var(--you-soft); color: var(--you); }
+
+  .steps { display: flex; gap: 3px; flex: 2 1 380px; min-width: 300px; }
+  .step { flex: 1; text-align: center; font-size: 10.5px; color: var(--muted); }
+  .step i { display: block; height: 7px; border-radius: 4px; background: var(--line); margin-bottom: 4px; }
+  .step.done i { background: var(--ok); }
+  .step.now i { background: linear-gradient(90deg, var(--ice) 55%, var(--ice-soft) 55%); }
+  .step.now { color: var(--ice); font-weight: 700; }
+  .step.fail i { background: var(--bad); }
+  .step.fail { color: var(--bad); font-weight: 700; }
+
+  .board { display: grid; grid-template-columns: repeat(6, minmax(160px, 1fr)); gap: 10px; overflow-x: auto; padding-bottom: 4px; }
+  .col { background: #f8fafc; border: 1px solid var(--line); border-radius: 10px; padding: 8px; min-height: 220px; }
+  .col h4 { margin: 0 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); display: flex; justify-content: space-between; }
+  .col.you { background: var(--you-soft); border-color: #c4b5fd; }
+  .col.you h4 { color: var(--you); }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin-bottom: 8px; font-size: 12.5px; }
+  .card .title { font-weight: 600; margin: 2px 0 4px; }
+  .mini { height: 5px; border-radius: 3px; background: var(--line); overflow: hidden; margin: 6px 0 3px; }
+  .mini b { display: block; height: 100%; background: var(--ice); }
+
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); border-bottom: 1px solid var(--line); padding: 6px 8px; }
+  td { border-bottom: 1px solid var(--line); padding: 8px; vertical-align: top; }
+  .table-wrap { overflow-x: auto; }
+
+  .pr-head { display: flex; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
+  .pr-head .main { flex: 1 1 360px; }
+  .pr-head h2 { margin: 0 0 4px; font-size: 18px; }
+  .grid2 { display: grid; grid-template-columns: 260px 1fr; gap: 14px; margin-top: 12px; }
+  .side { border: 1px solid var(--line); border-radius: 10px; padding: 10px; font-size: 13px; }
+  .side h5 { margin: 4px 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+  .check { display: flex; justify-content: space-between; gap: 6px; padding: 3px 0; }
+  .files { font-family: var(--mono); font-size: 12px; }
+  .files div { padding: 3px 0; display: flex; justify-content: space-between; }
+  .add { color: var(--ok); } .del { color: var(--bad); }
+  .diff { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; font-family: var(--mono); font-size: 12px; }
+  .diff .fh { background: #f1f5f9; padding: 6px 10px; border-bottom: 1px solid var(--line); font-weight: 600; }
+  .diff .l { display: flex; white-space: pre; }
+  .diff .l span:first-child { width: 42px; color: #94a3b8; text-align: right; padding-right: 8px; user-select: none; flex: none; }
+  .diff .l.p { background: #ecfdf5; } .diff .l.m { background: #fef2f2; }
+  .diff .l.h { background: #f8fafc; color: var(--muted); }
+  .actionbar { position: sticky; bottom: 0; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 10px 12px; margin-top: 12px; border: 1px solid #c4b5fd; background: var(--you-soft); border-radius: 10px; }
+  .actionbar .why { flex: 1 1 260px; font-size: 12.5px; color: var(--you); }
+
+  .mem { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .panel { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .panel h4 { margin: 0 0 8px; font-size: 13px; }
+  .ms { margin: 8px 0; }
+  .ms .bar { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; margin: 4px 0; }
+  .ms .bar b { display: block; height: 100%; background: var(--ok); }
+  .ms .links { font-size: 12px; color: var(--muted); }
+  .ms .summary { font-size: 13px; margin: 3px 0 2px; }
+  .ms .done { font-size: 12.5px; color: var(--muted); margin-bottom: 4px; }
+  .ms .done b { color: var(--ink); }
+  .ms + .ms { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 12px; }
+
+  .passkey { margin: 12px auto 0; max-width: 380px; border: 1px solid var(--line); border-radius: 12px; padding: 14px; text-align: center; box-shadow: 0 8px 24px rgba(15,23,42,.12); background: #fff; }
+  .passkey .big { font-size: 28px; }
+
+  @media (max-width: 760px) {
+    .grid2, .mem { grid-template-columns: 1fr; }
+    .who { margin-left: 0; }
+  }
+</style>
+</head>
+<body>
+
+<div class="intro">
+  <h1>Frosty dashboard: mockups v2</h1>
+  <p>Layout and content only, not final styling. Purple marks anything waiting on you, blue is Frosty working, green is done.</p>
+  <p>Home (the “needs you first” layout you picked), the PR page, a batch approval, and memory. New in v2: every plan has a summary and a “done when” line. 🔑 means the action asks for your passkey.</p>
+</div>
+
+<!-- ============ 1: Home, "needs you" first ============ -->
+<div class="mock">
+  <div class="label">1 · Home: what needs you, then what's running</div>
+  <div class="frame">
+    <div class="top">
+      <span class="brand">❄ Frosty</span>
+      <div class="nav"><span class="on">Work</span><span>Pull requests</span><span>Memory</span></div>
+      <div class="who"><span class="live">Live</span><span>bketelsen · workstation (via Tailscale)</span></div>
+    </div>
+    <div class="body">
+      <div class="counters">
+        <div class="counter you"><div class="n">3</div><div class="t">Need you</div></div>
+        <div class="counter"><div class="n">2</div><div class="t">Running</div></div>
+        <div class="counter"><div class="n">2</div><div class="t">Queued</div></div>
+        <div class="counter"><div class="n">4</div><div class="t">Open PRs</div></div>
+        <div class="counter"><div class="n">6</div><div class="t">Merged this week</div></div>
+      </div>
+
+      <h3>Needs you <span class="count">3</span></h3>
+      <div class="row you">
+        <div class="main">
+          <div class="title">Approve batch “label cleanup” · 3 tasks</div>
+          <div class="meta">Submitted by Claude 4 min ago · frostyard/ice, frostyard/sled · coder sonnet-5.5 · reviewer gpt-6.2</div>
+        </div>
+        <span class="btn you">Review batch</span>
+      </div>
+      <div class="row you">
+        <div class="main">
+          <div class="title"><a href="#">frostyard/ice#58</a> Normalize label punctuation</div>
+          <div class="meta"><span class="badge b-ok">CI passed</span> <span class="badge b-ok">Frosty review: approve</span> · head <span class="sha">a1b2c3d</span> · opened 40 min ago</div>
+        </div>
+        <span class="btn you">Review diff</span>
+      </div>
+      <div class="row you">
+        <div class="main">
+          <div class="title">Rerun failed CI on frostyard/sled · “integration”</div>
+          <div class="meta">Requested by Claude · run 9182, attempt 1 failed on <span class="sha">77e0f12</span></div>
+        </div>
+        <span class="btn you">Approve rerun <span class="key">🔑</span></span>
+        <span class="btn">Deny</span>
+      </div>
+
+      <h3>Running <span class="count">2</span></h3>
+      <div class="row">
+        <div class="main" style="flex-basis:220px">
+          <div class="title">Retry flaky upload in CI</div>
+          <div class="repo">frostyard/snow · 18 min</div>
+        </div>
+        <div class="steps">
+          <div class="step done"><i></i>Approved</div>
+          <div class="step done"><i></i>Implement · 2/4</div>
+          <div class="step done"><i></i>Acceptance</div>
+          <div class="step now"><i></i>Review · round 1</div>
+          <div class="step"><i></i>Publish</div>
+          <div class="step"><i></i>CI</div>
+          <div class="step"><i></i>Ready</div>
+        </div>
+        <span class="btn">Details</span>
+        <span class="btn danger">Stop</span>
+      </div>
+      <div class="row">
+        <div class="main" style="flex-basis:220px">
+          <div class="title">Add --json to status</div>
+          <div class="repo">frostyard/ice · 51 min · <a href="#">PR #61</a></div>
+        </div>
+        <div class="steps">
+          <div class="step done"><i></i>Approved</div>
+          <div class="step done"><i></i>Implement · 1/4</div>
+          <div class="step done"><i></i>Acceptance</div>
+          <div class="step done"><i></i>Review</div>
+          <div class="step done"><i></i>Publish</div>
+          <div class="step now"><i></i>CI · 6 min</div>
+          <div class="step"><i></i>Ready</div>
+        </div>
+        <span class="btn">Details</span>
+        <span class="btn danger">Stop</span>
+      </div>
+
+      <h3>Queued <span class="count">2</span></h3>
+      <div class="row">
+        <div class="main"><div class="title">1. Document environment variables</div><div class="repo">frostyard/sled · approved 12 min ago · waits for a free slot</div></div>
+        <span class="btn">Withdraw</span>
+      </div>
+      <div class="row">
+        <div class="main"><div class="title">2. Remove deprecated --legacy flag</div><div class="repo">frostyard/ice · approved 12 min ago</div></div>
+        <span class="btn">Withdraw</span>
+      </div>
+
+      <h3>Recently finished</h3>
+      <div class="row">
+        <div class="main"><div class="title">Rename config loader</div><div class="repo">frostyard/sled · stopped at review round 3</div></div>
+        <div class="steps">
+          <div class="step done"><i></i>Approved</div>
+          <div class="step done"><i></i>Implement · 4/4</div>
+          <div class="step done"><i></i>Acceptance</div>
+          <div class="step fail"><i></i>Review: needs scope</div>
+          <div class="step"><i></i>Publish</div>
+          <div class="step"><i></i>CI</div>
+          <div class="step"><i></i>Ready</div>
+        </div>
+        <span class="btn">Why?</span>
+        <span class="btn">Retry</span>
+      </div>
+      <div class="row">
+        <div class="main"><div class="title"><a href="#">frostyard/ice#55</a> Fix table alignment</div><div class="repo">merged by bketelsen · 2 h ago</div></div>
+        <span class="badge b-ok">Merged</span>
+      </div>
+    </div>
+  </div>
+  <p class="note"><b>Why this layout:</b> you open the dashboard to answer “does anything need me?”. Everything else is status. Each step in a progress bar is a real stage in the delivery, not a guessed percentage.</p>
+</div>
+
+<!-- ============ 2: PR page ============ -->
+<div class="mock">
+  <div class="label">2 · PR page: review the diff, approve, merge</div>
+  <div class="frame">
+    <div class="top">
+      <span class="brand">❄ Frosty</span>
+      <div class="nav"><span>Work</span><span class="on">Pull requests</span><span>Memory</span></div>
+      <div class="who"><span class="live">Live</span><span>bketelsen · workstation</span></div>
+    </div>
+    <div class="body">
+      <div class="pr-head">
+        <div class="main">
+          <div class="repo">frostyard/ice · <a href="#">#58 on GitHub ↗</a></div>
+          <h2>Normalize label punctuation</h2>
+          <div class="meta" style="color:var(--muted)">by frosty[bot] · base <span class="sha">main @ 4f9e2a0</span> · head <span class="sha">a1b2c3d</span> · 2 files, +14 −9</div>
+        </div>
+        <span class="badge b-ok" style="margin-top:4px">Up to date with main</span>
+      </div>
+
+      <div class="grid2">
+        <div>
+          <div class="side">
+            <h5>Checks on a1b2c3d</h5>
+            <div class="check"><span>test (ubuntu)</span><span class="badge b-ok">pass</span></div>
+            <div class="check"><span>lint</span><span class="badge b-ok">pass</span></div>
+            <div class="check"><span>Frosty acceptance</span><span class="badge b-ok">pass</span></div>
+            <div class="check"><span>Frosty review</span><span class="badge b-ok">approve</span></div>
+            <h5 style="margin-top:12px">How Frosty got here</h5>
+            <div style="font-size:12.5px">Spec approved in batch “label cleanup”. 2 of 4 attempts used. Reviewer gpt-6.2 asked for one change in round 1, approved in round 2.</div>
+            <div style="margin-top:6px"><a href="#">Read the spec</a> · <a href="#">Review notes</a></div>
+            <h5 style="margin-top:12px">Files</h5>
+            <div class="files">
+              <div><span>internal/label/format.go</span><span><span class="add">+11</span> <span class="del">−7</span></span></div>
+              <div><span>internal/label/format_test.go</span><span><span class="add">+3</span> <span class="del">−2</span></span></div>
+            </div>
+          </div>
+        </div>
+        <div>
+          <div class="diff">
+            <div class="fh">internal/label/format.go</div>
+            <div class="l h"><span></span><span>@@ -18,13 +18,17 @@ func Normalize(s string) string {</span></div>
+            <div class="l"><span>18</span><span>     s = strings.TrimSpace(s)</span></div>
+            <div class="l m"><span>19</span><span>-    s = strings.TrimSuffix(s, ".")</span></div>
+            <div class="l m"><span>20</span><span>-    return strings.ToLower(s)</span></div>
+            <div class="l p"><span>19</span><span>+    for strings.HasSuffix(s, ".") || strings.HasSuffix(s, ":") {</span></div>
+            <div class="l p"><span>20</span><span>+        s = s[:len(s)-1]</span></div>
+            <div class="l p"><span>21</span><span>+    }</span></div>
+            <div class="l p"><span>22</span><span>+    return strings.ToLower(strings.TrimSpace(s))</span></div>
+            <div class="l"><span>23</span><span> }</span></div>
+            <div class="fh" style="border-top:1px solid var(--line)">internal/label/format_test.go</div>
+            <div class="l h"><span></span><span>@@ -9,7 +9,8 @@ func TestNormalize(t *testing.T) {</span></div>
+            <div class="l"><span>10</span><span>         {"Bug.", "bug"},</span></div>
+            <div class="l m"><span>11</span><span>-        {"Bug: ", "bug:"},</span></div>
+            <div class="l p"><span>11</span><span>+        {"Bug: ", "bug"},</span></div>
+            <div class="l p"><span>12</span><span>+        {"Needs review.:", "needs review"},</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="actionbar">
+        <div class="why">Approve and merge apply to <span class="sha">a1b2c3d</span> only. If Frosty pushes again, this page reloads and you review the new head.</div>
+        <span class="btn">Send back to Frosty…</span>
+        <span class="btn you">Approve as bketelsen <span class="key">🔑</span></span>
+        <span class="btn you">Approve &amp; merge <span class="key">🔑</span></span>
+      </div>
+    </div>
+  </div>
+  <p class="note"><b>Proposal:</b> “Send back to Frosty” records your comments and requeues the task within its remaining attempts, without approving anything. Merge method (squash, merge or rebase) is a repo setting, not a button.</p>
+</div>
+
+<!-- ============ 3: Batch approval ============ -->
+<div class="mock">
+  <div class="label">3 · Batch approval: exactly what Frosty will run</div>
+  <div class="frame">
+    <div class="top">
+      <span class="brand">❄ Frosty</span>
+      <div class="nav"><span class="on">Work</span><span>Pull requests</span><span>Memory</span></div>
+      <div class="who"><span class="live">Live</span><span>bketelsen · phone</span></div>
+    </div>
+    <div class="body">
+      <h3 style="margin-top:0">Batch “label cleanup” · submitted by Claude 4 min ago</h3>
+      <div class="table-wrap">
+        <table>
+          <tr><th>Task</th><th>Repo &amp; base</th><th>Check</th><th>Models</th><th>Publishes to</th></tr>
+          <tr>
+            <td><b>Normalize label punctuation</b><br><a href="#">Spec (212 words)</a></td>
+            <td><span class="repo">frostyard/ice</span><br><span class="sha">main @ 4f9e2a0</span></td>
+            <td><span class="sha">go test ./internal/label/...</span></td>
+            <td>sonnet-5.5<br><span style="color:var(--muted)">review: gpt-6.2</span></td>
+            <td>Draft PR</td>
+          </tr>
+          <tr>
+            <td><b>Document environment variables</b><br><a href="#">Spec (140 words)</a></td>
+            <td><span class="repo">frostyard/sled</span><br><span class="sha">main @ 0c11d9e</span></td>
+            <td><span class="sha">make docs-check</span></td>
+            <td>sonnet-5.5<br><span style="color:var(--muted)">review: gpt-6.2</span></td>
+            <td>Draft PR</td>
+          </tr>
+          <tr>
+            <td><b>Remove deprecated --legacy flag</b><br><a href="#">Spec (95 words)</a></td>
+            <td><span class="repo">frostyard/ice</span><br><span class="sha">main @ 4f9e2a0</span></td>
+            <td><span class="sha">go test ./...</span></td>
+            <td>sonnet-5.5<br><span style="color:var(--muted)">review: gpt-6.2</span></td>
+            <td>Draft PR</td>
+          </tr>
+        </table>
+      </div>
+      <div class="actionbar">
+        <div class="why">Plan fingerprint <span class="sha">9f3c…e21a</span>. Approving runs exactly these specs, checks and models. Any change makes a new batch.</div>
+        <span class="btn">Deny</span>
+        <span class="btn you">Approve 3 tasks <span class="key">🔑</span></span>
+      </div>
+      <div class="passkey">
+        <div class="big">🔑</div>
+        <div style="font-weight:700;margin:4px 0">Confirm with your passkey</div>
+        <div style="font-size:12.5px;color:var(--muted)">Approve batch “label cleanup” (3 tasks)?<br>Touch your security key or use Face ID.</div>
+      </div>
+    </div>
+  </div>
+  <p class="note"><b>Why the passkey:</b> Claude reaches this service from your workstation as you, so Tailscale alone can't tell your click from Claude's. The passkey prompt can.</p>
+</div>
+
+<!-- ============ 4: Memory ============ -->
+<div class="mock">
+  <div class="label">4 · Memory: watches, findings and plans</div>
+  <div class="frame">
+    <div class="top">
+      <span class="brand">❄ Frosty</span>
+      <div class="nav"><span>Work</span><span>Pull requests</span><span class="on">Memory</span></div>
+      <div class="who"><span class="live">Live</span><span>bketelsen · workstation</span></div>
+    </div>
+    <div class="body">
+      <div class="mem">
+        <div class="panel">
+          <h4>Watches</h4>
+          <div class="table-wrap">
+            <table>
+              <tr><th>Repo</th><th>Every</th><th>Last look</th><th>Attention</th><th></th></tr>
+              <tr><td class="repo">frostyard/ice</td><td>1 h</td><td>12 min ago</td><td><span class="badge b-warn">2 stale PRs</span></td><td><span class="btn">Pause</span></td></tr>
+              <tr><td class="repo">frostyard/sled</td><td>1 h</td><td>12 min ago</td><td><span class="badge b-bad">integration failing</span></td><td><span class="btn">Pause</span></td></tr>
+              <tr><td class="repo">frostyard/snow</td><td>2 h</td><td>1 h ago</td><td><span class="badge b-ok">quiet</span></td><td><span class="btn">Pause</span></td></tr>
+              <tr><td class="repo">example/public-lib</td><td>6 h</td><td>3 h ago</td><td><span class="badge b-ice">read-only</span></td><td><span class="btn">Pause</span></td></tr>
+            </table>
+          </div>
+        </div>
+        <div class="panel">
+          <h4>Findings</h4>
+          <div class="row" style="margin-bottom:6px">
+            <div class="main"><div class="title">Upload retries give up after one 502</div><div class="meta">frostyard/snow · from <a href="#">issue #31</a> · linked to milestone “Reliable CI”</div></div>
+            <span class="badge b-ice">in progress</span>
+          </div>
+          <div class="row" style="margin-bottom:6px">
+            <div class="main"><div class="title">Labels with trailing colons sort wrong</div><div class="meta">frostyard/ice · from <a href="#">issue #44</a> · <a href="#">PR #58</a></div></div>
+            <span class="badge b-you">PR waiting on you</span>
+          </div>
+          <div class="row" style="margin-bottom:6px">
+            <div class="main"><div class="title">Windows path handling in sled init</div><div class="meta">frostyard/sled · deferred until after 1.0 · “no Windows users yet”</div></div>
+            <span class="badge b-warn">deferred</span>
+          </div>
+        </div>
+        <div class="panel" style="grid-column: 1 / -1">
+          <h4>Plans</h4>
+          <div class="ms">
+            <div style="display:flex;justify-content:space-between"><b>Initiative: ice 1.0</b><span style="color:var(--muted);font-size:12px">3 of 5 milestones done</span></div>
+            <div class="summary">Get the ice CLI to a stable 1.0 that scripts can depend on, so other frostyard tools can call it without pinning versions.</div>
+            <div class="done"><b>Done when:</b> every command has documented JSON output, no deprecated flags remain, and a 1.0 tag is cut.</div>
+            <div class="bar"><b style="width:60%"></b></div>
+            <div class="links">Next: “Stable JSON output” · <a href="#">ice#61</a> running · acceptance: status and list emit documented JSON</div>
+          </div>
+          <div class="ms">
+            <div style="display:flex;justify-content:space-between"><b>Initiative: Reliable CI</b><span style="color:var(--muted);font-size:12px">1 of 3 milestones done</span></div>
+            <div class="summary">Make a red CI run mean a real bug, not flaky infrastructure, so Frosty's “CI passed” is worth trusting.</div>
+            <div class="done"><b>Done when:</b> main on ice, sled and snow goes two weeks without a failure that a plain rerun fixes.</div>
+            <div class="bar"><b style="width:33%"></b></div>
+            <div class="links">Next: “No flaky uploads” · snow task in review · 1 finding linked</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p class="note"><b>Proposal:</b> memory is mostly for looking. Claude writes it, you can pause a watch or un-defer a finding here. Everything links across: a finding to its PR, a milestone to the work that moves it.</p>
+</div>
+
+<div class="intro" style="margin-bottom:40px">
+  <p><b>Still open:</b> is anything on the PR page missing before you'd trust it to merge? Does the memory page show what you actually want to see?</p>
+</div>
+
+</body>
+</html>
