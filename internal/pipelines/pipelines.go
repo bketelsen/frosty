@@ -1,0 +1,136 @@
+// Package pipelines renders the inline pipelines covered by an approval.
+package pipelines
+
+import (
+	"bytes"
+	"embed"
+	"encoding/json"
+	"errors"
+	"regexp"
+	"strings"
+	"text/template"
+	"unicode"
+
+	"go.yaml.in/yaml/v3"
+
+	"github.com/bketelsen/frosty/internal/digest"
+)
+
+type Params struct {
+	Coder, Reviewer, Check, BaseSHA string
+	MaxAttempts                     int
+}
+
+//go:embed implement.yaml review.yaml
+var files embed.FS
+
+func shellEscape(s string) string { return strings.ReplaceAll(s, "'", `'\''`) }
+
+var templates = template.Must(template.New("pipelines").Funcs(template.FuncMap{
+	"yamlquote":   yamlquote,
+	"shellEscape": shellEscape,
+}).ParseFS(files, "*.yaml"))
+
+// JSON scalars are YAML scalars. Quote whole commands after shell escaping
+// so a newline in the approved check can never introduce a YAML key.
+func yamlquote(v any) (string, error) {
+	b, err := json.Marshal(v)
+	return string(b), err
+}
+
+func render(name, model string, p Params) (map[string]any, error) {
+	if strings.IndexFunc(model, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }) >= 0 {
+		return nil, errors.New("model must not contain whitespace or control characters")
+	}
+	var buf bytes.Buffer
+	if err := templates.ExecuteTemplate(&buf, name, p); err != nil {
+		return nil, err
+	}
+	var body map[string]any
+	if err := yaml.Unmarshal(buf.Bytes(), &body); err != nil {
+		return nil, err
+	}
+	// JSON can replace invalid UTF-8 and YAML can fold line breaks. Check the
+	// parsed values at their destinations before approving or sending the body.
+	stages, _ := body["stages"].([]any)
+	if len(stages) != 1 {
+		return nil, errors.New("expected a single pipeline stage")
+	}
+	stage, _ := stages[0].(map[string]any)
+	if stage["model"] != model {
+		return nil, errors.New("model changed during pipeline rendering")
+	}
+	if name == "implement.yaml" {
+		if err := validateImplementation(stage, p); err != nil {
+			return nil, err
+		}
+	}
+	return body, nil
+}
+
+func validateImplementation(stage map[string]any, p Params) error {
+	repair, _ := stage["on_verify_fail"].(map[string]any)
+	if repair["max_attempts"] != p.MaxAttempts {
+		return errors.New("attempt limit changed during pipeline rendering")
+	}
+	checks, _ := stage["verify"].([]any)
+	command := func(i int, id string) string {
+		if len(checks) <= i {
+			return ""
+		}
+		check, _ := checks[i].(map[string]any)
+		if check["id"] != id {
+			return ""
+		}
+		run, _ := check["run"].(string)
+		return run
+	}
+	candidate := command(0, "candidate")
+	if !strings.Contains(candidate, "git rev-parse "+p.BaseSHA+"^{tree}") ||
+		!strings.Contains(candidate, "commit-tree \"$tree\" -p "+p.BaseSHA+" -m ") ||
+		command(1, "changes") != "git diff --name-status "+p.BaseSHA+" HEAD" {
+		return errors.New("base SHA changed during pipeline rendering")
+	}
+	_, tail, ok := strings.Cut(command(2, "acceptance"), "\ncd \"$clean\"\nbash -c '")
+	if !ok || tail != shellEscape(p.Check)+"'\ngit diff --exit-code HEAD\ntest \"$(git rev-parse HEAD)\" = \"$candidate\"" {
+		return errors.New("check changed during pipeline rendering")
+	}
+	return nil
+}
+
+var sha = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
+func Implement(p Params) (map[string]any, error) {
+	// The base appears as an unquoted git argument in the approved commands.
+	if !sha.MatchString(p.BaseSHA) {
+		return nil, errors.New("invalid base SHA")
+	}
+	if p.MaxAttempts < 1 || p.MaxAttempts > 10 {
+		return nil, errors.New("max attempts must be between 1 and 10")
+	}
+	if strings.IndexFunc(p.Check, func(r rune) bool { return r != '\t' && r != '\n' && unicode.IsControl(r) }) >= 0 {
+		return nil, errors.New("check contains a disallowed control character")
+	}
+	return render("implement.yaml", p.Coder, p)
+}
+
+func Review(p Params) (map[string]any, error) {
+	return render("review.yaml", p.Reviewer, p)
+}
+
+var modelID = regexp.MustCompile(`^[^/[:space:]]+/[^[:space:]]+$`)
+
+func Digest(p Params) (string, error) {
+	if !modelID.MatchString(p.Coder) || !modelID.MatchString(p.Reviewer) || strings.EqualFold(p.Coder, p.Reviewer) {
+		return "", errors.New("coder and reviewer must be distinct provider/model IDs")
+	}
+	implement, err := Implement(p)
+	if err != nil {
+		return "", err
+	}
+	review, err := Review(p)
+	if err != nil {
+		return "", err
+	}
+	return digest.Of(map[string]any{"implement": implement, "review": review})
+}

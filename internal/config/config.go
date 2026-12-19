@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,6 +21,8 @@ type Config struct {
 	Webhook    Webhook   `toml:"webhook"`
 	Apps       []App     `toml:"apps"`
 	Stageflow  Stageflow `toml:"stageflow"`
+
+	stageflowPresent bool
 }
 
 type Tailnet struct {
@@ -98,6 +101,7 @@ func Load(path string) (*Config, error) {
 	if keys := md.Undecoded(); len(keys) > 0 {
 		return nil, fmt.Errorf("%s: unknown key %s", path, keys[0])
 	}
+	c.stageflowPresent = md.IsDefined("stageflow")
 	if !md.IsDefined("tailnet", "state_dir") {
 		c.Tailnet.StateDir = filepath.Join(c.DataDir, "tsnet")
 	}
@@ -134,6 +138,16 @@ func (c *Config) ValidateServe() error {
 		return errors.New("tailnet.hostname is required")
 	case strings.TrimSpace(c.Tailnet.StateDir) == "":
 		return errors.New("tailnet.state_dir is required")
+	}
+	if c.stageflowPresent || c.Stageflow != (Stageflow{}) {
+		u, err := url.Parse(c.Stageflow.MCPURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
+			u.RequestURI() != "/mcp" || u.User != nil || strings.Contains(c.Stageflow.MCPURL, "#") {
+			return errors.New("stageflow.mcp_url must be an HTTP or HTTPS URL with a host, path /mcp, and no userinfo, query or fragment")
+		}
+		if !filepath.IsAbs(c.Stageflow.ProjectRoot) {
+			return errors.New("stageflow.project_root must be an absolute path")
+		}
 	}
 	return nil
 }

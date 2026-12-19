@@ -31,3 +31,11 @@ func TestRunVersion(t *testing.T) {
 		t.Fatalf("exit = %d, stdout = %q, stderr = %q", code, out.String(), errb.String())
 	}
 }
+
+func TestStagehelperCommandRefusesBadRoot(t *testing.T) {
+	var out, errb bytes.Buffer
+	code := run(t.Context(), []string{"stagehelper", "remove", "--root", "relative", "--dir", ".frosty/1/implement-1"}, &out, &errb)
+	if code == 0 || out.Len() != 0 || !strings.Contains(errb.String(), "absolute") || strings.Count(errb.String(), "\n") != 1 {
+		t.Fatalf("exit = %d, stdout = %q, stderr = %q", code, out.String(), errb.String())
+	}
+}
