@@ -43,6 +43,7 @@ func TestLoadRejectsBadLimits(t *testing.T) {
 		"max_tasks = 2\nmax_tasks_per_repo = 3": "max_tasks_per_repo",
 		"max_tasks_per_repo = 0":                "max_tasks_per_repo",
 		"budget = -1":                           "budget",
+		"budget = 11":                           "budget",
 		"ci_timeout = \"0s\"":                   "ci_timeout",
 	} {
 		if _, err := loadText(t, minimal+"[limits]\n"+input); err == nil || !strings.Contains(err.Error(), key) {

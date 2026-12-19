@@ -80,7 +80,7 @@ func TestStartRunUnstructuredErrorIsUncertain(t *testing.T) {
 	c, h, r := setup(t, nil)
 	h.LoseNextStartReply()
 	_, err := c.StartRun(t.Context(), r)
-	if !errors.Is(err, sf.ErrUncertain) {
+	if !errors.Is(err, sf.ErrUncertain) || errors.Is(err, sf.ErrInvalidRequest) {
 		t.Fatalf("start error = %v", err)
 	}
 	if ids := h.DeletedSessions(); len(ids) != 1 || ids[0] == "" {
@@ -118,6 +118,9 @@ func TestFindRunByTaskID(t *testing.T) {
 	c, _, r := setup(t, nil)
 	since := time.Now().Add(-time.Minute)
 	id := start(t, c, r)
+	if _, ok, err := c.FindRunByTaskID(t.Context(), r.Task.ID, since, "another-pipeline"); err != nil || ok {
+		t.Fatal("pipeline filter ignored", err)
+	}
 	for _, tc := range []struct {
 		task  string
 		since time.Time
@@ -404,7 +407,7 @@ func TestPlainTextToolError(t *testing.T) {
 	c, h, r := setup(t, nil)
 	const msg = "Input validation error: invalid arguments"
 	h.PlainErrorNext(msg)
-	if _, err := c.StartRun(t.Context(), r); !errors.Is(err, sf.ErrUncertain) || len(h.Starts()) != 0 {
+	if _, err := c.StartRun(t.Context(), r); !errors.Is(err, sf.ErrUncertain) || !errors.Is(err, sf.ErrInvalidRequest) || !strings.Contains(err.Error(), msg) || len(h.Starts()) != 0 {
 		t.Fatalf("start = %v", err)
 	}
 	id := start(t, c, r)

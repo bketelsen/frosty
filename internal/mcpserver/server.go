@@ -27,6 +27,7 @@ func New(api *agentapi.API, version string, log *slog.Logger) *mcp.Server {
 	srv.AddReceivingMiddleware(checkArguments)
 	memoryTools(srv, api)
 	githubTools(srv, api)
+	deliveryTools(srv, api)
 	return srv
 }
 

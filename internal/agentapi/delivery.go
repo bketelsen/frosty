@@ -1,0 +1,213 @@
+package agentapi
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"strings"
+
+	"github.com/bketelsen/frosty/internal/config"
+	"github.com/bketelsen/frosty/internal/delivery"
+	"github.com/bketelsen/frosty/internal/digest"
+	"github.com/bketelsen/frosty/internal/ghread"
+	"github.com/bketelsen/frosty/internal/store"
+)
+
+func (a *API) WithLimits(defaults config.Limits) { a.defaults = defaults }
+
+func (a *API) budget(ctx context.Context, n int) (int, error) {
+	if n != 0 {
+		return n, nil
+	}
+	limits, err := a.st.Limits(ctx, a.defaults)
+	if limits.Budget == 0 {
+		limits.Budget = 4
+	}
+	return limits.Budget, err
+}
+
+func (a *API) requiredTarget(ctx context.Context, repo string) (store.Target, error) {
+	target, ok, err := a.st.Target(ctx, repo)
+	if err == nil && !ok {
+		err = fmt.Errorf("repository %s is not a saved target", repo)
+	}
+	return target, err
+}
+
+func (a *API) SaveDraft(ctx context.Context, d store.Draft) error {
+	repo, err := ghread.ValidRepo(d.Repo)
+	if err != nil {
+		return err
+	}
+	target, err := a.requiredTarget(ctx, repo)
+	if err != nil {
+		return err
+	}
+	if d.BaseBranch == "" {
+		d.BaseBranch = target.BaseBranch
+	}
+	if d.Check == "" {
+		d.Check = target.Check
+	}
+	if d.Coder == "" {
+		d.Coder = target.Coder
+	}
+	if d.Reviewer == "" {
+		d.Reviewer = target.Reviewer
+	}
+	if d.Budget == 0 {
+		d.Budget = target.Budget
+	}
+	d.Budget, err = a.budget(ctx, d.Budget)
+	if err != nil {
+		return err
+	}
+	if err = delivery.ValidateDraft(d); err != nil {
+		return err
+	}
+	return a.st.SaveDraft(ctx, d)
+}
+
+func (a *API) DeleteDraft(ctx context.Context, name string) error { return a.st.DeleteDraft(ctx, name) }
+func (a *API) Drafts(ctx context.Context) ([]store.Draft, error)  { return a.st.Drafts(ctx) }
+func (a *API) SaveTarget(ctx context.Context, t store.Target) error {
+	repo, err := ghread.ValidRepo(t.Repo)
+	if err != nil {
+		return err
+	}
+	installed, err := a.st.InstallationRepos(ctx)
+	if err != nil {
+		return err
+	}
+	for _, r := range installed {
+		if r.FullName != repo {
+			continue
+		}
+		if t.BaseBranch == "" {
+			t.BaseBranch = r.DefaultBranch
+		}
+		t.Budget, err = a.budget(ctx, t.Budget)
+		if err != nil {
+			return err
+		}
+		if err = delivery.ValidateDraft(store.Draft{Name: "target", Spec: "defaults", Repo: repo, BaseBranch: t.BaseBranch, Check: t.Check, Coder: t.Coder, Reviewer: t.Reviewer, Budget: t.Budget}); err != nil {
+			return err
+		}
+		return a.st.SaveTarget(ctx, t)
+	}
+	return errors.New("repository does not have an installed GitHub App")
+}
+
+func (a *API) Targets(ctx context.Context) ([]store.Target, error) { return a.st.Targets(ctx) }
+
+type BatchPreview struct {
+	ID     int64           `json:"id"`
+	Digest string          `json:"digest"`
+	Plans  []delivery.Plan `json:"plans,omitempty"`
+	URL    string          `json:"url"`
+}
+
+func (a *API) SubmitBatch(ctx context.Context, names []string) (BatchPreview, error) {
+	if len(names) == 0 {
+		return BatchPreview{}, errors.New("provide draft names in order")
+	}
+	drafts, err := a.Drafts(ctx)
+	if err != nil {
+		return BatchPreview{}, err
+	}
+	byName := map[string]store.Draft{}
+	for _, d := range drafts {
+		byName[d.Name] = d
+	}
+	var preview BatchPreview
+	var tasks []store.Task
+	for _, name := range names {
+		d, ok := byName[name]
+		if !ok {
+			return BatchPreview{}, errors.New("missing or repeated draft name")
+		}
+		delete(byName, name)
+		if _, err = a.requiredTarget(ctx, d.Repo); err != nil {
+			return BatchPreview{}, err
+		}
+		if err = delivery.ValidateDraft(d); err != nil {
+			return BatchPreview{}, err
+		}
+		var branch struct{ Commit struct{ SHA string } }
+		if a.gh == nil {
+			return BatchPreview{}, errors.New("GitHub reader unavailable")
+		}
+		if _, err = a.gh.JSON(ctx, d.Repo, "/branches/"+url.PathEscape(d.BaseBranch), nil, &branch); err != nil {
+			return BatchPreview{}, errors.New("could not resolve base branch")
+		}
+		p, err := delivery.BuildPlan(ctx, d, branch.Commit.SHA)
+		if err != nil {
+			return BatchPreview{}, err
+		}
+		body, err := digest.Canonical(p)
+		if err != nil {
+			return BatchPreview{}, err
+		}
+		hash, err := digest.Of(p)
+		if err != nil {
+			return BatchPreview{}, err
+		}
+		tasks = append(tasks, store.Task{Name: name, Repo: p.Repo, PlanJSON: string(body), PlanDigest: hash, Budget: p.Budget})
+		preview.Plans = append(preview.Plans, p)
+	}
+	preview.Digest, err = delivery.BatchDigest(preview.Plans)
+	if err != nil {
+		return BatchPreview{}, err
+	}
+	b, err := a.st.CreateBatch(ctx, preview.Digest, tasks)
+	if err != nil {
+		return BatchPreview{}, err
+	}
+	preview.ID = b.ID
+	preview.URL = fmt.Sprintf("/batches/%d", b.ID)
+	return preview, nil
+}
+
+type WorkRef struct {
+	TaskID  int64 `json:"task_id,omitempty"`
+	BatchID int64 `json:"batch_id,omitempty"`
+}
+
+type Work struct {
+	Task  store.Task   `json:"task"`
+	Steps []store.Step `json:"steps"`
+}
+
+func (a *API) ListWork(ctx context.Context, status string) ([]store.Task, error) {
+	if strings.TrimSpace(status) == "" {
+		return a.st.TasksByStatus(ctx)
+	}
+	return a.st.TasksByStatus(ctx, status)
+}
+
+func (a *API) GetWork(ctx context.Context, id int64) (Work, error) {
+	t, err := a.st.Task(ctx, id)
+	if err != nil {
+		return Work{}, err
+	}
+	steps, err := a.st.Steps(ctx, id)
+	return Work{Task: t, Steps: steps}, err
+}
+
+func (a *API) Withdraw(ctx context.Context, ref WorkRef) error {
+	switch {
+	case ref.TaskID > 0 && ref.BatchID == 0:
+		return a.st.WithdrawTask(ctx, ref.TaskID)
+	case ref.BatchID > 0 && ref.TaskID == 0:
+		b, _, err := a.st.Batch(ctx, ref.BatchID)
+		if err != nil {
+			return err
+		}
+		return a.st.DecideBatch(ctx, b.ID, b.Digest, "withdrawn", "agent")
+	default:
+		return errors.New("provide either task_id or batch_id")
+	}
+}
+
+func (a *API) Retry(ctx context.Context, id int64) error { return a.st.RetryTask(ctx, id) }

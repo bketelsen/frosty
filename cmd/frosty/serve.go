@@ -19,10 +19,13 @@ import (
 
 	"github.com/bketelsen/frosty/internal/agentapi"
 	"github.com/bketelsen/frosty/internal/config"
+	"github.com/bketelsen/frosty/internal/delivery"
 	"github.com/bketelsen/frosty/internal/ghread"
 	"github.com/bketelsen/frosty/internal/github"
+	"github.com/bketelsen/frosty/internal/gitops"
 	"github.com/bketelsen/frosty/internal/mcpserver"
 	"github.com/bketelsen/frosty/internal/memory"
+	"github.com/bketelsen/frosty/internal/stageflow"
 	"github.com/bketelsen/frosty/internal/store"
 	"github.com/bketelsen/frosty/internal/tsauth"
 	"github.com/bketelsen/frosty/internal/web"
@@ -108,6 +111,20 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	var client *github.Client
+	if len(apps) > 0 {
+		client = github.NewClient(apps, github.Options{
+			APIURL: cfg.GitHub.APIURL, WebURL: cfg.GitHub.WebURL, UserAgent: "frosty/" + version,
+		})
+	}
+	scheduler, err := newScheduler(cfg, st, client, log)
+	if err != nil {
+		return err
+	}
+	if scheduler != nil {
+		defer scheduler.Runner.SF.Close()
+		dashboard.WithStageflow()
+	}
 	ln, who, err := dev.listen(cfg, log)
 	if err != nil {
 		return err
@@ -140,16 +157,14 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	}
 	defer ln.Close()
 
-	var client *github.Client
-	if len(apps) > 0 {
-		client = github.NewClient(apps, github.Options{
-			APIURL: cfg.GitHub.APIURL, WebURL: cfg.GitHub.WebURL, UserAgent: "frosty/" + version,
-		})
-	}
 	collector, api := newMemoryAPI(st, client, cfg.GitHub.APIURL, log)
+	api.WithLimits(cfg.Limits)
 	mcp := mcpserver.Handler(mcpserver.New(api, version, log), log)
 	workerCtx, stopWorker := context.WithCancel(ctx)
 	var workers sync.WaitGroup
+	if scheduler != nil {
+		workers.Go(func() { scheduler.Loop(workerCtx) })
+	}
 	workers.Go(func() { collector.Loop(workerCtx, time.Minute) })
 	workers.Go(func() { pruneDeliveries(workerCtx, st, log) })
 	defer func() { stopWorker(); workers.Wait() }()
@@ -185,6 +200,39 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	listenerErr := <-listenerDone
 	notices.wg.Wait()
 	return errors.Join(httpErr, listenerErr)
+}
+
+func newScheduler(cfg *config.Config, st *store.Store, client *github.Client, log *slog.Logger) (*delivery.Scheduler, error) {
+	sf := cfg.Stageflow
+	if sf.MCPURL == "" {
+		return nil, nil
+	}
+	host, err := stageflow.NewFromConfig(sf, nil, log)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(sf.StageAccount) == "" {
+		return nil, errors.New("stageflow.stage_account is required for the sudo helper")
+	}
+	binary, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	mirrors := &gitops.Mirrors{Dir: filepath.Join(cfg.DataDir, "mirrors")}
+	if client != nil {
+		mirrors.Tokens = func(ctx context.Context, repo string) (string, error) {
+			token, err := client.RepoToken(ctx, repo, github.ReadPermissions)
+			if errors.Is(err, github.ErrNotInstalled) {
+				return "", nil
+			}
+			if err != nil {
+				return "", errors.New("could not obtain GitHub read credential")
+			}
+			return token.Value, nil
+		}
+	}
+	runner := &delivery.Runner{Store: st, SF: host, Mirrors: mirrors, Helper: gitops.NewSudoHelper(binary, sf.StageAccount, sf.ProjectRoot), ProjectRoot: sf.ProjectRoot, Log: log}
+	return &delivery.Scheduler{Store: st, Runner: runner, Defaults: cfg.Limits, Log: log}, nil
 }
 
 func pruneDeliveries(ctx context.Context, st *store.Store, log *slog.Logger) {

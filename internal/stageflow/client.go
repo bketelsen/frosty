@@ -179,7 +179,10 @@ func (c *Client) decode(result *mcp.CallToolResult, out any) error {
 	if json.Unmarshal(raw, &failure) == nil && failure.Message != nil {
 		return &Rejection{c.redact(*failure.Message), c.redact(failure.Code), failure.Status}
 	}
-	if result.IsError || json.Unmarshal(raw, out) != nil {
+	if result.IsError {
+		return fmt.Errorf("%w: %s", ErrInvalidRequest, c.redact(text.Text))
+	}
+	if json.Unmarshal(raw, out) != nil {
 		return errors.New("stageflow: invalid tool result")
 	}
 	return nil
@@ -191,6 +194,9 @@ func (c *Client) StartRun(ctx context.Context, r StartRequest) (StartResult, err
 	var rejection *Rejection
 	if errors.As(err, &rejection) {
 		return StartResult{}, err
+	}
+	if errors.Is(err, ErrInvalidRequest) {
+		return StartResult{}, fmt.Errorf("%w: %w", ErrUncertain, err)
 	}
 	if err != nil || out.RunID == "" {
 		return StartResult{}, ErrUncertain
@@ -204,9 +210,12 @@ func (c *Client) GetRun(ctx context.Context, runID string) (Run, error) {
 	return out, err
 }
 
-func (c *Client) FindRunByTaskID(ctx context.Context, taskID string, since time.Time) (string, bool, error) {
+func (c *Client) FindRunByTaskID(ctx context.Context, taskID string, since time.Time, pipeline ...string) (string, bool, error) {
 	var out struct{ Runs []Run }
 	args := map[string]any{}
+	if len(pipeline) > 0 && pipeline[0] != "" {
+		args["pipeline"] = pipeline[0]
+	}
 	if !since.IsZero() {
 		args["since"] = since.UTC().Truncate(time.Millisecond).Format("2006-01-02T15:04:05.000Z")
 	}
@@ -229,25 +238,34 @@ func (c *Client) FindRunByTaskID(ctx context.Context, taskID string, since time.
 
 func (c *Client) WaitRun(ctx context.Context, runID, until string) (WaitResult, error) {
 	for {
-		var out WaitResult
-		err := c.call(ctx, "wait_run", map[string]any{"runId": runID, "until": until, "timeout_ms": 120000}, &out)
+		out, err := c.PollRun(ctx, runID, until)
 		if err != nil || out.Reason != "timeout" {
 			return out, err
 		}
-		// After a restart the run remains running, but an interrupted
-		// stage cannot satisfy any wait predicate without operator action.
-		if len(out.Run.Stages) == 0 {
-			out.Run, err = c.GetRun(ctx, runID)
-			if err != nil {
-				return out, err
-			}
-		}
-		for _, stage := range out.Run.Stages {
-			if stage.Status == "interrupted" {
-				return out, &ErrInterrupted{RunID: runID, StageID: stage.ID}
-			}
+	}
+}
+
+// PollRun performs one long poll, allowing a caller to retry each poll independently.
+func (c *Client) PollRun(ctx context.Context, runID, until string) (WaitResult, error) {
+	var out WaitResult
+	err := c.call(ctx, "wait_run", map[string]any{"runId": runID, "until": until, "timeout_ms": 120000}, &out)
+	if err != nil || out.Reason != "timeout" {
+		return out, err
+	}
+	// After a restart the run remains running, but an interrupted
+	// stage cannot satisfy any wait predicate without operator action.
+	if len(out.Run.Stages) == 0 {
+		out.Run, err = c.GetRun(ctx, runID)
+		if err != nil {
+			return out, err
 		}
 	}
+	for _, stage := range out.Run.Stages {
+		if stage.Status == "interrupted" {
+			return out, &ErrInterrupted{RunID: runID, StageID: stage.ID}
+		}
+	}
+	return out, nil
 }
 
 func (c *Client) Verification(ctx context.Context, runID, stageID string) (Verification, error) {

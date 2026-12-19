@@ -14,6 +14,9 @@ type Rejection struct {
 
 func (r *Rejection) Error() string { return "stageflow: " + r.Message }
 
+// ErrInvalidRequest identifies a plain-text SDK tool rejection.
+var ErrInvalidRequest = errors.New("stageflow: invalid request")
+
 // ErrUncertain requires a lookup by task ID before attempting another start.
 var ErrUncertain = errors.New("stageflow: start outcome uncertain")
 

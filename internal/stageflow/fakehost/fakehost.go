@@ -49,6 +49,7 @@ type Host struct {
 	mu            sync.Mutex
 	bearer        string
 	starts        []sf.StartRequest
+	lookups       []RunLookup
 	runs          map[string]*run
 	reject        *sf.Rejection
 	plainError    string
@@ -162,6 +163,14 @@ func (h *Host) Starts() []sf.StartRequest {
 	return slices.Clone(h.starts)
 }
 
+type RunLookup struct{ Since, Pipeline string }
+
+func (h *Host) Lookups() []RunLookup {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.lookups)
+}
+
 func (h *Host) DeletedSessions() []string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -254,15 +263,16 @@ func (h *Host) call(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToo
 		RunID, StageID, View, Path, Reason, Until string
 		Timeout                                   int `json:"timeout_ms"`
 		Attempt                                   int
-		Since                                     string
+		Since, Pipeline                           string
 	}
 	if err := json.Unmarshal(req.Params.Arguments, &args); err != nil {
 		return nil, err
 	}
 	if req.Params.Name == "get_run" && args.RunID == "" {
+		h.lookups = append(h.lookups, RunLookup{args.Since, args.Pipeline})
 		list := []object{}
 		for id, r := range h.runs {
-			if r.created >= args.Since {
+			if r.created >= args.Since && (args.Pipeline == "" || r.step.Request.Pipeline["id"] == args.Pipeline) {
 				list = append(list, object{"run_id": id, "created_at": r.created, "task_id": r.step.Request.Task.ID, "status": r.status})
 			}
 		}

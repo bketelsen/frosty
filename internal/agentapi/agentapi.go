@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bketelsen/frosty/internal/config"
 	"github.com/bketelsen/frosty/internal/ghread"
 	"github.com/bketelsen/frosty/internal/memory"
 	"github.com/bketelsen/frosty/internal/redact"
@@ -17,11 +18,12 @@ import (
 )
 
 type API struct {
-	st      *store.Store
-	gh      ghread.Reader
-	col     *memory.Collector
-	version string
-	log     *slog.Logger
+	defaults config.Limits
+	st       *store.Store
+	gh       ghread.Reader
+	col      *memory.Collector
+	version  string
+	log      *slog.Logger
 }
 
 func New(st *store.Store, gh ghread.Reader, col *memory.Collector, version string, log *slog.Logger) *API {

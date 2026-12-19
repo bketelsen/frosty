@@ -3,32 +3,23 @@ package web
 import (
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/starfederation/datastar-go/datastar"
-
-	"github.com/bketelsen/frosty/internal/store"
-	"github.com/bketelsen/frosty/internal/tsauth"
 )
 
 const activityLimit = 50
 
-type workPage struct {
-	pageLayout
-	Events []store.Event
-}
-
 func (workPage) Title() string { return "Work" }
 
 func (s *Server) work(w http.ResponseWriter, r *http.Request) {
-	id, _ := tsauth.FromContext(r.Context())
-	events, err := s.st.RecentEvents(r.Context(), activityLimit)
+	data, err := s.readWork(r.Context())
 	if err != nil {
 		s.log.Error("load activity", "error", err)
 		http.Error(w, "failed to load activity", http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	data := workPage{pageLayout: pageLayout{Identity: id, GitHubConfigured: s.github != nil}, Events: events}
 	if err := s.templates.ExecuteTemplate(w, "layout.html", data); err != nil {
 		s.log.Error("render Work page", "error", err)
 	}
@@ -40,9 +31,11 @@ func (s *Server) liveWork(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	ctx := r.Context()
 	sse := datastar.NewSSE(w, r)
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
 	fragment := "connected"
 	for {
-		events, err := s.st.RecentEvents(ctx, activityLimit)
+		page, err := s.readWork(ctx)
 		if err != nil {
 			if ctx.Err() == nil {
 				s.log.Error("load live activity", "error", err)
@@ -50,7 +43,7 @@ func (s *Server) liveWork(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var html strings.Builder
-		if err := s.templates.ExecuteTemplate(&html, fragment, events); err != nil {
+		if err := s.templates.ExecuteTemplate(&html, fragment, page); err != nil {
 			s.log.Error("render live activity", "error", err)
 			return
 		}
@@ -63,7 +56,8 @@ func (s *Server) liveWork(w http.ResponseWriter, r *http.Request) {
 		case <-ctx.Done():
 			return
 		case <-changes:
-			fragment = "activity"
+		case <-ticker.C:
 		}
+		fragment = "work-content"
 	}
 }
