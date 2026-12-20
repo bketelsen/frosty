@@ -92,12 +92,12 @@ type Step struct {
 }
 
 // Commit the audit event with the state change, then wake subscribers.
-func (s *Store) deliveryWrite(ctx context.Context, kind string, fn func(*sql.Tx) (string, error)) error {
+func (s *Store) deliveryWrite(ctx context.Context, kind string, fn func(*sql.Tx) (string, error)) (err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer rollback(tx, &err)
 	subject, err := fn(tx)
 	if err != nil {
 		return err
@@ -325,7 +325,7 @@ func (s *Store) NextDeliveryWithRefresh(ctx context.Context, maxTasks, maxPerRep
 `+hasSlot+` ORDER BY q.id LIMIT 1) RETURNING `+taskCols, string(reservations), now, now, publish, maxTasks, maxPerRepo))
 		return fmt.Sprint(t.ID), err
 	})
-	if errors.Is(err, sql.ErrNoRows) {
+	if err == sql.ErrNoRows {
 		return Task{}, false, nil
 	}
 	return t, err == nil, err

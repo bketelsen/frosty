@@ -68,12 +68,12 @@ type InstallationRepo struct {
 	Private                bool
 }
 
-func (s *Store) ReplaceInstallationRepos(ctx context.Context, app string, installationID int64, account string, repos []InstallationRepo) error {
+func (s *Store) ReplaceInstallationRepos(ctx context.Context, app string, installationID int64, account string, repos []InstallationRepo) (err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer rollback(tx, &err)
 	if _, err := tx.ExecContext(ctx, "DELETE FROM github_installation_repos WHERE app = ? AND installation_id = ?", app, installationID); err != nil {
 		return err
 	}
@@ -145,13 +145,13 @@ func (s *Store) RevokeGitHubUserToken(ctx context.Context, app, deliveryID strin
 	return s.recordDeliveryEvent(ctx, deliveryID, event, e, app)
 }
 
-func (s *Store) recordDeliveryEvent(ctx context.Context, id, event string, e Event, revokeApp string) (bool, error) {
+func (s *Store) recordDeliveryEvent(ctx context.Context, id, event string, e Event, revokeApp string) (fresh bool, err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
-	defer tx.Rollback()
-	fresh, err := insertDelivery(ctx, tx, id, event, e.Subject)
+	defer rollback(tx, &err)
+	fresh, err = insertDelivery(ctx, tx, id, event, e.Subject)
 	if err != nil || !fresh {
 		return false, err
 	}

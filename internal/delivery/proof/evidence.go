@@ -62,12 +62,12 @@ func matches(a, b any) bool {
 
 func verifyManifest(run stageflow.Run, id string, req stageflow.StartRequest) error {
 	if run.ID != id || run.TaskID != req.Task.ID || run.ProjectRoot != req.ProjectRoot || !matches(run.Manifest.PipelineBody, req.Pipeline) {
-		return errors.New("Stageflow run or pipeline differs from the approved request")
+		return errors.New("the Stageflow run or pipeline differs from the approved request")
 	}
 	body := []byte(run.Manifest.TaskBody)
 	var task map[string]any
 	if fmt.Sprintf("%x", sha256.Sum256(body)) != run.Manifest.TaskSHA256 || yaml.Unmarshal(body, &task) != nil || !matches(task, req.Task) {
-		return errors.New("Stageflow task differs from the approved request or was redacted")
+		return errors.New("the Stageflow task differs from the approved request or was redacted")
 	}
 	return nil
 }
@@ -149,7 +149,7 @@ func verifiedReceipt(step store.Step, req stageflow.StartRequest, remaining int,
 		}
 	}
 	if run.Status != "succeeded" || a.Outcome != "passed" || len(run.Stages) != 1 || run.Stages[0].ID != StageID(step.Name) || run.Stages[0].Envelope == nil || run.Stages[0].Envelope.Status != "success" {
-		return out, errors.New("Stageflow run, verification or envelope did not succeed")
+		return out, errors.New("the Stageflow run, verification or envelope did not succeed")
 	}
 	env := run.Stages[0].Envelope
 	out.Approval, _ = req.Task.Input["approval"].(string)

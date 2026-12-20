@@ -1,13 +1,29 @@
 package store
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestDeliveryWritePreservesRollbackFailure(t *testing.T) {
+	s := openStore(t, filepath.Join(t.TempDir(), "test.db"))
+	err := s.deliveryWrite(t.Context(), "test", func(tx *sql.Tx) (string, error) {
+		// End the transaction behind database/sql so its deferred rollback fails.
+		if _, err := tx.ExecContext(t.Context(), "ROLLBACK"); err != nil {
+			t.Fatal(err)
+		}
+		return "", sql.ErrNoRows
+	})
+	if !errors.Is(err, sql.ErrNoRows) || !strings.Contains(err.Error(), "rollback:") {
+		t.Fatalf("expected both the original error and rollback failure, got %v", err)
+	}
+}
 
 func openStore(t *testing.T, path string) *Store {
 	t.Helper()

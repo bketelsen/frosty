@@ -152,6 +152,16 @@ func TestMCPHandlerRejectsOrigin(t *testing.T) {
 	}
 }
 
+func TestMCPHandlerRejectsCrossSitePostWithoutOrigin(t *testing.T) {
+	r := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+	r.Header.Set("Sec-Fetch-Site", "cross-site")
+	w := httptest.NewRecorder()
+	Handler(server(t), nil).ServeHTTP(w, r)
+	if w.Code != http.StatusForbidden {
+		t.Errorf("cross-site POST returned %d", w.Code)
+	}
+}
+
 func TestGitHubToolsWrapEvidence(t *testing.T) {
 	c := connect(t)
 	for name, args := range map[string]map[string]any{

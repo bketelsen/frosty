@@ -58,7 +58,7 @@ func (p *Publisher) withUpdatingPR(ctx context.Context, id int64, old string, ch
 	var refusal *gitops.WorkflowRefusal
 	switch {
 	case errors.As(err, &refusal):
-		err = fmt.Errorf("%w: the base branch changed %s; Frosty's App cannot push workflow changes. Update this PR by hand or close it.", ErrPushRefused, redact.Scrub(refusal.File))
+		err = fmt.Errorf("%w: the base branch changed %s; Frosty's App cannot push workflow changes. Update this PR by hand or close it", ErrPushRefused, redact.Scrub(refusal.File))
 	case errors.Is(err, gitops.ErrBranchChanged):
 		// Preserve the exact non-retryable reason even if cleanup also failed.
 		err = gitops.ErrBranchChanged

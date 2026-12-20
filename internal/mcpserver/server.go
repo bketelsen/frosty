@@ -76,10 +76,10 @@ func unsafeArguments(args json.RawMessage) bool {
 }
 
 func Handler(srv *mcp.Server, log *slog.Logger) http.Handler {
-	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{
-		CrossOriginProtection: http.NewCrossOriginProtection(),
-		SessionTimeout:        time.Hour,
+	stream := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{
+		SessionTimeout: time.Hour,
 	})
+	h := http.NewCrossOriginProtection().Handler(stream)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, present := r.Header["Origin"]; present {
 			http.Error(w, "forbidden", http.StatusForbidden)

@@ -176,7 +176,7 @@ func (h localHelper) checkout(ctx context.Context, dir, sha string, importObject
 	}
 	defer func() {
 		if err != nil {
-			root.RemoveAll(dir)
+			_ = root.RemoveAll(dir)
 		}
 	}()
 	if err := runWithStderr(stageGit(ctx, path, "init", "--quiet")); err != nil {

@@ -191,7 +191,7 @@ func (r *Runner) cancelOpen(ctx context.Context, id int64) error {
 			case errors.As(err, &rejected) && rejected.Status == 409:
 				step.Outcome = "Stageflow run already finished"
 			default:
-				return errors.New("Stageflow cancellation not confirmed")
+				return errors.New("could not confirm cancellation of the Stageflow run")
 			}
 		}
 		if task.Status == "error" && task.Error != store.HeadChanged && task.Error != store.BranchChanged {
@@ -522,7 +522,9 @@ func (r *Runner) wait(ctx context.Context, t *store.Task, step store.Step, remai
 				t.Step, t.AttemptsUsed = name, used
 				if err := r.Store.UpdateTask(ctx, *t); err != nil {
 					cancel()
-					<-done
+					if pollErr := <-done; pollErr != nil && !errors.Is(pollErr, context.Canceled) && r.Log != nil {
+						r.Log.Debug("poll ended after task update failed", "task", t.ID, "error", redact.Scrub(pollErr.Error()))
+					}
 					return err
 				}
 			}

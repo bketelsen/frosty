@@ -165,7 +165,7 @@ func (s *Server) pr(w http.ResponseWriter, r *http.Request) {
 	owner, _ := tsauth.FromContext(ctx)
 	row, tok, err := s.prRow(ctx, p)
 	if err != nil {
-		http.Error(w, "Could not read pull request", 502)
+		http.Error(w, "Could not read pull request", http.StatusBadGateway)
 		return
 	}
 	page := prPage{pageLayout: pageLayout{owner, true, false}, prRow: row, Login: s.login, Changed: r.URL.Query().Has("changed") || row.HeadSHA != p.HeadSHA}
@@ -190,7 +190,7 @@ func (s *Server) pr(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, r.URL.Path+"?changed=1", http.StatusSeeOther)
 			return
 		}
-		http.Error(w, "Could not read checks or diff for this head", 502)
+		http.Error(w, "Could not read checks or diff for this head", http.StatusBadGateway)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -277,6 +277,11 @@ func (s *Server) livePR(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	sse := datastar.NewSSE(w, r)
+	redirect := func(url string) {
+		if err := sse.Redirect(url); err != nil && ctx.Err() == nil {
+			s.log.Warn("send live PR redirect")
+		}
+	}
 	head := r.URL.Query().Get("head")
 	if head == "" {
 		head = p.HeadSHA
@@ -291,7 +296,7 @@ func (s *Server) livePR(w http.ResponseWriter, r *http.Request) {
 		if p.HeadSHA != head {
 			// A missed webhook can leave the stored head behind the live page.
 			if s.github == nil || s.headChanged(ctx, p, head) {
-				sse.Redirect(path + "?changed=1")
+				redirect(path + "?changed=1")
 				return
 			}
 		}
@@ -304,17 +309,17 @@ func (s *Server) livePR(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if next.State != p.State {
-				sse.Redirect(path)
+				redirect(path)
 				return
 			}
 			if next.HeadSHA != p.HeadSHA && next.HeadSHA != head {
-				sse.Redirect(path + "?changed=1")
+				redirect(path + "?changed=1")
 				return
 			}
 			p = next
 		case <-ticker.C:
 			if s.github != nil && s.headChanged(ctx, p, head) {
-				sse.Redirect(path + "?changed=1")
+				redirect(path + "?changed=1")
 				return
 			}
 			if sse.PatchElements(`<span id="live" class="live" role="status">Live</span>`) != nil {

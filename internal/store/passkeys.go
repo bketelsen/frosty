@@ -21,12 +21,12 @@ func (s *Store) Passkeys(ctx context.Context) ([]Passkey, error) {
 	}, "SELECT id,label,credential_json,created_at,last_used_at FROM passkeys ORDER BY created_at")
 }
 
-func (s *Store) AddPasskey(ctx context.Context, k Passkey) error {
+func (s *Store) AddPasskey(ctx context.Context, k Passkey) (err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer rollback(tx, &err)
 	if _, err = tx.ExecContext(ctx, "INSERT INTO passkeys(id,label,credential_json,created_at) VALUES(?,?,?,?)", k.ID, k.Label, k.CredentialJSON, stamp(time.Now())); err != nil {
 		return err
 	}
