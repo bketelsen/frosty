@@ -80,6 +80,10 @@
         {{if index $.ActiveRuns .ID}}
         <button class="btn danger" data-on:click="@post('/work/{{.ID}}/stop')" title="Stop the Stageflow run and withdraw this task">Stop</button>
         {{end}}
+      {{else if or (eq .Status "budget_exhausted") (eq .Status "publish_refused") (eq .Status "needs_scope")}}
+        {{if not (and $pr (eq $pr.State "open"))}}
+        <button class="btn" data-on:click="@post('/work/{{.ID}}/withdraw')">Withdraw</button>
+        {{end}}
       {{end}}
     </div>
     {{end}}

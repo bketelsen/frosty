@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-20",
+  "scope": "internal/web tests",
+  "correction": "Before adding test helpers to a package, grep the package _test files for the same names; the withdraw-stopped tests redeclared attr and walk from memory_actions_test.go and broke go vet.",
+  "evidence": "Review of candidate fc582f0 on bketelsen/frosty withdraw-stopped-tasks: vet error attr redeclared in withdraw_stopped_test.go:25",
+  "promoted_to": "internal/web/withdraw_stopped_test.go"
+}
