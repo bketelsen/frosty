@@ -119,18 +119,32 @@ func (c *Client) MergePull(ctx context.Context, user Token, nodeID, head, method
 	return true, false, nil
 }
 
+// RepoMergeSettings reports which merge methods the repository allows. It uses
+// GraphQL because REST GET /repos/{repo} omits the allow_* fields for tokens
+// without write access, such as Frosty's read-only installation tokens. A
+// missing answer is an error, never "not allowed".
 func (c *Client) RepoMergeSettings(ctx context.Context, tok Token, repo string) (squash, merge, rebase bool, err error) {
 	repo, err = normalizeRepo(repo)
 	if err != nil {
 		return
 	}
+	owner, name, _ := strings.Cut(repo, "/")
+	const query = `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed } }`
 	var result struct {
-		Squash bool `json:"allow_squash_merge"`
-		Merge  bool `json:"allow_merge_commit"`
-		Rebase bool `json:"allow_rebase_merge"`
+		Repository *struct {
+			Squash *bool `json:"squashMergeAllowed"`
+			Merge  *bool `json:"mergeCommitAllowed"`
+			Rebase *bool `json:"rebaseMergeAllowed"`
+		} `json:"repository"`
 	}
-	_, err = c.REST(ctx, tok.Value, http.MethodGet, "/repos/"+repo, nil, &result)
-	return result.Squash, result.Merge, result.Rebase, err
+	if err = c.GraphQL(ctx, tok.Value, query, map[string]any{"owner": owner, "name": name}, &result); err != nil {
+		return
+	}
+	r := result.Repository
+	if r == nil || r.Squash == nil || r.Merge == nil || r.Rebase == nil {
+		return false, false, false, errors.New("github: repository merge settings unavailable")
+	}
+	return *r.Squash, *r.Merge, *r.Rebase, nil
 }
 
 type PullFile struct {
