@@ -219,6 +219,11 @@ func TestPushNoticeSchedulesRefresh(t *testing.T) {
 		defer cancel()
 		go scheduler.Loop(ctx)
 		synctest.Wait()
+		// Due refreshes live only in memory, so the scheduler sweeps open PRs
+		// once at start.
+		if len(calls) != 1 || <-calls != p.TaskID {
+			t.Fatal("missing startup refresh")
+		}
 		n := webhook.Notice{Event: "push", Repo: p.Repo, Ref: "refs/heads/other"}
 		h.HandleNotice(ctx, n)
 		time.Sleep(time.Minute)

@@ -247,7 +247,7 @@ One budget per approved task (default 4), shared by implement repair attempts, r
 
 Port `previewRebase`, `replay.mjs` and the update path in `publish.mjs`:
 
-- On a `push` to a PR's base branch (or a periodic check), preview a deterministic replay of the reviewed change onto the new base with `git merge-tree --write-tree` and `git commit-tree` (fixed metadata). Outcomes: `current`, `replayed`, `already_included`, `conflict`, `needs_verification`.
+- On a `push` to a PR's base branch (or a periodic check: hourly, and once when Frosty starts, because due refreshes are kept only in memory), preview a deterministic replay of the reviewed change onto the new base with `git merge-tree --write-tree` and `git commit-tree` (fixed metadata). Outcomes: `current`, `replayed`, `already_included`, `conflict`, `needs_verification`.
 - `replayed`: run acceptance and replay-review on the new commit. On approve, push with `--force-with-lease=<ref>:<exact expected old head>`, dismiss any approval Brian gave the old head, and return the task to CI, then Your review.
 - `conflict` or a replay that needs corrections: a correction round within the remaining budget; with no budget left, `needs_scope`.
 - A PR that GitHub reports as conflicting with its base (`mergeable: false`) gets no `pull_request` CI. While the task is in `ci`, Frosty records it as `stale_base` ("The PR conflicts with its base branch") so the refresh above replays it, instead of failing it as "No checks reported". Pull requests Frosty didn't create keep today's behaviour ([ADR-0019](../adr/0019-merge-other-pull-requests-after-an-approving-advisory-review.md)).
