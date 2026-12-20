@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-20",
+  "scope": "internal/humanapi, internal/store, internal/web, cmd/frosty",
+  "correction": "A settings feature that reads config defaults must get them without the scheduler (Stageflow can be disabled): serve wires humanapi.WithLimits(cfg.Limits). Browser limits must match config.Validate (no cap on max_tasks). A multi-key setting change is written in one transaction (store.ApplySettings) and read in one query, so no reader sees a mixed set.",
+  "evidence": "Review of candidate e145ad8 on bketelsen/frosty settings-page: nil scheduler zeroed defaults, max=1000 blocked max_tasks=1001, per-key writes exposed (1,2), missing scheduler-pick and GitHub-nav coverage",
+  "promoted_to": "internal/web/settings_test.go"
+}

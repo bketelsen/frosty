@@ -409,21 +409,34 @@ func (s *Store) OpenSteps(ctx context.Context) ([]Step, error) {
 }
 
 func (s *Store) Limits(ctx context.Context, defaults config.Limits) (config.Limits, error) {
-	for k, p := range map[string]*int{"max_tasks": &defaults.MaxTasks, "max_tasks_per_repo": &defaults.MaxTasksPerRepo, "budget": &defaults.Budget} {
-		v, ok, err := s.Setting(ctx, k)
-		if err != nil {
-			return defaults, err
-		}
-		if !ok {
-			continue
+	l, _, err := s.LimitState(ctx, defaults)
+	return l, err
+}
+
+// LimitState returns the effective limits and which keys are overridden. One
+// statement reads one snapshot, so a concurrent ApplySettings is seen whole or
+// not at all, and values and override markers always agree.
+func (s *Store) LimitState(ctx context.Context, defaults config.Limits) (config.Limits, map[string]bool, error) {
+	over := map[string]bool{}
+	rows, err := s.db.QueryContext(ctx, "SELECT key, value FROM settings WHERE key IN ('max_tasks','max_tasks_per_repo','budget')")
+	if err != nil {
+		return defaults, nil, err
+	}
+	defer rows.Close()
+	targets := map[string]*int{"max_tasks": &defaults.MaxTasks, "max_tasks_per_repo": &defaults.MaxTasksPerRepo, "budget": &defaults.Budget}
+	for rows.Next() {
+		var k, v string
+		if err := rows.Scan(&k, &v); err != nil {
+			return defaults, nil, err
 		}
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 1 || k == "budget" && n > 10 {
-			return defaults, fmt.Errorf("invalid setting %s", k)
+			return defaults, nil, fmt.Errorf("invalid setting %s", k)
 		}
-		*p = n
+		*targets[k] = n
+		over[k] = true
 	}
-	return defaults, nil
+	return defaults, over, rows.Err()
 }
 
 var ErrUpdatingPR = errors.New("the PR is being updated; try again in a moment")

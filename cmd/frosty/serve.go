@@ -175,6 +175,7 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	human := humanapi.New(st, scheduler)
+	human.WithLimits(cfg.Limits)
 	var users *github.UserTokens
 	if client != nil {
 		users = github.NewUserTokens(client, st, cfg.GitHub.UserLogin)

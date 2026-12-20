@@ -26,6 +26,7 @@ type dashboard struct {
 	http.Handler
 	st   *store.Store
 	code string
+	api  *humanapi.API
 }
 
 func humanDashboard(t *testing.T, f *prtest.Fixture) dashboard {
@@ -62,7 +63,7 @@ func humanDashboardWithScheduler(t *testing.T, f *prtest.Fixture, scheduler *del
 		s.WithGitHub(GitHubDeps{Client: f.Client, Store: st, Users: f.Users})
 	}
 	s.WithHuman(h, keys, "bketelsen")
-	return dashboard{identified(s.Handler()), st, strings.Fields(out.String())[3]}
+	return dashboard{identified(s.Handler()), st, strings.Fields(out.String())[3], h}
 }
 func (d dashboard) post(path string, body any) *httptest.ResponseRecorder {
 	b, _ := json.Marshal(body)

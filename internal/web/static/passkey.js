@@ -123,3 +123,32 @@ document.addEventListener('click', async event => {
     button.disabled = false
   }
 })
+
+document.getElementById('limits-form')?.addEventListener('submit', async event => {
+  event.preventDefault()
+  const notice = document.getElementById('action-notice')
+  const form = event.target
+  const value = key => {
+    if (form.elements[key + '-default']?.checked) return 'default'
+    const input = form.elements[key]
+    // An untouched field is left alone, so a stale page cannot undo a change made elsewhere.
+    return input.value.trim() === input.defaultValue ? 'keep' : input.value.trim()
+  }
+  const binding = ['max_tasks', 'max_tasks_per_repo', 'budget'].map(key => key + '=' + value(key)).join(';')
+  const button = form.querySelector('button[type=submit]')
+  button.disabled = true
+  try {
+    try {
+      await post('/settings/limits', {binding})
+    } catch (error) {
+      if (error.message.trim() !== 'passkey required') throw error
+      let prompt = await post('/passkey/begin', {kind: 'change_limits', binding})
+      notice.textContent = prompt.summary
+      await post('/passkey/finish', await verify(prompt, false))
+    }
+    location.reload()
+  } catch (error) {
+    notice.textContent = error instanceof DOMException ? 'Passkey request cancelled or unavailable.' : error.message
+    button.disabled = false
+  }
+})

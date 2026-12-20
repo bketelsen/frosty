@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-20",
+  "scope": "internal/humanapi, internal/web",
+  "correction": "A settings form must not resubmit values the owner did not edit: a stale tab would undo a change made in another tab. Untouched limits are sent as \"keep\" and the API leaves them as they are; keep never raises, so passkey binding to the exact values changed is preserved and joint validation still applies to the resulting set.",
+  "evidence": "Review of candidate 454c6ff on bketelsen/frosty settings-page: raising max tasks 4->6 in one tab, then saving only budget 3 in another tab wrote max_tasks back to 4",
+  "promoted_to": "internal/web/settings_test.go"
+}
