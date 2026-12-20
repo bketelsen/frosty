@@ -50,7 +50,7 @@ func TestSendBackNeedsPasskeyAndBoundText(t *testing.T) {
 	if err != nil || task.Status != "updating" || task.Feedback != comments || f.Operations() != "" {
 		t.Fatal("wrong correction", task.Status, task.Feedback, err)
 	}
-	if body := get(d, "/").Body.String(); !strings.Contains(body, "updating") || !strings.Contains(body, "/work/1/stop") {
+	if body := get(d, "/").Body.String(); !strings.Contains(body, "Replay") || !strings.Contains(body, "/work/1/stop") {
 		t.Fatal("missing update or stop action on dashboard")
 	}
 	rows, err := f.Approvals(ctx)

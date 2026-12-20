@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-20",
+  "scope": "internal/web work progress",
+  "correction": "Show the attempt count the runner already charged (AttemptsUsed); never add one for an implement step that has not been charged. Route every status that can store WaitingForCapacity (including updating) through the capacity branch of readWork, or the row falls back to a misleading segment.",
+  "evidence": "Review of candidate 583237e on bketelsen/frosty work-approved-steps: work_progress.go added 1 to AttemptsUsed during implementation, and an updating replay review waiting for capacity rendered as Replay in progress",
+  "promoted_to": "internal/web/work_states_test.go"
+}

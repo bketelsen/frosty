@@ -41,18 +41,27 @@ type runningRow struct {
 type segment struct{ Label, State string }
 
 func progress(t store.Task) runningRow {
-	row := runningRow{Task: t, Attempt: t.AttemptsUsed}
+	row := runningRow{Task: t, Attempt: min(t.Budget, max(0, t.AttemptsUsed))}
 	row.Round = max(1, t.Round)
 	if t.StartedAt != nil {
 		row.Elapsed = max(0, time.Since(*t.StartedAt).Truncate(time.Second)).String()
 	} else {
 		row.Elapsed = "0s"
 	}
-	current := max(0, slices.Index([]string{"implement", "acceptance", "review", "publish", "ci"}, t.Step))
-	if current == 0 {
-		row.Attempt = min(t.Budget, t.AttemptsUsed+1)
+	steps, labels := []string{"implement", "acceptance", "review", "publish", "ci"}, []string{"Implement", "Acceptance", "Review", "Publish", "CI"}
+	switch t.Status {
+	case "updating":
+		// The replay review is free; only a correction's implement step is charged.
+		steps, labels = []string{"replay", "replay_review", "publish"}, []string{"Replay", "Review", "Publish"}
+	case "merging":
+		steps, labels = []string{"merging"}, []string{"Merging"}
+		t.Step = "merging"
 	}
-	for i, label := range []string{"Implement", "Acceptance", "Review", "Publish", "CI"} {
+	current := max(0, slices.Index(steps, t.Step))
+	if t.Status == "updating" && slices.Contains([]string{"implement", "acceptance", "review"}, t.Step) {
+		current = 1
+	}
+	for i, label := range labels {
 		state := ""
 		if i < current {
 			state = "done"
@@ -111,11 +120,9 @@ func (s *Server) readWork(ctx context.Context) (workPage, error) {
 		switch task.Status {
 		case "needs_scope", "budget_exhausted", "error", "your_review", "ci_failed", "publish_refused", "stale_base":
 			p.Needs = append(p.Needs, task)
-		case "approved", "merging", "updating":
-			row := progress(task)
-			row.Segments = []segment{{task.Status, "now"}}
-			p.Running = append(p.Running, row)
-		case "running", "publishing", "ci":
+		case "approved":
+			p.Needs = append(p.Needs, task)
+		case "running", "publishing", "ci", "updating", "merging":
 			if task.Step == delivery.WaitingForCapacity {
 				task.Step = stages[task.ID]
 				row := progress(task)
