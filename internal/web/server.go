@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/bketelsen/frosty/internal/ghread"
 	"github.com/bketelsen/frosty/internal/humanapi"
 	"github.com/bketelsen/frosty/internal/passkey"
 	"github.com/bketelsen/frosty/internal/redact"
@@ -23,6 +24,7 @@ type pageLayout struct {
 }
 
 type Server struct {
+	reader    ghread.Reader
 	st        *store.Store
 	log       *slog.Logger
 	templates *template.Template
@@ -34,7 +36,7 @@ type Server struct {
 }
 
 func New(st *store.Store, log *slog.Logger) (*Server, error) {
-	templates, err := template.New("").Funcs(template.FuncMap{"scrub": redact.Scrub}).ParseFS(assets, "templates/*.html")
+	templates, err := template.New("").Funcs(template.FuncMap{"scrub": redact.Scrub, "rerunSummary": rerunSummary}).ParseFS(assets, "templates/*.html")
 	if err != nil {
 		return nil, err
 	}
@@ -53,10 +55,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /live/work", s.liveWork)
 	mux.HandleFunc("GET /batches/{id}", s.batch)
 	mux.HandleFunc("GET /tasks/{id}", s.task)
+	mux.HandleFunc("GET /questions/{id}", s.question)
 	mux.HandleFunc("GET /prs", s.prs)
+	mux.HandleFunc("GET /pr-reviews/{id}", s.advisoryReview)
 	mux.HandleFunc("GET /prs/{owner}/{repo}/{n}", s.pr)
 	mux.HandleFunc("GET /live/prs/{owner}/{repo}/{n}", s.livePR)
 	if s.keys != nil {
+		mux.Handle("/reruns/request", protect(http.HandlerFunc(s.requestRerun)))
+		mux.Handle("/reruns/{id}/dismiss", protect(http.HandlerFunc(s.dismissRerun)))
 		mux.HandleFunc("GET /settings/passkeys", s.settingsPasskeys)
 		mux.Handle("/passkey/begin", protect(http.HandlerFunc(s.beginAction)))
 		mux.Handle("/passkey/finish", protect(http.HandlerFunc(s.finishPasskeyAction)))

@@ -94,3 +94,59 @@ CREATE TABLE merge_waits (
 INSERT INTO merge_waits SELECT * FROM old_merge_waits;
 DROP TABLE old_merge_waits;
 DROP TABLE old_tasks;
+
+CREATE TABLE reruns (
+    id INTEGER PRIMARY KEY,
+    repo TEXT NOT NULL,
+    run_id INTEGER NOT NULL,
+    attempt INTEGER NOT NULL,
+    head_sha TEXT NOT NULL,
+    requested_by TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('requested','approved','unknown','done','refused'))
+);
+-- A fresh request cannot bypass an uncertain or completed POST.
+CREATE UNIQUE INDEX rerun_attempt ON reruns(repo,run_id,attempt) WHERE status <> 'refused';
+
+CREATE TABLE pr_reviews (
+    id INTEGER PRIMARY KEY,
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    focus TEXT NOT NULL,
+    reviewer TEXT NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    branch TEXT NOT NULL,
+    head_sha TEXT NOT NULL,
+    base_sha TEXT NOT NULL,
+    merge_base TEXT NOT NULL DEFAULT '',
+    run_id TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL CHECK(status IN ('queued','running','done','error')),
+    verdict TEXT NOT NULL DEFAULT '',
+    summary TEXT NOT NULL DEFAULT '',
+    findings TEXT NOT NULL DEFAULT '',
+    started_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX pr_review_queue ON pr_reviews(status,id);
+
+CREATE TABLE questions (
+    id INTEGER PRIMARY KEY,
+    task_id INTEGER NOT NULL REFERENCES tasks(id),
+    run_id TEXT NOT NULL,
+    stage_id TEXT NOT NULL,
+    prompt_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK(kind IN ('free_text','confirm','multi_question','artifact_backed')),
+    message TEXT NOT NULL,
+    sub_questions TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('open','answered','withdrawn')),
+    resume_status TEXT NOT NULL CHECK(resume_status IN ('running','updating')),
+    UNIQUE(task_id,run_id,stage_id,prompt_id)
+);
+CREATE UNIQUE INDEX open_question ON questions(task_id) WHERE status='open';
+
+-- Withdrawal, PR closure and external head changes all invalidate the gate.
+CREATE TRIGGER retire_question AFTER UPDATE OF status ON tasks
+WHEN OLD.status='question' AND NEW.status<>'question'
+BEGIN
+    UPDATE questions SET status='withdrawn' WHERE task_id=NEW.id AND status='open';
+END;

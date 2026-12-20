@@ -100,6 +100,9 @@ func (r *Runner) runWorker(ctx context.Context, t store.Task, run func(context.C
 	if current.Status == "withdrawn" {
 		return r.cancelOpen(ctx, taskID)
 	}
+	if errors.Is(err, errQuestion) {
+		return nil
+	}
 	if err != nil && (current.Status == "running" || current.Status == "updating") {
 		current.Status = "error"
 		current.Error = redact.Scrub(err.Error())
@@ -116,7 +119,9 @@ func (r *Runner) findRun(ctx context.Context, step store.Step) (string, bool, er
 		since = step.StartedAt.Add(-5 * time.Minute)
 	}
 	pipeline := "frosty-dry-run"
-	if proof.StageID(step.Name) == "review" {
+	if step.Name == "pr_review" {
+		pipeline = "frosty-pr-review"
+	} else if proof.StageID(step.Name) == "review" {
 		pipeline = "frosty-review"
 	}
 	return r.SF.FindRunByTaskID(ctx, step.StageflowTaskID, since, pipeline)
@@ -434,22 +439,32 @@ func (r *Runner) wait(ctx context.Context, t *store.Task, step store.Step, remai
 	done := make(chan error, 1)
 	go func() {
 		for {
-			result, err := stageflow.Retry(waitCtx, func() (stageflow.WaitResult, error) { return r.SF.PollRun(waitCtx, step.RunID, "terminal") })
+			result, err := stageflow.Retry(waitCtx, func() (stageflow.WaitResult, error) { return r.SF.PollRun(waitCtx, step.RunID, "any") })
+			if err == nil && waiting(result) {
+				done <- errQuestion
+				return
+			}
 			if err != nil || result.Reason != "timeout" {
 				done <- err
 				return
 			}
 		}
 	}()
+	finish := func(err error) error {
+		if errors.Is(err, errQuestion) {
+			return r.recordQuestion(ctx, step)
+		}
+		return err
+	}
 	if step.Name != "implement" {
-		return <-done
+		return finish(<-done)
 	}
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 	for {
 		select {
 		case err := <-done:
-			return err
+			return finish(err)
 		case <-ticker.C:
 			poll, stop := context.WithTimeout(ctx, 5*time.Second)
 			v, err := r.SF.Verification(poll, step.RunID, step.Name)
@@ -522,7 +537,7 @@ func (r *Runner) start(ctx context.Context, t *store.Task, step *store.Step, p P
 			return "", err
 		}
 		result, err := r.SF.StartRun(ctx, req)
-		if stageflow.CapacityError(err) && t.Step != WaitingForCapacity {
+		if stageflow.CapacityError(err) && t != nil && t.Step != WaitingForCapacity {
 			t.Step = WaitingForCapacity
 			if localErr = r.Store.UpdateTask(ctx, *t); localErr != nil {
 				return "", nil

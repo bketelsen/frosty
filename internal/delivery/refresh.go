@@ -85,13 +85,21 @@ func (s *Scheduler) watchUpdates(ctx context.Context) {
 		now := time.Now()
 		wake, next := s.refreshes.drain(now, pending)
 		s.admission.Lock()
-		tasks, err := s.Store.TasksByStatus(ctx, "stale_base", "updating", "running", "publishing")
+		tasks, err := s.Store.TasksByStatus(ctx, "stale_base", "updating", "running", "publishing", "question")
 		if err == nil {
 			limits, limitErr := s.Store.Limits(ctx, s.Defaults)
 			err = limitErr
 			// Existing deliveries and updates share the same per-repository limits.
 			busy := len(active)
 			byRepo := make(map[string]int)
+			if reviews, e := s.Store.RunningPRReviews(ctx); e != nil {
+				err = e
+			} else {
+				busy += len(reviews)
+				for _, r := range reviews {
+					byRepo[r.Repo]++
+				}
+			}
 			for _, repo := range active {
 				byRepo[repo]++
 			}

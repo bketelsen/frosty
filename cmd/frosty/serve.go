@@ -104,6 +104,9 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	defer st.Close()
+	if err = st.RecoverReruns(ctx); err != nil {
+		return fmt.Errorf("recover pending rerun requests: %w", err)
+	}
 	if _, err := st.AppendEvent(ctx, store.Event{
 		Kind: "service.started", Summary: fmt.Sprintf("Frosty started (version %s)", version),
 	}); err != nil {
@@ -178,6 +181,7 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	}
 	dashboard.WithHuman(human, keys, cfg.GitHub.UserLogin)
 	collector, api := newMemoryAPI(st, client, cfg.GitHub.APIURL, log)
+	dashboard.WithReader(collector.Reader)
 	api.WithLimits(cfg.Limits)
 	api.WithGitHubLogin(cfg.GitHub.UserLogin)
 	mcp := mcpserver.Handler(mcpserver.New(api, version, log), log)

@@ -147,8 +147,8 @@ func (c *Client) call(ctx context.Context, name string, args, out any) error {
 				c.deleteMissingSession(session)
 			}
 		}
-		// A start is never replayed. The runner resolves it by task ID.
-		if name == "start_run" || !reconnect {
+		// Do not replay mutations whose replies may have been lost.
+		if name == "start_run" || name == "answer_gate" || !reconnect {
 			break
 		}
 		if c.log != nil {

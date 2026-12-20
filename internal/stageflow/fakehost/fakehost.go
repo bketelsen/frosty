@@ -47,6 +47,8 @@ type Host struct {
 	wg               sync.WaitGroup
 
 	mu            sync.Mutex
+	nextGate      object
+	answers       []object
 	bearer        string
 	starts        []sf.StartRequest
 	lookups       []RunLookup
@@ -63,6 +65,7 @@ type Host struct {
 type object = map[string]any
 
 type run struct {
+	gate        object
 	step        Step
 	created     string
 	stage       stage
@@ -97,7 +100,7 @@ func New(t testing.TB, root string, script Script) (string, *Host) {
 		runs: make(map[string]*run), restarted: make(chan struct{}),
 	}
 	h.server = mcp.NewServer(&mcp.Implementation{Name: "fakehost", Version: "1"}, nil)
-	for _, name := range []string{"start_run", "get_run", "wait_run", "get_stage", "run_files", "cancel_run"} {
+	for _, name := range []string{"start_run", "get_run", "wait_run", "get_stage", "run_files", "cancel_run", "list_waiting", "answer_gate"} {
 		h.server.AddTool(&mcp.Tool{Name: name, InputSchema: object{"type": "object"}}, h.call)
 	}
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
@@ -156,6 +159,8 @@ func New(t testing.TB, root string, script Script) (string, *Host) {
 	return srv.URL + "/mcp", h
 }
 
+func (h *Host) GateNext(p object)          { h.mu.Lock(); defer h.mu.Unlock(); h.nextGate = p }
+func (h *Host) Answers() []object          { h.mu.Lock(); defer h.mu.Unlock(); return slices.Clone(h.answers) }
 func (h *Host) RequireBearer(token string) { h.mu.Lock(); defer h.mu.Unlock(); h.bearer = token }
 func (h *Host) Starts() []sf.StartRequest {
 	h.mu.Lock()
@@ -260,10 +265,11 @@ func (h *Host) call(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToo
 		return h.start(req.Params.Arguments)
 	}
 	var args struct {
-		RunID, StageID, View, Path, Reason, Until string
-		Timeout                                   int `json:"timeout_ms"`
-		Attempt                                   int
-		Since, Pipeline                           string
+		RunID, StageID, View, Path, Reason, Until, Detail string
+		Answer                                            object
+		Timeout                                           int `json:"timeout_ms"`
+		Attempt                                           int
+		Since, Pipeline                                   string
 	}
 	if err := json.Unmarshal(req.Params.Arguments, &args); err != nil {
 		return nil, err
@@ -294,7 +300,23 @@ func (h *Host) call(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToo
 			"task":     object{"body": string(body), "bytes_sha256": fmt.Sprintf("%x", sha256.Sum256(body))},
 		}
 		return result(out)
+	case "list_waiting":
+		if args.Detail != "full" || r.gate == nil {
+			return fail("missing gate", 400)
+		}
+		return result(object{"waiting": []object{{"runId": args.RunID, "stageId": r.step.StageID, "pending_prompt": r.gate}}})
+	case "answer_gate":
+		if r.status != "waiting" || r.gate == nil || args.StageID != r.step.StageID || args.Answer["promptId"] != r.gate["id"] || args.Answer["kind"] != r.gate["kind"] {
+			return fail("invalid gate", 400)
+		}
+		h.answers = append(h.answers, args.Answer)
+		r.status, r.gate = "running", nil
+		h.launch(r)
+		return result(object{"ok": true})
 	case "wait_run":
+		if r.gate != nil && args.Until != "any" {
+			return fail("gate requires any", 400)
+		}
 		if args.Timeout != 120000 || !slices.Contains([]string{"any", "waiting", "terminal"}, args.Until) {
 			return fail("invalid wait", 400)
 		}
@@ -368,7 +390,7 @@ func (h *Host) call(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToo
 		if args.Reason == "" {
 			return fail("missing reason", 400)
 		}
-		if r.status != "running" {
+		if r.status != "running" && r.status != "waiting" {
 			return fail("Run is "+r.status+" and cannot be cancelled", 409)
 		}
 		r.reason = args.Reason
@@ -431,7 +453,13 @@ func (h *Host) start(raw json.RawMessage) (*mcp.CallToolResult, error) {
 	r := &run{step: step, stage: st, status: "running", created: created.UTC().Format("2006-01-02T15:04:05.000Z"), done: make(chan struct{})}
 	h.starts = append(h.starts, req)
 	h.runs[id] = r
-	h.launch(r)
+	if h.nextGate != nil {
+		r.gate, h.nextGate = h.nextGate, nil
+		r.status, r.stageStatus = "waiting", "waiting_for_input"
+		r.cancel = func() {}
+	} else {
+		h.launch(r)
+	}
 	return result(object{"runId": id, "project_root": h.root})
 }
 

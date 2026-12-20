@@ -175,3 +175,18 @@ func (c *Client) CompareFiles(ctx context.Context, tok Token, repo, base, head s
 	}
 	return files, truncated, nil
 }
+
+// RerunFailedJobs must not replay a POST through a 307 or 308, including
+// redirects to the same origin. Keep the shared client's policy unchanged.
+func (c *Client) RerunFailedJobs(ctx context.Context, tok Token, repo string, id int64) error {
+	repo, err := normalizeRepo(repo)
+	if err != nil || id <= 0 {
+		return errors.New("github: invalid rerun target")
+	}
+	once := *c
+	hc := *c.http
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	once.http = &hc
+	_, err = once.REST(ctx, tok.Value, http.MethodPost, fmt.Sprintf("/repos/%s/actions/runs/%d/rerun-failed-jobs", repo, id), nil, nil)
+	return err
+}

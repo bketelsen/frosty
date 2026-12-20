@@ -32,12 +32,28 @@ async function verify(prompt, register) {
   }}
 }
 
+function gateAnswer(form) {
+  const parts = Array.from(form.querySelectorAll('fieldset'), part => {
+    const kind = part.dataset.type
+    const text = part.querySelector('textarea').value
+    const decision = part.querySelector('select')?.value
+    return [part.dataset.part, {kind, text, decision}]
+  })
+  return form.dataset.promptKind === 'multi_question'
+    ? {kind: 'multi_question', answers: Object.fromEntries(parts)}
+    : parts[0][1]
+}
+
 document.addEventListener('click', async event => {
   const button = event.target.closest('button[data-kind]')
   if (!button) return
   const {kind, target, binding} = button.dataset
   const notice = document.getElementById('action-notice')
   const comments = kind === 'send_back' ? document.getElementById('comments') : null
+  const gate = kind === 'answer_question' ? button.form : null
+  if (gate && !gate.reportValidity()) return
+  const answer = gate ? gateAnswer(gate) : undefined
+  if (gate) gate.querySelectorAll('fieldset').forEach(part => { part.disabled = true })
   if (comments && !comments.reportValidity()) return
   if (comments) comments.readOnly = true
   button.disabled = true
@@ -50,11 +66,19 @@ document.addEventListener('click', async event => {
       prompt = await post('/settings/passkeys/register/begin', {setup_code: code.value})
       code.value = ''
     } else {
-      prompt = await post('/passkey/begin', {kind, targets: target ? [target] : [], binding, comments: comments?.value})
+      prompt = await post('/passkey/begin', {kind, targets: target ? [target] : [], binding, comments: comments?.value, answer})
       const summary = button.closest('.decision').querySelector('.summary')
       if (summary.textContent !== prompt.summary) throw new Error('Action changed. Reload to review it again.')
       notice.textContent = prompt.summary
       prompt = await post('/passkey/finish', await verify(prompt, false))
+    }
+    if (gate) {
+      location.assign('/')
+      return
+    }
+    if (kind === 'approve_rerun') {
+      location.reload()
+      return
     }
     if (prompt instanceof Element) {
       notice.textContent = ''
@@ -71,7 +95,18 @@ document.addEventListener('click', async event => {
     location.reload()
   } catch (error) {
     notice.textContent = error instanceof DOMException ? 'Passkey request cancelled or unavailable.' : error.message
+    if (gate) gate.querySelectorAll('fieldset').forEach(part => { part.disabled = false })
     if (comments) comments.readOnly = false
     button.disabled = false
+  }
+})
+
+document.getElementById('request-rerun')?.addEventListener('submit', async event => {
+  event.preventDefault()
+  try {
+    await post('/reruns/request', Object.fromEntries(new FormData(event.target)))
+    location.assign('/')
+  } catch (error) {
+    document.getElementById('action-notice').textContent = error.message
   }
 })

@@ -94,9 +94,32 @@ func (s *Scheduler) Loop(ctx context.Context) {
 			}
 		})
 	}
+	var reviews sync.Map
+	launchReview := func(r store.PRReview) {
+		if _, busy := reviews.LoadOrStore(r.ID, true); busy {
+			return
+		}
+		workers.Go(func() {
+			err := s.Runner.RunPRReview(ctx, r.ID)
+			reviews.Delete(r.ID)
+			if err != nil {
+				if ctx.Err() == nil && s.Log != nil {
+					s.Log.Warn("advisory review failed", "review", r.ID)
+				}
+				return
+			}
+			select {
+			case finished <- struct{}{}:
+			default:
+			}
+		})
+	}
 	for ctx.Err() == nil {
 		if err := s.schedule(ctx, launch); err != nil && ctx.Err() == nil && s.Log != nil {
 			s.Log.Warn("could not schedule delivery work")
+		}
+		if err := s.scheduleReviews(ctx, launchReview); err != nil && ctx.Err() == nil && s.Log != nil {
+			s.Log.Warn("could not schedule advisory reviews")
 		}
 		select {
 		case <-ctx.Done():
@@ -107,6 +130,30 @@ func (s *Scheduler) Loop(ctx context.Context) {
 		case <-ticker.C:
 		}
 	}
+}
+
+func (s *Scheduler) scheduleReviews(ctx context.Context, launchReview func(store.PRReview)) error {
+	reviews, err := s.Store.RunningPRReviews(ctx)
+	if err != nil {
+		return err
+	}
+	for _, r := range reviews {
+		launchReview(r)
+	}
+	for ctx.Err() == nil {
+		limits, err := s.Store.Limits(ctx, s.Defaults)
+		if err != nil {
+			return err
+		}
+		s.admission.Lock()
+		review, found, err := s.Store.NextPRReview(ctx, limits.MaxTasks, limits.MaxTasksPerRepo, slices.Collect(maps.Keys(s.refreshing)))
+		s.admission.Unlock()
+		if err != nil || !found {
+			return err
+		}
+		launchReview(review)
+	}
+	return ctx.Err()
 }
 
 func (s *Scheduler) schedule(ctx context.Context, launch func(int64, bool)) error {

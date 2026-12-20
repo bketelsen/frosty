@@ -315,14 +315,12 @@ func (s *Store) NextDeliveryWithRefresh(ctx context.Context, maxTasks, maxPerRep
 	err = s.deliveryWrite(ctx, "started task", func(tx *sql.Tx) (string, error) {
 		now := stamp(time.Now())
 		var err error
-		t, err = scanTask(tx.QueryRowContext(ctx, `UPDATE tasks SET
+		t, err = scanTask(tx.QueryRowContext(ctx, occupiedSlots+`UPDATE tasks SET
  status=CASE WHEN status='reviewed' THEN 'publishing' ELSE 'running' END,
  step=CASE WHEN status='reviewed' THEN 'publish' ELSE step END,
  finished_at='',updated_at=?,started_at=coalesce(nullif(started_at,''),?)
  WHERE id=(SELECT q.id FROM tasks q WHERE (q.status='queued' OR (? AND q.status='reviewed'))
- AND (SELECT count(*) FROM tasks WHERE status IN ('running','publishing','updating') OR id IN (SELECT value FROM json_each(?))) < ?
- AND (SELECT count(*) FROM tasks WHERE repo=q.repo AND (status IN ('running','publishing','updating') OR id IN (SELECT value FROM json_each(?)))) < ?
- ORDER BY q.id LIMIT 1) RETURNING `+taskCols, now, now, publish, string(reservations), maxTasks, string(reservations), maxPerRepo))
+`+hasSlot+` ORDER BY q.id LIMIT 1) RETURNING `+taskCols, string(reservations), now, now, publish, maxTasks, maxPerRepo))
 		return fmt.Sprint(t.ID), err
 	})
 	if errors.Is(err, sql.ErrNoRows) {
@@ -420,7 +418,7 @@ func (s *Store) Limits(ctx context.Context, defaults config.Limits) (config.Limi
 func (s *Store) WithdrawTask(ctx context.Context, id int64) error {
 	return s.deliveryWrite(ctx, "withdrew task", func(tx *sql.Tx) (string, error) {
 		now := stamp(time.Now())
-		return fmt.Sprint(id), changed(tx.ExecContext(ctx, `UPDATE tasks SET status='withdrawn',updated_at=?,finished_at=? WHERE id=? AND status IN ('queued','running','updating','error')`, now, now, id))
+		return fmt.Sprint(id), changed(tx.ExecContext(ctx, `UPDATE tasks SET status='withdrawn',updated_at=?,finished_at=? WHERE id=? AND status IN ('queued','running','updating','question','error')`, now, now, id))
 	})
 }
 

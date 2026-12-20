@@ -21,7 +21,7 @@ type Params struct {
 	MaxAttempts                     int
 }
 
-//go:embed implement.yaml review.yaml replay-review.yaml
+//go:embed implement.yaml review.yaml replay-review.yaml pr-review.yaml
 var files embed.FS
 
 func shellEscape(s string) string { return strings.ReplaceAll(s, "'", `'\''`) }
@@ -112,6 +112,19 @@ func Implement(p Params) (map[string]any, error) {
 		return nil, errors.New("check contains a disallowed control character")
 	}
 	return render("implement.yaml", p.Coder, p)
+}
+
+// With no saved target, leave model selection to the Host project.
+func PRReview(model string) (map[string]any, error) {
+	if model != "" && !modelID.MatchString(model) {
+		return nil, errors.New("invalid reviewer model")
+	}
+	body, err := render("pr-review.yaml", model, Params{Reviewer: model})
+	if err == nil && model == "" {
+		delete(body, "model")
+		delete(body["stages"].([]any)[0].(map[string]any), "model")
+	}
+	return body, err
 }
 
 func Review(p Params) (map[string]any, error) {

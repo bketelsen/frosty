@@ -15,10 +15,12 @@ import (
 
 type workPage struct {
 	pageLayout
+	Questions                          []store.Question
 	Configured                         bool
 	NeedCount, OpenPRs, MergedThisWeek int
 	PRs                                map[int64]*store.PRDetails
 	Batches                            []store.Batch
+	Reruns                             []store.Rerun
 	Needs, Queued, Finished            []store.Task
 	Running                            []runningRow
 	Events                             []store.Event
@@ -70,6 +72,12 @@ func (s *Server) readWork(ctx context.Context) (workPage, error) {
 		return p, err
 	}
 	if p.Batches, err = s.st.BatchesAwaiting(ctx); err != nil {
+		return p, err
+	}
+	if p.Questions, err = s.st.OpenQuestions(ctx); err != nil {
+		return p, err
+	}
+	if p.Reruns, err = s.st.RequestedReruns(ctx); err != nil {
 		return p, err
 	}
 	tasks, err := s.st.TasksByStatus(ctx)
@@ -127,7 +135,7 @@ func (s *Server) readWork(ctx context.Context) (workPage, error) {
 			p.Finished = append(p.Finished, task)
 		}
 	}
-	p.NeedCount = len(p.Batches) + len(p.Needs)
+	p.NeedCount = len(p.Batches) + len(p.Needs) + len(p.Reruns) + len(p.Questions)
 	slices.SortStableFunc(p.Finished, func(a, b store.Task) int { return b.UpdatedAt.Compare(a.UpdatedAt) })
 	p.Finished = p.Finished[:min(10, len(p.Finished))]
 	return p, nil

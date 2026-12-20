@@ -1,5 +1,6 @@
 {{define "work"}}
 <main class="body" data-init="@get('/live/work')" aria-label="Work">
+  <p id="action-notice" role="status"></p>
   {{template "work-content" .}}
 </main>
 {{end}}
@@ -25,6 +26,22 @@
     <div class="row you">
       <div class="main"><div class="title">Batch #{{.ID}}</div><div class="meta">Awaiting approval</div></div>
       <a class="btn you" href="/batches/{{.ID}}">View batch</a>
+    </div>
+    {{end}}
+    {{range .Questions}}
+    <div class="row you">
+      <div class="main"><div class="title">{{.StageID}} asks · Task #{{.TaskID}}</div>
+        <div>{{if .Message}}{{scrub .Message}}{{else}}{{len .SubQuestions}} questions{{end}}</div></div>
+      <a class="btn you" href="/questions/{{.ID}}">Answer 🔑</a>
+      <button class="btn danger" data-on:click="@post('/work/{{.TaskID}}/withdraw')">Withdraw</button>
+    </div>
+    {{end}}
+    {{range .Reruns}}
+    <div class="row you decision">
+      <div class="main"><div class="summary">{{rerunSummary .}}</div>
+        <div class="meta">Requested by {{.RequestedBy}} · {{scrub .Reason}}</div></div>
+      <button class="btn you" data-kind="approve_rerun" data-target="{{.ID}}" data-binding="{{.Binding}}">Approve 🔑</button>
+      <button class="btn" data-on:click="@post('/reruns/{{.ID}}/dismiss')">Dismiss</button>
     </div>
     {{end}}
     {{range .Needs}}

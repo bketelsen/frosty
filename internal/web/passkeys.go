@@ -136,6 +136,7 @@ func (s *Server) finishRegistration(w http.ResponseWriter, r *http.Request) {
 func (s *Server) beginAction(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Kind, Binding, Comments string
+		Answer                  humanapi.Answer
 		Targets                 []string
 	}
 	if !readJSON(w, r, &in) {
@@ -157,7 +158,7 @@ func (s *Server) beginAction(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-	case "approve_pr", "approve_merge", "approve_batch", "send_back":
+	case "approve_pr", "approve_merge", "approve_batch", "send_back", "approve_rerun", "answer_question":
 		if len(in.Targets) != 1 {
 			break
 		}
@@ -167,6 +168,20 @@ func (s *Server) beginAction(w http.ResponseWriter, r *http.Request) {
 		}
 		a.Targets = []string{strconv.FormatInt(id, 10)}
 		switch in.Kind {
+		case "answer_question":
+			q, text, err := s.human.AnswerPreview(ctx, id, in.Answer)
+			if err != nil {
+				decisionError(w, err)
+				return
+			}
+			a.Text, a.Binding, a.Summary = text, humanapi.AnswerBinding(text), questionSummary(q)
+		case "approve_rerun":
+			row, err := s.human.RerunPreview(ctx, id, in.Binding)
+			if err != nil {
+				decisionError(w, err)
+				return
+			}
+			a.Binding, a.Summary = row.Binding(), rerunSummary(row)
 		case "approve_batch":
 			n, err := s.human.BatchPreview(ctx, id, in.Binding)
 			if err != nil {
@@ -212,7 +227,7 @@ func approver(r *http.Request, credential string) humanapi.Approver {
 func (s *Server) finishPasskeyAction(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		finishRequest
-		Comments json.RawMessage
+		Comments, Answer json.RawMessage
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -238,6 +253,16 @@ func (s *Server) finishPasskeyAction(w http.ResponseWriter, r *http.Request) {
 	}
 	by := approver(r, cred.ID)
 	switch a.Kind {
+	case "answer_question":
+		// This endpoint accepts only an assertion, never a second answer.
+		var answer humanapi.Answer
+		if in.Answer != nil || a.Binding != humanapi.AnswerBinding(a.Text) || json.Unmarshal([]byte(a.Text), &answer) != nil {
+			err = s.human.RefuseChangedText(ctx, a.Kind, id, a.Binding, by)
+		} else {
+			err = s.human.AnswerQuestion(ctx, id, answer, by)
+		}
+	case "approve_rerun":
+		err = s.human.ApproveRerun(ctx, id, a.Binding, by)
 	case "approve_batch":
 		err = s.human.ApproveBatch(ctx, id, a.Binding, by)
 	case "approve_pr":
@@ -261,6 +286,10 @@ func (s *Server) finishPasskeyAction(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		decisionError(w, err)
+		return
+	}
+	if a.Kind == "approve_rerun" || a.Kind == "answer_question" {
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	s.decisionResult(w, r, a.Kind, a.Binding)

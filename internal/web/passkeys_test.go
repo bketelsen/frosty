@@ -29,6 +29,9 @@ type dashboard struct {
 }
 
 func humanDashboard(t *testing.T, f *prtest.Fixture) dashboard {
+	return humanDashboardWithScheduler(t, f, nil)
+}
+func humanDashboardWithScheduler(t *testing.T, f *prtest.Fixture, scheduler *delivery.Scheduler) dashboard {
 	ctx := t.Context()
 	var st *store.Store
 	var err error
@@ -53,7 +56,7 @@ func humanDashboard(t *testing.T, f *prtest.Fixture) dashboard {
 	if err = keys.SetupCode(ctx, &out); err != nil {
 		t.Fatal(err)
 	}
-	h := humanapi.New(st, nil)
+	h := humanapi.New(st, scheduler)
 	if f != nil {
 		h.WithGitHub(f.Client, f.Users, "bketelsen")
 		s.WithGitHub(GitHubDeps{Client: f.Client, Store: st, Users: f.Users})

@@ -60,6 +60,36 @@ func (m *Mirrors) BranchTip(ctx context.Context, repo, branch string) (string, e
 var fetching sync.Map
 
 func (m *Mirrors) Fetch(ctx context.Context, repo string, shas ...string) error {
+	return m.fetch(ctx, repo, "", shas...)
+}
+
+// FetchPull fetches the base repository's pull ref, even for fork heads.
+// Refuse to silently substitute a newer revision for the requested one.
+func (m *Mirrors) FetchPull(ctx context.Context, repo string, n int, base, head string) (string, error) {
+	if n < 1 || !commitID.MatchString(base) || !commitID.MatchString(head) {
+		return "", errors.New("invalid pull request")
+	}
+	ref := fmt.Sprintf("refs/pull/%d/head", n)
+	if err := m.fetch(ctx, repo, ref, base); err != nil {
+		return "", err
+	}
+	dir, err := m.Path(repo)
+	if err != nil {
+		return "", err
+	}
+	tip, err := git(ctx, dir, "show-ref", "--verify", "--hash", ref).Output()
+	if err != nil || strings.TrimSpace(string(tip)) != head {
+		return "", errors.New("pull request head changed")
+	}
+	out, err := git(ctx, dir, "merge-base", base, head).Output()
+	sha := strings.TrimSpace(string(out))
+	if err != nil || !commitID.MatchString(sha) {
+		return "", errors.New("no pull request merge base")
+	}
+	return sha, nil
+}
+
+func (m *Mirrors) fetch(ctx context.Context, repo, pullRef string, shas ...string) error {
 	repo = strings.ToLower(repo)
 	dir, err := m.Path(repo)
 	if err != nil {
@@ -108,6 +138,9 @@ func (m *Mirrors) Fetch(ctx context.Context, repo string, shas ...string) error 
 	for _, sha := range shas {
 		// Keep the approved object reachable even across pruning and force pushes.
 		args = append(args, "+"+sha+":refs/frosty/approved/"+sha)
+	}
+	if pullRef != "" {
+		args = append(args, "+"+pullRef+":"+pullRef)
 	}
 	// Git diagnostics may contain credentials.
 	if _, err := networkGit(ctx, dir, auth, nil, args...); err != nil {

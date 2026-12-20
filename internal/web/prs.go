@@ -28,8 +28,9 @@ type prRow struct {
 
 type prsPage struct {
 	pageLayout
-	Rows  []prRow
-	Login string
+	Rows    []prRow
+	Reviews []store.PRReview
+	Login   string
 }
 
 func (prsPage) Title() string { return "Pull requests" }
@@ -41,6 +42,11 @@ func (s *Server) prs(w http.ResponseWriter, r *http.Request) {
 	prs, err := s.st.PRs(ctx)
 	if err != nil {
 		http.Error(w, "Could not read pull requests", 500)
+		return
+	}
+	page.Reviews, err = s.st.PRReviews(ctx)
+	if err != nil {
+		http.Error(w, "Could not read advisory reviews", 500)
 		return
 	}
 	slices.SortStableFunc(prs, func(a, b store.PRDetails) int {
@@ -325,4 +331,27 @@ func (s *Server) headChanged(ctx context.Context, p store.PR, head string) bool 
 	}
 	live, err := gh.GetPull(ctx, tok, p.Repo, p.Number)
 	return err == nil && live.HeadSHA != head
+}
+
+type advisoryPage struct {
+	pageLayout
+	Review store.PRReview
+}
+
+func (advisoryPage) Title() string { return "Advisory review" }
+func (s *Server) advisoryReview(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id < 1 {
+		http.NotFound(w, r)
+		return
+	}
+	review, err := s.st.PRReview(r.Context(), id)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	owner, _ := tsauth.FromContext(r.Context())
+	if err = s.templates.ExecuteTemplate(w, "layout.html", advisoryPage{pageLayout{owner, s.github != nil, false}, review}); err != nil {
+		s.log.Error("render advisory review")
+	}
 }

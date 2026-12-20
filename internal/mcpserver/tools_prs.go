@@ -13,6 +13,28 @@ import (
 )
 
 func prTools(s *mcp.Server, a *agentapi.API) {
+	add(s, "request_pr_review", "Queue a private advisory review of a pull request. No GitHub writes.", func(ctx context.Context, in struct {
+		Repo   string `json:"repo"`
+		Number int    `json:"number"`
+		Focus  string `json:"focus,omitempty"`
+	}) (string, error) {
+		id, err := a.RequestPRReview(ctx, in.Repo, in.Number, in.Focus)
+		return jsonResult(1)(map[string]int64{"id": id}, err)
+	})
+	add(s, "get_pr_review", "Read a private advisory review and its findings.", func(ctx context.Context, in struct {
+		paging
+		ID int64 `json:"id"`
+	}) (string, error) {
+		r, err := a.GetPRReview(ctx, in.ID)
+		if err != nil {
+			return "", err
+		}
+		b, err := json.Marshal(r)
+		if err != nil {
+			return "", err
+		}
+		return untrustedJSONPage(fmt.Sprintf("github:%s/pulls/%d", r.Repo, r.Number), b, in.Page)
+	})
 	add(s, "list_prs", "List tracked Frosty PRs with head, state, CI, owner review and URL.", func(ctx context.Context, in paging) (string, error) {
 		prs, err := a.ListPRs(ctx)
 		if err != nil {

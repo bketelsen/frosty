@@ -7,23 +7,33 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bketelsen/frosty/internal/delivery"
 	"github.com/bketelsen/frosty/internal/github"
+	"github.com/bketelsen/frosty/internal/stageflow"
 	"github.com/bketelsen/frosty/internal/store"
 )
 
 type API struct {
-	st    *store.Store
-	gh    *github.Client
-	users *github.UserTokens
-	login string
+	sf      *stageflow.Client
+	answers sync.Mutex
+	st      *store.Store
+	gh      *github.Client
+	users   *github.UserTokens
+	login   string
 }
 
 type Approver struct{ Login, Node, CredentialID string }
 
-func New(st *store.Store, _ *delivery.Scheduler) *API { return &API{st: st} }
+func New(st *store.Store, s *delivery.Scheduler) *API {
+	h := &API{st: st}
+	if s != nil && s.Runner != nil {
+		h.sf = s.Runner.SF
+	}
+	return h
+}
 
 func (h *API) WithGitHub(gh *github.Client, users *github.UserTokens, login string) {
 	h.gh, h.users, h.login = gh, users, login

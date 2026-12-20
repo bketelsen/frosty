@@ -188,8 +188,9 @@ func workTask(t store.Task, pr store.PR) WorkTask {
 }
 
 type Work struct {
-	Task  WorkTask     `json:"task"`
-	Steps []store.Step `json:"steps"`
+	Task      WorkTask         `json:"task"`
+	Steps     []store.Step     `json:"steps"`
+	Questions []store.Question `json:"questions,omitempty"`
 }
 
 func (a *API) ListWork(ctx context.Context, status string) ([]WorkTask, error) {
@@ -226,7 +227,11 @@ func (a *API) GetWork(ctx context.Context, id int64) (Work, error) {
 		return Work{}, err
 	}
 	steps, err := a.st.Steps(ctx, id)
-	return Work{Task: workTask(t, pr), Steps: steps}, err
+	if err != nil {
+		return Work{}, err
+	}
+	questions, err := a.st.Questions(ctx, id)
+	return Work{Task: workTask(t, pr), Steps: steps, Questions: questions}, err
 }
 
 func (a *API) Withdraw(ctx context.Context, ref WorkRef) error {
@@ -245,3 +250,7 @@ func (a *API) Withdraw(ctx context.Context, ref WorkRef) error {
 }
 
 func (a *API) Retry(ctx context.Context, id int64) error { return a.st.RetryTask(ctx, id) }
+
+func (a *API) RequestRerun(ctx context.Context, repo string, id int64, reason string) (int64, error) {
+	return delivery.RequestRerun(ctx, a.st, a.gh, repo, id, reason, "agent")
+}

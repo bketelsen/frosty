@@ -158,6 +158,14 @@ func verifiedReceipt(step store.Step, req stageflow.StartRequest, remaining int,
 	}
 	out.Reviewed = reviewed
 	out.Verdict, _ = env.Payload["verdict"].(string)
+	if step.Name == "pr_review" {
+		switch out.Verdict {
+		case "approve", "changes_requested", "needs_context":
+			return out, nil
+		default:
+			return out, errors.New("invalid advisory verdict")
+		}
+	}
 	switch out.Verdict {
 	case "approve", "changes_requested", "needs_scope":
 	default:
@@ -180,7 +188,7 @@ func Evidence(ctx context.Context, sf *stageflow.Client, step store.Step, req st
 	if env.Status != "success" || !matches(env, run.Stages[0].Envelope) {
 		return out, errors.New("latest attempt does not match the successful envelope")
 	}
-	if step.Name == "implement" {
+	if step.Name == "implement" || step.Name == "pr_review" {
 		return out, nil
 	}
 	path := fmt.Sprintf("stages/review/attempts/%d/artifacts/pr-summary.md", out.Attempt)
@@ -195,7 +203,7 @@ func Evidence(ctx context.Context, sf *stageflow.Client, step store.Step, req st
 }
 
 func StageID(name string) string {
-	if name == "replay_review" {
+	if name == "replay_review" || name == "pr_review" {
 		return "review"
 	}
 	return name

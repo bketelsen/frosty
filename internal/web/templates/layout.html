@@ -9,7 +9,7 @@
   {{if $live}}
   <script type="module" src="/static/datastar.js"></script>
   {{end}}
-  {{if or (eq .Title "Pull request") (eq .Title "Batch") (eq .Title "Passkeys")}}
+  {{if or (eq .Title "Stage question") (eq .Title "Work") (eq .Title "Pull requests") (eq .Title "Pull request") (eq .Title "Batch") (eq .Title "Passkeys")}}
   <script type="module" src="/static/passkey.js"></script>
   {{end}}
 </head>
@@ -31,6 +31,8 @@
       </header>
       {{if eq .Title "Passkeys"}}{{template "settings_passkeys" .}}
       {{else if eq .Title "Pull request"}}{{template "pr" .}}
+      {{else if eq .Title "Stage question"}}{{template "question" .}}
+      {{else if eq .Title "Advisory review"}}{{template "advisory" .}}
       {{else if eq .Title "Pull requests"}}{{template "prs" .}}
       {{else if .Settings}}{{template "settings_github" .}}{{else if eq .Title "Memory"}}{{template "memory" .}}{{else if eq .Title "Batch"}}{{template "batch" .}}{{else if eq .Title "Task"}}{{template "task" .}}{{else}}{{template "work" .}}{{end}}
     </div>
