@@ -33,14 +33,38 @@ type Server struct {
 	human     *humanapi.API
 	keys      *passkey.Service
 	login     string
+	version   string
 }
 
 func New(st *store.Store, log *slog.Logger) (*Server, error) {
-	templates, err := template.New("").Funcs(template.FuncMap{"scrub": redact.Scrub, "rerunSummary": rerunSummary}).ParseFS(assets, "templates/*.html")
+	s := &Server{st: st, log: log}
+	templates, err := template.New("").Funcs(template.FuncMap{
+		"scrub": redact.Scrub, "rerunSummary": rerunSummary,
+		"version":       func() string { return s.version },
+		"versionCommit": func() bool { return isCommitPrefix(s.version) },
+	}).ParseFS(assets, "templates/*.html")
 	if err != nil {
 		return nil, err
 	}
-	return &Server{st: st, log: log, templates: templates}, nil
+	s.templates = templates
+	return s, nil
+}
+
+// WithVersion sets the build version shown in every page's footer. The
+// caller (cmd/frosty) decides the value; this package only renders it.
+func (s *Server) WithVersion(v string) { s.version = v }
+
+// isCommitPrefix reports whether v is 7 to 40 lowercase hexadecimal digits.
+func isCommitPrefix(v string) bool {
+	if len(v) < 7 || len(v) > 40 {
+		return false
+	}
+	for _, c := range v {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Server) WithStageflow() { s.stageflow = true }
