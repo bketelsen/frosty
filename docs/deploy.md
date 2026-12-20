@@ -1,0 +1,133 @@
+# Deploying Frosty
+
+This guide sets up Frosty on two machines: the **Stageflow VM**, which runs the Stageflow Host, `frosty serve` and `frosty webhook`, and the **Caddy VM**, which exposes one webhook route to the internet. Both are on your tailnet. Replace every example name (`you@github`, `<tailnet>`, `hooks.example.com`, `stageflow`) with your own. Keep your real configuration and credentials out of this repository.
+
+The files referenced here are in [`deploy/`](../deploy).
+
+## What runs where
+
+| Machine | Process | Reached by |
+|---|---|---|
+| Stageflow VM | Stageflow Host, bound to loopback | `frosty serve` only, with a drive token |
+| Stageflow VM | `frosty serve` as tsnet node `frosty`: dashboard, `/mcp`, worker, SQLite, all secrets except webhook secrets | your devices over the tailnet |
+| Stageflow VM | `frosty webhook` as tsnet node `frosty-hooks`: verifies GitHub signatures, forwards notices over a Unix socket | the Caddy VM only |
+| Caddy VM | Caddy site for `POST /github/webhook`, limited to GitHub's hook IP ranges | GitHub |
+| Caddy VM | `frosty caddy-ips` daily timer | — |
+
+## 1. Tailnet
+
+1. In the Tailscale admin console, enable MagicDNS and HTTPS certificates.
+2. Merge [`deploy/tailscale/policy.example.hujson`](../deploy/tailscale/policy.example.hujson) into your policy, with your login and tag names.
+3. **Tag both VMs** (Machines → the machine → Edit ACL tags): `tag:stageflow` for the Stageflow VM and `tag:caddy` for the Caddy VM. A machine logged in as you carries your identity, so any script on it, including a stage running model-written code, could reach the dashboard as you. Frosty refuses every tagged node on the dashboard, so tagging closes that path.
+4. Create two auth keys, one tagged `tag:frosty` and one tagged `tag:frosty-hooks`. They are used once, on first start; afterwards each node keeps its state in its state directory.
+
+## 2. Binary
+
+Build once and copy the binary to both VMs:
+
+```sh
+CGO_ENABLED=0 go build -trimpath -o frosty ./cmd/frosty
+sudo install -o root -g root -m 0755 frosty /usr/local/bin/frosty
+```
+
+The binary must be owned by root and not writable by any Frosty account, because the sudoers rule below runs it as the stage account.
+
+## 3. Stageflow Host
+
+Frosty drives a pinned engine build of Stageflow (branch `frosty-engine` of the fork). Install it as you install Stageflow today, bound to `127.0.0.1`, then add the drop-in:
+
+```sh
+sudo install -d /etc/systemd/system/stageflow.service.d /etc/stageflow
+sudo install -m 0644 deploy/stageflow/frosty.conf /etc/systemd/system/stageflow.service.d/frosty.conf
+sudo install -m 0600 -o stageflow /dev/null /etc/stageflow/control-token
+openssl rand -hex 32 | sudo tee /etc/stageflow/control-token >/dev/null
+sudo systemctl daemon-reload && sudo systemctl restart stageflow
+```
+
+The drop-in raises the run limit to 6, turns on stateless MCP, registers Frosty's checkout root, and requires the drive token. Do not set a per-project run limit: every Frosty checkout shares one project root, and that limit rejects runs instead of queueing them.
+
+The stage account must not be in the `adm` or `systemd-journal` groups: the passkey setup code (step 8) is printed to Frosty's journal.
+
+## 4. Accounts, directories and sudo
+
+```sh
+sudo useradd --system --home-dir /var/lib/frosty --shell /usr/sbin/nologin frosty
+sudo useradd --system --home-dir /var/lib/frosty-hooks --shell /usr/sbin/nologin frosty-hooks
+sudo install -d -m 0750 -o root -g frosty /etc/frosty
+sudo install -d -m 0700 -o root -g root /etc/frosty/credentials
+sudo install -m 0440 deploy/sudoers/frosty /etc/sudoers.d/frosty
+sudo visudo -c
+```
+
+Edit `/etc/sudoers.d/frosty` if your stage account is not `stageflow`. The rule allows exactly one thing: `frosty stagehelper` as the stage account. `stagehelper` only writes under `<project root>/.frosty/` and receives commits as a bundle on stdin, so the stage account never reads Frosty's data or holds a GitHub credential.
+
+The Stageflow Host's project root must exist, owned by the stage account. The systemd units assume `/srv/stageflow/projects`; change `ReadWritePaths` in `frosty-serve.service` and `STAGEFLOW_ENSURE_PROJECT_ROOTS` in the drop-in if yours differs.
+
+## 5. GitHub Apps
+
+Follow [Set up both GitHub Apps](../README.md#set-up-both-github-apps). Use `https://hooks.example.com/github/webhook` as the webhook URL and `https://frosty.<tailnet>.ts.net/github/callback` as the callback URL. Install each App on the repositories Frosty should work on.
+
+## 6. Configuration and credentials
+
+Copy [`docs/frosty.example.toml`](frosty.example.toml) to `/etc/frosty/frosty.toml` (mode `0640`, group `frosty`) and fill it in:
+
+- `owner_login`: your Tailscale login.
+- `[mcp].allowed_nodes`: the machine names of the devices where Claude or Codex run.
+- `[webhook].allowed_tags = ["tag:caddy"]`, and `allowed_nodes = []` once the Caddy VM is tagged.
+- `[stageflow].mcp_url = "http://127.0.0.1:<port>/mcp"`, `project_root`, `stage_account`.
+- One `[[apps]]` block per App, printed by `frosty app-setup`.
+- Credential settings hold **systemd credential names**, not paths: `tailnet.auth_key_file = "frosty-auth-key"`, `webhook.auth_key_file = "hooks-auth-key"`, `stageflow.token_file = "stageflow-token"`, and per App `private_key_file`, `client_secret_file`, `webhook_secret_file`.
+
+Put each secret in `/etc/frosty/credentials/` (root, mode `0600`) under the names used in [`frosty-serve.service`](../deploy/systemd/frosty-serve.service) and [`frosty-webhook.service`](../deploy/systemd/frosty-webhook.service). The Stageflow token is a copy of `/etc/stageflow/control-token`. systemd passes each process only the credentials its unit lists: the webhook receiver gets its auth key and the webhook secrets, nothing else.
+
+## 7. Caddy VM
+
+1. Copy the binary to `/usr/local/bin/frosty` as in step 2.
+2. Generate the GitHub ranges snippet once: `sudo frosty caddy-ips -out /etc/caddy/github-hooks.caddy`.
+3. Add the site block from [`docs/caddy.example`](caddy.example) to your Caddyfile, with your public hostname and `frosty-hooks.<tailnet>.ts.net`. Use the `client_ip` matcher with `trusted_proxies` only if another proxy sits in front of Caddy.
+4. Install the daily refresh:
+
+```sh
+sudo install -m 0644 deploy/systemd/frosty-caddy-ips.service deploy/systemd/frosty-caddy-ips.timer /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now frosty-caddy-ips.timer
+```
+
+## 8. Start Frosty
+
+On the Stageflow VM:
+
+```sh
+sudo install -m 0644 deploy/systemd/frosty-serve.service deploy/systemd/frosty-webhook.service \
+  deploy/systemd/frosty-backup.service deploy/systemd/frosty-backup.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now frosty-serve frosty-webhook frosty-backup.timer
+sudo journalctl -u frosty-serve -b | grep 'Passkey setup code'
+```
+
+Then, from your own device:
+
+1. Open `https://frosty.<tailnet>.ts.net/settings/passkeys` and register a passkey with the setup code. The code stops working once the first passkey exists. Register a second passkey (for example a hardware key) as a spare.
+2. Open **Settings** and click **Link** for each App, signing in to GitHub with the account in `github.user_login`.
+3. After both nodes have joined, set `tailnet.auth_key_file` and `webhook.auth_key_file` to `""`, delete the two auth key credentials and their `LoadCredential` lines, and restart both units. Node state is kept in `/var/lib/frosty/tsnet` and `/var/lib/frosty-hooks/tsnet`.
+4. Add Frosty to Claude Code or Codex as an MCP server at `https://frosty.<tailnet>.ts.net/mcp`, from a device listed in `[mcp].allowed_nodes`.
+
+## 9. Backups
+
+`frosty-backup.timer` writes a consistent snapshot daily to `/var/lib/frosty/backups/` and keeps the latest 14. You can also run one by hand at any time, even while Frosty is running:
+
+```sh
+sudo -u frosty frosty backup -config /etc/frosty/frosty.toml -out /var/lib/frosty/backups/manual.db
+```
+
+A snapshot contains GitHub refresh tokens and passkey public keys. Keep it owner-only, and encrypt it if you copy it off the machine. To restore, stop `frosty-serve`, replace `/var/lib/frosty/frosty.db` with the snapshot (owner `frosty`, mode `0600`), delete `frosty.db-wal` and `frosty.db-shm` if present, and start it again. Mirrors and tsnet state need no backup: mirrors are fetched again, and a lost node can rejoin with a new tagged auth key.
+
+## 10. Check it
+
+Work through [`docs/verification.md`](verification.md) after the first start. It lists the checks that need the real tailnet, GitHub, Stageflow Host, stage account and passkeys, none of which the test suite can cover.
+
+## Troubleshooting
+
+- **The dashboard refuses you.** You are on a tagged device, or `owner_login` does not match your Tailscale login exactly.
+- **`/mcp` refuses Claude.** The device's machine name is not in `[mcp].allowed_nodes`, or the request carries an `Origin` header (browsers are refused on purpose).
+- **Checkouts fail with a sudo error.** Run `sudo -u frosty sudo -n -l` to see the rule; check the binary path in the sudoers file. If sudo reports a read-only file system, add its state directory (for example `/run/sudo`) to `ReadWritePaths` in `frosty-serve.service`. Do not add `NoNewPrivileges` or seccomp-based options to that unit: they block sudo.
+- **Webhooks never arrive.** Check GitHub's delivery log for the App, then `journalctl -u frosty-webhook`. A 404 from `frosty-hooks` means the request did not come from an allowed Caddy node; a 401 means an unknown App ID or a wrong webhook secret.

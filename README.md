@@ -26,6 +26,10 @@ printf 'owner_login = "you@github"\ndata_dir = "%s"\n' "$dir" > "$dir/frosty.tom
 
 Open <http://localhost:8099/> and press Ctrl+C in the terminal to stop the server.
 
+## Deploy
+
+[docs/deploy.md](docs/deploy.md) sets up Frosty on a Stageflow VM and a Caddy VM with systemd, Tailscale, the GitHub Apps and backups. After the first start, work through [docs/verification.md](docs/verification.md).
+
 ## Serve over Tailscale
 
 Start with [the example configuration](docs/frosty.example.toml). Set your owner login, create the absolute data directory with write access for the service account, and enable MagicDNS and HTTPS on the tailnet. For first login, set `tailnet.auth_key_file` to a credential file or supply `TS_AUTHKEY`. Keep local configuration and credentials outside the repository.

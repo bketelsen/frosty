@@ -1,0 +1,11 @@
+# Runs on the Caddy VM: refresh the GitHub webhook source ranges and reload
+# Caddy when they change. If the reload fails, the previous snippet is
+# restored, so the next run tries again.
+[Unit]
+Description=Refresh GitHub webhook IP ranges for Caddy
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/frosty caddy-ips -out /etc/caddy/github-hooks.caddy -reload "systemctl reload caddy"
