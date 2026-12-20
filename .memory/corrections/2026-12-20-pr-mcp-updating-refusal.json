@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-20",
+  "scope": "internal/agentapi withdraw and retry refusals",
+  "correction": "Every refusal path of withdraw and retry must name the task and its status; the store's ErrUpdatingPR (publish step) was passed through bare. Check each sentinel error a store transition returns, not only ErrNotFound.",
+  "evidence": "Review of candidate bfbebc0 on bketelsen/frosty mcp-reviews-reruns: internal/store/delivery.go:432-441 ErrUpdatingPR passed through at internal/agentapi/delivery.go:264-267 without task ID or status",
+  "promoted_to": "internal/mcpserver/prs_test.go"
+}
