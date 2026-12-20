@@ -206,6 +206,10 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		monitor := &delivery.Scheduler{Store: st, CI: watcher, Log: log}
 		workers.Go(func() { monitor.WatchCI(workerCtx) })
 	}
+	if client != nil {
+		labeler := &ci.Labeler{Store: st, GitHub: client, Log: log}
+		workers.Go(func() { labeler.Loop(workerCtx, time.Minute) })
+	}
 	workers.Go(func() { collector.Loop(workerCtx, time.Minute) })
 	workers.Go(func() { pruneDeliveries(workerCtx, st, log) })
 	defer func() { stopWorker(); workers.Wait() }()

@@ -116,6 +116,7 @@ func (p *Publisher) Update(ctx context.Context, id int64, old, next string) erro
 			if err := p.dismissOldApprovals(ctx, u); err != nil {
 				return errDismissBeforePush
 			}
+			p.clearReadyLabel(ctx, u)
 			return nil
 		})
 		if err != nil {
@@ -143,6 +144,22 @@ func (p *Publisher) Update(ctx context.Context, id int64, old, next string) erro
 		u.pr.HeadSHA, u.pr.Draft = next, live.Draft
 		return p.Store.CompleteUpdate(ctx, u.pr, old)
 	})
+}
+
+// clearReadyLabel takes ready-for-human off before Frosty pushes a new head,
+// so core's triage workflow has no label to revoke with a comment on the
+// push. A failure does not stop the update: the labeler removes the label on
+// its next pass, and triage removes it on the push.
+func (p *Publisher) clearReadyLabel(ctx context.Context, u updateTarget) {
+	if err := p.GitHub.RemoveLabel(ctx, u.tok, u.pr.Repo, u.pr.Number, github.ReadyLabel); err != nil {
+		if p.Log != nil {
+			p.Log.Warn("could not remove ready-for-human before updating the PR", "repo", u.pr.Repo, "number", u.pr.Number)
+		}
+		return
+	}
+	if err := p.Store.SetReadyLabel(ctx, u.pr.TaskID, false); err != nil && p.Log != nil {
+		p.Log.Warn("could not record the ready-for-human removal", "task", u.pr.TaskID)
+	}
 }
 
 func (p *Publisher) dismissOldApprovals(ctx context.Context, u updateTarget) error {

@@ -28,6 +28,7 @@ Docs are split by the question they answer:
 - [0013 — Receive webhooks on a separate node behind Caddy](adr/0013-receive-webhooks-on-a-separate-node-behind-caddy.md)
 - [0014 — Title commits and pull requests with the approved Conventional Commits header](adr/0014-title-commits-and-pull-requests-with-the-approved-conventional-commits-header.md)
 - [0015 — Keep pull requests current by replaying the reviewed change](adr/0015-keep-pull-requests-current-by-replaying-the-reviewed-change.md)
+- [0016 — Label pull requests ready-for-human when every gate has passed](adr/0016-label-pull-requests-ready-for-human-when-every-gate-has-passed.md)
 
 ### Org-wide decisions
 
