@@ -257,6 +257,14 @@ func (s *Store) ApplyPRNotice(ctx context.Context, repo string, number int, acti
 		if _, err = tx.ExecContext(ctx, "DELETE FROM merge_waits WHERE task_id=?", taskID); err != nil {
 			return "", err
 		}
+		var finished bool
+		if err = tx.QueryRowContext(ctx, "SELECT status IN ('withdrawn','merged','closed','denied') FROM tasks WHERE id=?", taskID).Scan(&finished); err != nil {
+			return "", err
+		}
+		if finished {
+			// A finished task stays finished; the PR row and wait cleanup above still apply.
+			return fmt.Sprint(taskID), nil
+		}
 		if _, err = tx.ExecContext(ctx, `UPDATE tasks SET status=?,error=?,updated_at=?,finished_at=? WHERE id=?`, status, reason, now, now, taskID); err != nil {
 			return "", err
 		}

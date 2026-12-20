@@ -89,3 +89,43 @@ func TestPublishMigrationKeepsSliceFourEvidence(t *testing.T) {
 		t.Fatal("lost foreign key constraint")
 	}
 }
+
+func TestApplyPRNoticeKeepsFinishedTasks(t *testing.T) {
+	for _, tc := range []struct{ status, want string }{
+		{"withdrawn", "withdrawn"}, {"merged", "merged"}, {"closed", "closed"}, {"denied", "denied"},
+		{"your_review", "error"},
+	} {
+		t.Run(tc.status, func(t *testing.T) {
+			s, ctx := deliveryStore(t), t.Context()
+			b, err := s.CreateBatch(ctx, "abc", []Task{{Repo: "o/r", Name: "task"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, tasks, err := s.Batch(ctx, b.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := tasks[0].ID
+			if err = s.SavePR(ctx, PR{TaskID: id, Repo: "o/r", Number: 7, Branch: "frosty/abc", HeadSHA: "old", BaseBranch: "main", URL: "https://example.org/pull/7", State: "open", CIState: "pending"}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = s.db.ExecContext(ctx, "UPDATE tasks SET status=? WHERE id=?", tc.status, id); err != nil {
+				t.Fatal(err)
+			}
+			if err = s.ApplyPRNotice(ctx, "o/r", 7, "synchronize", "new", false); err != nil {
+				t.Fatal(err)
+			}
+			task, err := s.Task(ctx, id)
+			if err != nil || task.Status != tc.want {
+				t.Fatal(task.Status, err)
+			}
+			if tc.want == "error" && task.Error != HeadChanged {
+				t.Fatal(task.Error)
+			}
+			pr, ok, err := s.PRByTask(ctx, id)
+			if err != nil || !ok || pr.HeadSHA != "new" {
+				t.Fatal(pr.HeadSHA, ok, err)
+			}
+		})
+	}
+}
