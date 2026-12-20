@@ -8,6 +8,7 @@
   {{$live := or (eq .Title "Work") (eq .Title "Memory") (eq .Title "Pull request") (eq .Title "Task")}}
   {{if $live}}
   <script type="module" src="/static/datastar.js"></script>
+  <script type="module" src="/static/live.js"></script>
   {{end}}
   {{if or (eq .Title "Advisory review") (eq .Title "Stage question") (eq .Title "Work") (eq .Title "Pull requests") (eq .Title "Pull request") (eq .Title "Batch") (eq .Title "Passkeys")}}
   <script type="module" src="/static/passkey.js"></script>
