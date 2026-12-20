@@ -30,7 +30,7 @@
 {{scrub .Task.PRSummary}}</pre></details>
       {{end}}
       <h5>Files</h5>
-      <div class="files">{{range $i,$f := .Files}}<div><a href="#file-{{$i}}">{{$f.Name}}</a> <span><span class="add">+{{$f.Additions}}</span> <span class="del">−{{$f.Deletions}}</span></span></div>{{end}}</div>
+      <div class="files">{{range $i,$f := .Files}}<div><a href="#file-{{$i}}">{{$f.Name}}</a> <span class="counts"><span class="add">+{{$f.Additions}}</span> <span class="del">−{{$f.Deletions}}</span></span></div>{{end}}</div>
     </aside>
     <div class="patches">
       {{if .Truncated}}<p class="row b-warn">Diff truncated. <a href="{{.URL}}/files">Review all files on GitHub ↗</a></p>{{end}}
@@ -43,6 +43,7 @@
     </div>
   </div>
   {{if or .CanAct .SendBack}}
+  <div class="actionslot" id="actionslot">
   <div class="actionbar">
     <div class="why">Actions apply only to head <code class="sha">{{printf "%.7s" .HeadSHA}}</code>.
       {{if .LinkMessage}}<p><a href="/settings/github">{{.LinkMessage}}</a></p>{{end}}
@@ -58,10 +59,11 @@
     {{end}}
     {{if .CanAct}}
     <div class="decision"><span class="summary">{{.Approve}}</span>
-      <button id="approve" class="btn you" data-kind="approve_pr" data-target="{{.TaskID}}" data-binding="{{.HeadSHA}}">Approve as {{.Login}} 🔑</button></div>
+      <button id="approve" class="btn you approve" data-kind="approve_pr" data-target="{{.TaskID}}" data-binding="{{.HeadSHA}}">Approve as {{.Login}} 🔑</button></div>
     <div class="decision"><span class="summary">{{.Merge}}</span>
-      <button id="merge" class="btn you" data-kind="approve_merge" data-target="{{.TaskID}}" data-binding="{{.HeadSHA}}">Approve and merge 🔑</button></div>
+      <button id="merge" class="btn merge" data-kind="approve_merge" data-target="{{.TaskID}}" data-binding="{{.HeadSHA}}">Approve and merge 🔑</button></div>
     {{end}}
+  </div>
   </div>
   {{else}}<p class="row">Task status · {{.Task.Status}}</p>{{end}}
 </main>

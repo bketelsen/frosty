@@ -26,9 +26,24 @@ type prRow struct {
 	Name, BaseSHA, MergeBase, BaseStatus, Review string
 }
 
+// prTable is the data for one section of the PR list.
+type prTable struct {
+	Rows         []prRow
+	Login, Empty string
+}
+
+func (p prsPage) OpenTable() prTable {
+	return prTable{p.Open, p.Login, "No open pull requests."}
+}
+
+func (p prsPage) SettledTable() prTable {
+	return prTable{p.Settled, p.Login, "No merged or closed pull requests."}
+}
+
 type prsPage struct {
 	pageLayout
-	Rows    []prRow
+	Open    []prRow
+	Settled []prRow
 	Reviews []store.PRReview
 	Login   string
 }
@@ -63,7 +78,13 @@ func (s *Server) prs(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			row.BaseStatus = "Unavailable"
 		}
-		page.Rows = append(page.Rows, row)
+		if row.State == "open" {
+			page.Open = append(page.Open, row)
+			continue
+		}
+		// Base freshness means nothing once the PR is merged or closed.
+		row.BaseStatus = ""
+		page.Settled = append(page.Settled, row)
 	}
 	if err = s.templates.ExecuteTemplate(w, "layout.html", page); err != nil {
 		s.log.Error("render PR list")

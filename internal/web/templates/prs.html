@@ -1,21 +1,32 @@
-{{define "prs"}}
-<main class="body">
-  <h1>Pull requests</h1>
+{{define "pr-table"}}
   <div class="table-wrap">
-    <table>
+    <table class="pr-table">
       <thead><tr><th>Pull request</th><th>State</th><th>CI</th><th>Frosty review</th><th>{{.Login}} review</th><th>Base</th></tr></thead>
       <tbody>
       {{range .Rows}}
         <tr>
           <td><a href="/prs/{{.Repo}}/{{.Number}}">{{.Name}}</a><br><span class="repo">{{.Repo}}#{{.Number}} · {{printf "%.7s" .HeadSHA}}</span></td>
-          <td>{{if and .Draft (eq .State "open")}}Draft{{else}}{{.State}}{{end}}</td>
-          <td><span class="badge {{if eq .CIState "passed"}}b-ok{{else if eq .CIState "failed"}}b-bad{{else}}b-warn{{end}}">{{.CIState}}</span></td>
-          <td>{{.Task.Verdict}}</td><td>{{.Review}}</td><td>{{.BaseStatus}}</td>
+          <td data-label="State">{{if and .Draft (eq .State "open")}}Draft{{else}}{{.State}}{{end}}</td>
+          <td data-label="CI"><span class="badge {{if eq .CIState "passed"}}b-ok{{else if eq .CIState "failed"}}b-bad{{else}}b-warn{{end}}">{{.CIState}}</span></td>
+          <td data-label="Frosty review">{{.Task.Verdict}}</td><td data-label="{{$.Login}} review">{{.Review}}</td>{{if .BaseStatus}}<td data-label="Base">{{.BaseStatus}}</td>{{else}}<td class="no-base"></td>{{end}}
         </tr>
-      {{else}}<tr><td colspan="6" class="empty">No Frosty pull requests yet.</td></tr>{{end}}
+      {{else}}<tr><td colspan="6" class="empty">{{.Empty}}</td></tr>{{end}}
       </tbody>
     </table>
   </div>
+{{end}}
+
+{{define "prs"}}
+<main class="body">
+  <h1>Pull requests</h1>
+  <section id="open-prs">
+    <h2>Open</h2>
+    {{template "pr-table" .OpenTable}}
+  </section>
+  <section id="settled-prs">
+    <h2>Merged/closed</h2>
+    {{template "pr-table" .SettledTable}}
+  </section>
   <section>
     <h2>Advisory reviews</h2>
     {{range .Reviews}}
