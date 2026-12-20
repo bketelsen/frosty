@@ -314,3 +314,77 @@ func writeUserToken(t *testing.T, w http.ResponseWriter, access, refresh string)
 		"access_token": access, "expires_in": 28800, "refresh_token": refresh, "refresh_token_expires_in": 15897600,
 	})
 }
+
+func TestAccessTreatsUnusableRefreshTokenAsNotLinked(t *testing.T) {
+	app := NewApp("example", "example", "fixture-client", 1, nil, "fixture-secret")
+	for _, name := range []string{"expired", "rejected", "rejected-http-400", "valid"} {
+		t.Run(name, func(t *testing.T) {
+			now := fakeGitHubNow()
+			var requests atomic.Int32
+			srv := newFakeGitHub(t, func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				if name == "rejected" || name == "rejected-http-400" {
+					status := http.StatusOK
+					if name == "rejected-http-400" {
+						status = http.StatusBadRequest
+					}
+					writeFakeJSON(t, w, status, map[string]string{"error": "bad_refresh_token"})
+					return
+				}
+				writeUserToken(t, w, "fixture-new-access", "fixture-new-refresh")
+			})
+			c := NewClient([]*App{app}, Options{APIURL: srv.URL, WebURL: srv.URL, Now: func() time.Time { return now }})
+			expires := now.Add(time.Hour)
+			if name == "expired" {
+				expires = now.Add(-time.Second)
+			}
+			st := &fakeUserTokenStore{tokens: map[string]store.GitHubUserToken{
+				app.Name: {App: app.Name, Login: "octocat", Refresh: "fixture-refresh", RefreshExpiresAt: expires},
+			}}
+			access, err := NewUserTokens(c, st, "octocat").Access(t.Context(), app)
+			if name == "valid" {
+				if err != nil || access != "fixture-new-access" {
+					t.Fatalf("valid token did not refresh: %v", err)
+				}
+				return
+			}
+			if !errors.Is(err, ErrUserNotLinked) || access != "" {
+				t.Fatalf("expected ErrUserNotLinked, got %v", err)
+			}
+			if want := int32(1); name == "expired" && requests.Load() != 0 || name != "expired" && requests.Load() != want {
+				t.Fatalf("unexpected request count %d", requests.Load())
+			}
+			if name != "expired" && !st.tokens[app.Name].RefreshExpiresAt.Equal(now) {
+				t.Fatalf("rejection was not recorded: expiry %v", st.tokens[app.Name].RefreshExpiresAt)
+			}
+		})
+	}
+}
+
+func TestAccessKeepsGenericErrorForUnrelatedOAuthFailures(t *testing.T) {
+	app := NewApp("example", "example", "fixture-client", 1, nil, "fixture-secret")
+	for name, reply := range map[string]struct {
+		status int
+		body   any
+	}{
+		"http 400 other error": {http.StatusBadRequest, map[string]string{"error": "incorrect_client_credentials"}},
+		"http 500":             {http.StatusInternalServerError, map[string]string{"message": "fixture"}},
+		"http 200 other error": {http.StatusOK, map[string]string{"error": "unauthorized_client"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := newFakeGitHub(t, func(w http.ResponseWriter, r *http.Request) { writeFakeJSON(t, w, reply.status, reply.body) })
+			c := NewClient([]*App{app}, Options{APIURL: srv.URL, WebURL: srv.URL, Now: fakeGitHubNow})
+			expires := fakeGitHubNow().Add(time.Hour)
+			st := &fakeUserTokenStore{tokens: map[string]store.GitHubUserToken{
+				app.Name: {App: app.Name, Login: "octocat", Refresh: "fixture-refresh", RefreshExpiresAt: expires},
+			}}
+			_, err := NewUserTokens(c, st, "octocat").Access(t.Context(), app)
+			if err == nil || errors.Is(err, ErrUserNotLinked) {
+				t.Fatalf("expected a generic error, got %v", err)
+			}
+			if !st.tokens[app.Name].RefreshExpiresAt.Equal(expires) {
+				t.Fatal("unrelated failure changed the stored expiry")
+			}
+		})
+	}
+}

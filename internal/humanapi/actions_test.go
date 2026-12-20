@@ -280,6 +280,20 @@ func TestUserNotLinkedIsClearError(t *testing.T) {
 	}
 }
 
+func TestExpiredLinkIsClearError(t *testing.T) {
+	f := prtest.New(t, "frostyard", false)
+	past := time.Date(2000, time.January, 2, 3, 4, 5, 0, time.UTC)
+	if err := f.SaveGitHubUserToken(t.Context(), store.GitHubUserToken{
+		App: "frostyard", Login: "bketelsen", Refresh: "fixture-refresh", RefreshExpiresAt: past, UpdatedAt: past,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	err := actions(f).ApprovePR(t.Context(), f.PR.TaskID, prtest.Head, brian)
+	if err == nil || err.Error() != "Link your GitHub account for frostyard in Settings" || f.Operations() != "" {
+		t.Fatal(err)
+	}
+}
+
 func TestWatcherRechecksAuthorizationAfterChecks(t *testing.T) {
 	f := prtest.New(t, "frostyard", true)
 	f.Blocked = true
