@@ -35,6 +35,7 @@ Docs are split by the question they answer:
 - [0020 — Let the owner give a stopped task one more attempt](adr/0020-let-the-owner-give-a-stopped-task-one-more-attempt.md)
 - [0021 — Make reviews converge and scope replay reviews to the replay](adr/0021-make-reviews-converge-and-scope-replay-reviews-to-the-replay.md)
 - [0022 — Keep host problems from spending attempts](adr/0022-keep-host-problems-from-spending-attempts.md)
+- [0023 — Keep bases fresh and let the owner order the queue](adr/0023-keep-bases-fresh-and-let-the-owner-order-the-queue.md)
 
 ### Org-wide decisions
 

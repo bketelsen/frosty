@@ -15,7 +15,9 @@ type taskActions struct {
 	Review, Approve       bool
 	Retry, Withdraw, Stop bool
 	Updating              bool
-	StopTitle             string
+	// RunNext moves a queued task to the front of the queue (ADR-0023).
+	RunNext   bool
+	StopTitle string
 	// Grant is the passkey summary for giving the task one more attempt
 	// (ADR-0020), set only when passkeys are on and the task is eligible.
 	Grant, GrantBinding string
@@ -64,7 +66,7 @@ func actionsFor(task store.Task, pr *store.PRDetails, activeRun bool) taskAction
 			a.Stop = true
 		}
 	case "queued":
-		a.Withdraw = true
+		a.Withdraw, a.RunNext = true, task.Priority == 0
 	}
 	return a
 }

@@ -90,7 +90,12 @@ func (s *Scheduler) Loop(ctx context.Context) {
 				case readErr != nil:
 					err = readErr
 				case task.Status == "publishing" && s.Publisher != nil:
-					err = s.Publisher.Publish(ctx, id)
+					if err = s.Publisher.Publish(ctx, id); err == nil {
+						// The plan's base may have moved while the task ran.
+						// Replay the new PR now instead of leaving it stale
+						// until the next push to its base (ADR-0023).
+						s.RefreshSoon(id)
+					}
 				case task.Status == "running":
 					err = s.Runner.Run(ctx, id)
 				}

@@ -68,7 +68,9 @@ type Task struct {
 	External bool `json:"external,omitempty"`
 	// Granted counts extra attempts the owner gave with a passkey after the
 	// task stopped (ADR-0020). Budget stays the approved plan's budget.
-	Granted    int        `json:"granted,omitempty"`
+	Granted int `json:"granted,omitempty"`
+	// Priority 1 puts a queued task ahead of the others (ADR-0023).
+	Priority   int        `json:"priority,omitempty"`
 	Candidate  string     `json:"candidate"`
 	Verdict    string     `json:"verdict"`
 	Feedback   string     `json:"feedback"`
@@ -297,13 +299,13 @@ func (s *Store) BatchesAwaiting(ctx context.Context) ([]Batch, error) {
 }
 
 const taskCols = `id,batch_id,position,name,title,repo,plan_json,plan_digest,status,step,attempts_used,round,budget,
- candidate,verdict,feedback,summary,pr_summary,error,created_at,updated_at,started_at,finished_at,update_base,external,granted`
+ candidate,verdict,feedback,summary,pr_summary,error,created_at,updated_at,started_at,finished_at,update_base,external,granted,priority`
 
 func scanTask(row scanner) (Task, error) {
 	var t Task
 	var start, end timestamp
 	err := row.Scan(&t.ID, &t.BatchID, &t.Position, &t.Name, &t.Title, &t.Repo, &t.PlanJSON, &t.PlanDigest, &t.Status, &t.Step, &t.AttemptsUsed, &t.Round, &t.Budget,
-		&t.Candidate, &t.Verdict, &t.Feedback, &t.Summary, &t.PRSummary, &t.Error, (*timestamp)(&t.CreatedAt), (*timestamp)(&t.UpdatedAt), &start, &end, &t.UpdateBase, &t.External, &t.Granted)
+		&t.Candidate, &t.Verdict, &t.Feedback, &t.Summary, &t.PRSummary, &t.Error, (*timestamp)(&t.CreatedAt), (*timestamp)(&t.UpdatedAt), &start, &end, &t.UpdateBase, &t.External, &t.Granted, &t.Priority)
 	t.StartedAt, t.FinishedAt = optionalTime(start), optionalTime(end)
 	return t, err
 }
@@ -335,7 +337,7 @@ func (s *Store) NextDeliveryWithRefresh(ctx context.Context, maxTasks, maxPerRep
  step=CASE WHEN status='reviewed' THEN 'publish' ELSE step END,
  finished_at='',updated_at=?,started_at=coalesce(nullif(started_at,''),?)
  WHERE id=(SELECT q.id FROM tasks q WHERE (q.status='queued' OR (? AND q.status='reviewed'))
-`+hasSlot+` ORDER BY q.id LIMIT 1) RETURNING `+taskCols, string(reservations), now, now, publish, maxTasks, maxPerRepo))
+`+hasSlot+` ORDER BY q.priority DESC, q.id LIMIT 1) RETURNING `+taskCols, string(reservations), now, now, publish, maxTasks, maxPerRepo))
 		return fmt.Sprint(t.ID), err
 	})
 	if err == sql.ErrNoRows {
@@ -461,6 +463,13 @@ func (s *Store) WithdrawTask(ctx context.Context, id int64) error {
 			}
 		}
 		return fmt.Sprint(id), err
+	})
+}
+
+// PrioritizeTask moves a queued task to the front of the queue (ADR-0023).
+func (s *Store) PrioritizeTask(ctx context.Context, id int64) error {
+	return s.deliveryWrite(ctx, "prioritized task", func(tx *sql.Tx) (string, error) {
+		return fmt.Sprint(id), changed(tx.ExecContext(ctx, `UPDATE tasks SET priority=1,updated_at=? WHERE id=? AND status='queued' AND priority=0`, stamp(time.Now()), id))
 	})
 }
 

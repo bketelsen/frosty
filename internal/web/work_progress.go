@@ -145,6 +145,8 @@ func (s *Server) readWork(ctx context.Context) (workPage, error) {
 	p.NeedCount = len(p.Batches) + len(p.Needs) + len(p.Reruns) + len(p.Questions)
 	slices.SortStableFunc(p.Finished, func(a, b store.Task) int { return b.UpdatedAt.Compare(a.UpdatedAt) })
 	p.Finished = p.Finished[:min(10, len(p.Finished))]
+	// Show the queue in the order it runs (ADR-0023).
+	slices.SortStableFunc(p.Queued, func(a, b store.Task) int { return b.Priority - a.Priority })
 	return p, nil
 }
 
@@ -158,6 +160,8 @@ func (s *Server) workAction(w http.ResponseWriter, r *http.Request) {
 		err = s.st.RetryTask(r.Context(), id)
 	} else if r.PathValue("action") == "stop" || r.PathValue("action") == "withdraw" {
 		err = s.st.WithdrawTask(r.Context(), id)
+	} else if r.PathValue("action") == "prioritize" {
+		err = s.st.PrioritizeTask(r.Context(), id)
 	} else {
 		http.NotFound(w, r)
 		return

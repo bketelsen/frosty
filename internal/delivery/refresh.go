@@ -53,6 +53,25 @@ func (s *Scheduler) BasePush(ctx context.Context, repo, ref string) error {
 	return nil
 }
 
+// RefreshSoon makes a task's open PR due for a refresh now. A refresh of a
+// PR that is already current only reads the base and returns.
+func (s *Scheduler) RefreshSoon(taskID int64) {
+	if s.Updater == nil {
+		return
+	}
+	q := &s.refreshes
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.due == nil {
+		q.due = make(map[int64]time.Time)
+	}
+	q.due[taskID] = time.Now()
+	select {
+	case q.signalLocked() <- struct{}{}:
+	default:
+	}
+}
+
 func (q *refreshQueue) drain(now time.Time, pending map[int64]bool) (<-chan struct{}, time.Time) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
