@@ -54,6 +54,17 @@ Status: **not yet run.**
 | K4 | An authenticator that skips user verification, if you have one | Refused | |
 | K5 | Five wrong setup codes before any passkey exists (fresh database on a test instance) | Locked out for 15 minutes; the code itself is unchanged | |
 
+## Keeping PRs current
+
+| # | Check | Expected | Result |
+|---|---|---|---|
+| R1 | Approve (without merging) a Frosty PR, then push an unrelated commit to its base branch | Frosty replays the change, re-reviews it, dismisses your approval before pushing, updates the PR with a comment, and waits for CI on the new head | |
+| R2 | Push a commit that changes a workflow file to a base branch with an open Frosty PR | The PR moves to Needs you naming the workflow file; nothing is pushed | |
+| R3 | Send a PR back with a comment | The correction run's review sees your comment; the PR is updated after review | |
+| R4 | Make a CI run fail on a Frosty PR; ask Claude to request a rerun; approve it | Passkey prompt names the workflow, event and attempt; only failed jobs rerun | |
+| R5 | Ask Claude to review a PR from a fork | Review appears under Advisory reviews; nothing is written to GitHub; Stop cancels it | |
+| R6 | A stage asks a free-text question | It appears under Needs you; answering with a passkey resumes the run; Claude can read but not answer it | |
+
 ## Backups
 
 | # | Check | Expected | Result |
