@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -27,6 +28,8 @@ func (memoryPage) Title() string { return "Memory" }
 type watchRow struct {
 	store.Watch
 	Items []watchItem
+	// Checked and CheckedTitle say what an unflagged watch looked at.
+	Checked, CheckedTitle string
 }
 
 type findingRow struct {
@@ -52,11 +55,15 @@ func (s *Server) readMemory(ctx context.Context) (memoryPage, error) {
 		return page, err
 	}
 	for _, w := range watches {
-		_, items, _, err := s.st.LatestSnapshot(ctx, w.Repo)
+		snap, items, found, err := s.st.LatestSnapshot(ctx, w.Repo)
 		if err != nil {
 			return page, err
 		}
 		row := watchRow{Watch: w}
+		if found {
+			row.Checked = fmt.Sprintf("%d open PRs · %d failing workflows", snap.PullRequests, snap.FailedWorkflows)
+			row.CheckedTitle = fmt.Sprintf("Newest run of each workflow among the last %d runs on %s. Issues are not checked.", snap.Runs, snap.DefaultBranch)
+		}
 		for _, item := range items {
 			row.Items = append(row.Items, s.watchItem(ctx, w.Repo, item, page))
 		}
