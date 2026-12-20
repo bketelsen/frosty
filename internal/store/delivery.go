@@ -266,6 +266,13 @@ func (s *Store) DecideBatch(ctx context.Context, id int64, digest, status, by st
 			return "", err
 		}
 		_, err := tx.ExecContext(ctx, `UPDATE tasks SET status=?,updated_at=?,finished_at=CASE WHEN ?='queued' THEN '' ELSE ? END WHERE batch_id=? AND status='awaiting_approval'`, taskStatus, now, taskStatus, now, id)
+		if err != nil || status != "approved" {
+			return fmt.Sprint(id), err
+		}
+		// Each task keeps its own copy of the approved plan, so its draft is
+		// done. A draft saved after the batch was submitted is newer work.
+		_, err = tx.ExecContext(ctx, `DELETE FROM drafts WHERE name IN (SELECT name FROM tasks WHERE batch_id=?)
+ AND updated_at <= (SELECT created_at FROM batches WHERE id=?)`, id, id)
 		return fmt.Sprint(id), err
 	})
 }
