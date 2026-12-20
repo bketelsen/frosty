@@ -80,3 +80,26 @@ func TestReconcilerSkipsPRsTheWatcherPolls(t *testing.T) {
 		t.Fatalf("task %q, PR %q", task.Status, pr.State)
 	}
 }
+
+// Tasks stopped for any other reason still leave Needs you once their PR is
+// merged or closed on GitHub.
+func TestReconcilerCoversEveryTaskStatus(t *testing.T) {
+	for _, status := range []string{"needs_scope", "stale_base", "budget_exhausted", "publish_refused", "error", "question", "withdrawn"} {
+		t.Run(status+" merged", func(t *testing.T) {
+			f := prtest.NewWithStatus(t, "frostyard", false, status)
+			f.Closed, f.Merged = true, true
+			task, pr := reconcile(t, f)
+			if task.Status != "merged" || pr.State != "merged" {
+				t.Fatalf("task %q, PR %q", task.Status, pr.State)
+			}
+		})
+		t.Run(status+" closed", func(t *testing.T) {
+			f := prtest.NewWithStatus(t, "frostyard", false, status)
+			f.Closed = true
+			task, pr := reconcile(t, f)
+			if task.Status != "closed" || pr.State != "closed" {
+				t.Fatalf("task %q, PR %q", task.Status, pr.State)
+			}
+		})
+	}
+}
