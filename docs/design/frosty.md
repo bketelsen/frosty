@@ -323,6 +323,8 @@ One server at `https://frosty.<tailnet>.ts.net/mcp` (Streamable HTTP, official G
 
 Server instructions and prompts carry what used to be the Frosty agent's instructions: how to write a spec (scope, acceptance check), plan by outcome (initiatives need a summary and done-when), defer a finding with reason and revisit condition, triage watches, weekly planning. Port the substance from `tests/fixtures/agents/frosty.agent.yaml` and the Frosty agent files in the Stageflow repo.
 
+Prompts: `write-draft` teaches how to write a draft's title (Conventional Commits, 72 characters at most) and spec (kept inside the target repository, parity by named mechanism, a check that understands the file type, no `.github/workflows/` edits); `plan-week` teaches weekly planning and shares its text with the Recommendations part of the server instructions. The instructions point at `write-draft` for spec writing.
+
 Tools (indicative names):
 
 - Read: `status`, `list_work`, `get_work`, `list_prs`, `get_pr` (with paged diff), `search_memory`, `get_memory`, and GitHub evidence ported from `githubTools.mjs`: workflow runs, jobs, job logs (paged, secret-redacted), issue, discussion, PR files, file at revision, reviews, compare.
