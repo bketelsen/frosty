@@ -471,12 +471,17 @@ func startNode(ctx context.Context, cfg config.Tailnet, log *slog.Logger) (*tsne
 		node.AuthKey = key
 	}
 	// ListenTLS uses a background context, so wait for initial login with ours.
-	if _, err := node.Up(ctx); err != nil {
+	st, err := node.Up(ctx)
+	if err != nil {
 		node.Close()
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 		return nil, fmt.Errorf("tsnet startup failed (check state_dir and authentication): %w", err)
+	}
+	if err := requireTagged(st); err != nil {
+		node.Close()
+		return nil, err
 	}
 	return node, nil
 }

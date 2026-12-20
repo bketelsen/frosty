@@ -509,18 +509,26 @@ func TestLoadAppsPrivateKeyMode(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "secret"), []byte("client-secret"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []os.FileMode{0600, 0400, 0640, 0620, 0610, 0604, 0602, 0601} {
+	// systemd 257 delivers credentials as 0440 root:root and grants the unit's user
+	// read access through an ACL, in a directory only that unit can reach. A
+	// credential name is therefore refused only when others can read it; a plain
+	// path is refused when group or others can.
+	for _, mode := range []os.FileMode{0600, 0400, 0440, 0640, 0620, 0610, 0604, 0602, 0601} {
 		if err := os.Chmod(path, mode); err != nil {
 			t.Fatal(err)
 		}
 		for _, name := range []string{"app.pem", path} {
 			_, err := LoadApps([]config.App{{Name: "test", PrivateKeyFile: name, ClientSecretFile: "secret"}})
-			if mode&0077 == 0 {
+			allowed := mode&0077 == 0
+			if name == "app.pem" {
+				allowed = mode&0007 == 0
+			}
+			if allowed {
 				if err != nil {
-					t.Errorf("%o: %v", mode, err)
+					t.Errorf("%o %s: %v", mode, name, err)
 				}
-			} else if err == nil || !strings.Contains(err.Error(), name) || !strings.Contains(err.Error(), "0600") {
-				t.Errorf("%o %s: want error naming file and mode 0600, got %v", mode, name, err)
+			} else if err == nil || !strings.Contains(err.Error(), name) || !strings.Contains(err.Error(), "readable") {
+				t.Errorf("%o %s: want error naming file and its access, got %v", mode, name, err)
 			}
 		}
 	}

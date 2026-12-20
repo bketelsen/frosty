@@ -19,7 +19,7 @@ The files referenced here are in [`deploy/`](../deploy).
 1. In the Tailscale admin console, enable MagicDNS and HTTPS certificates.
 2. Merge [`deploy/tailscale/policy.example.hujson`](../deploy/tailscale/policy.example.hujson) into your policy, with your login and tag names.
 3. **Tag both VMs** (Machines → the machine → Edit ACL tags): `tag:stageflow` for the Stageflow VM and `tag:caddy` for the Caddy VM. A machine logged in as you carries your identity, so any script on it, including a stage running model-written code, could reach the dashboard as you. Frosty refuses every tagged node on the dashboard, so tagging closes that path.
-4. Create two auth keys, one tagged `tag:frosty` and one tagged `tag:frosty-hooks`. They are used once, on first start; afterwards each node keeps its state in its state directory.
+4. Create two auth keys, one tagged `tag:frosty` and one tagged `tag:frosty-hooks`. They are used once, on first start; afterwards each node keeps its state in its state directory. Both `frosty serve` and `frosty webhook` refuse to start on a node that joined untagged: such a node carries your identity, and the dashboard would admit it as you. If a node joined untagged, tag it under Machines → Edit ACL tags and restart the unit.
 
 ## 2. Binary
 
@@ -130,4 +130,5 @@ Work through [`docs/verification.md`](verification.md) after the first start. It
 - **The dashboard refuses you.** You are on a tagged device, or `owner_login` does not match your Tailscale login exactly.
 - **`/mcp` refuses Claude.** The device's machine name is not in `[mcp].allowed_nodes`, or the request carries an `Origin` header (browsers are refused on purpose).
 - **Checkouts fail with a sudo error.** Run `sudo -u frosty sudo -n -l` to see the rule; check the binary path in the sudoers file. If sudo reports a read-only file system, add its state directory (for example `/run/sudo`) to `ReadWritePaths` in `frosty-serve.service`. Do not add `NoNewPrivileges` or seccomp-based options to that unit: they block sudo.
+- **`private_key_file ... must not be readable`.** A key given by path must have mode `0600` or `0400`. Keys given as systemd credential names are accepted as systemd delivers them (`0440` with an ACL).
 - **Webhooks never arrive.** Check GitHub's delivery log for the App, then `journalctl -u frosty-webhook`. A 404 from `frosty-hooks` means the request did not come from an allowed Caddy node; a 401 means an unknown App ID or a wrong webhook secret.
