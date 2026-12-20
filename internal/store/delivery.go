@@ -430,7 +430,8 @@ func (s *Store) WithdrawTask(ctx context.Context, id int64) error {
 	return s.deliveryWrite(ctx, "withdrew task", func(tx *sql.Tx) (string, error) {
 		now := stamp(time.Now())
 		err := changed(tx.ExecContext(ctx, `UPDATE tasks SET status='withdrawn',updated_at=?,finished_at=? WHERE id=?
- AND (status IN ('queued','running','question','error') OR (status='updating' AND step<>'publish'))`, now, now, id))
+ AND (status IN ('queued','running','question','error') OR (status='updating' AND step<>'publish')
+  OR (status IN ('budget_exhausted','publish_refused','needs_scope') AND NOT EXISTS (SELECT 1 FROM pull_requests WHERE task_id=tasks.id AND state='open')))`, now, now, id))
 		if errors.Is(err, ErrNotFound) {
 			var publishing bool
 			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks WHERE id=? AND status='updating' AND step='publish')`, id).Scan(&publishing); err != nil {

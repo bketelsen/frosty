@@ -291,7 +291,7 @@ Every page ends with a footer reading "Frosty <version>", the value `frosty vers
 ### 11.1 Work (home, the "needs you first" layout)
 
 - Counters: Need you, Running, Queued, Open PRs, Merged this week.
-- **Needs you**: batches awaiting approval, PRs ready for review, CI rerun requests, stage questions, tasks stopped at `needs_scope` / `budget_exhausted` / `ci_failed`. Each with its action button.
+- **Needs you**: batches awaiting approval, PRs ready for review, CI rerun requests, stage questions, tasks stopped at `needs_scope` / `budget_exhausted` / `ci_failed`. Each with its action button. A task stopped at `needs_scope`, `budget_exhausted` or `publish_refused` with no open PR also offers Withdraw (no passkey); it moves to Recently finished as `withdrawn` and nothing on GitHub changes. With an open PR it leaves Needs you when the PR is closed or merged.
 - **Running**: one row per task with the step progress bar (§9.1), attempt and round counts, elapsed time, PR link once published, Details and Stop.
 - **Queued**: in order, with Withdraw.
 - **Recently finished**: merged, closed, failed (with "Why?" showing the reason and evidence links, and Retry where allowed).
