@@ -106,6 +106,10 @@ type Receipt struct {
 	Verdict    string `json:"verdict,omitempty"`
 	PRSummary  string `json:"pr_summary,omitempty"`
 	Acceptance string `json:"acceptance,omitempty"`
+	// Workflows lists the candidate's changes under .github/workflows, one
+	// per line, read from the implement pipeline's changes check (ADR-0018).
+	// A string keeps Receipt comparable.
+	Workflows string `json:"workflows,omitempty"`
 }
 
 // verifiedReceipt is shared by the runner and the pre-push recheck. It only
@@ -158,6 +162,8 @@ func verifiedReceipt(step store.Step, req stageflow.StartRequest, remaining int,
 	if step.Name == "implement" {
 		sha, err := candidate(a)
 		out.Candidate, out.Checked = sha, sha
+		changes, _ := a.PassedStdout("changes")
+		out.Workflows = strings.Join(WorkflowPaths(changes), "\n")
 		return out, err
 	}
 	reviewed, ok := a.PassedStdout("reviewed")

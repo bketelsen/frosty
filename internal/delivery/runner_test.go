@@ -217,6 +217,46 @@ func TestRunnerNeedsScope(t *testing.T) {
 	}
 }
 
+// Frosty's Apps cannot push workflow files, and granting that would let an
+// unreviewed branch workflow read the repository's secrets (ADR-0018). A
+// candidate that touches .github/workflows stops before review spends budget.
+func TestRunnerStopsWorkflowChangesBeforeReview(t *testing.T) {
+	f := newFixture(t, 4, func(ctx context.Context, s fakehost.Step) stageflow.Envelope {
+		env := successful(ctx, s)
+		if s.StageID == "implement" {
+			dir := filepath.Join(s.Checkout, ".github", "workflows")
+			if os.MkdirAll(dir, 0700) != nil || os.WriteFile(filepath.Join(dir, "pr-title.yml"), []byte("on: pull_request\n"), 0600) != nil {
+				return stageflow.Envelope{Status: "failure"}
+			}
+		}
+		return env
+	})
+	got := f.run(t, "publish_refused")
+	if got.Error != proof.WorkflowRefusal([]string{".github/workflows/pr-title.yml"}) || got.Candidate == "" || got.AttemptsUsed != 1 || got.FinishedAt == nil {
+		t.Fatalf("error %q candidate %q attempts %d", got.Error, got.Candidate, got.AttemptsUsed)
+	}
+	if starts := f.host.Starts(); len(starts) != 1 {
+		t.Fatalf("%d Stageflow runs; review must not start", len(starts))
+	}
+	f.run(t, "publish_refused")
+	if starts := f.host.Starts(); len(starts) != 1 {
+		t.Fatal("a rerun started another Stageflow run")
+	}
+}
+
+func TestRunnerReviewsOtherGitHubFiles(t *testing.T) {
+	f := newFixture(t, 4, func(ctx context.Context, s fakehost.Step) stageflow.Envelope {
+		env := successful(ctx, s)
+		if s.StageID == "implement" {
+			if os.MkdirAll(filepath.Join(s.Checkout, ".github"), 0700) != nil || os.WriteFile(filepath.Join(s.Checkout, ".github", "dependabot.yml"), []byte("version: 2\n"), 0600) != nil {
+				return stageflow.Envelope{Status: "failure"}
+			}
+		}
+		return env
+	})
+	f.run(t, "reviewed")
+}
+
 func TestRunnerResumesAfterLostStartReply(t *testing.T) {
 	f := newFixture(t, 4, successful)
 	f.host.LoseNextStartReply()

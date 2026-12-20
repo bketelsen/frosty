@@ -30,6 +30,7 @@ Docs are split by the question they answer:
 - [0015 — Keep pull requests current by replaying the reviewed change](adr/0015-keep-pull-requests-current-by-replaying-the-reviewed-change.md)
 - [0016 — Label pull requests ready-for-human when every gate has passed](adr/0016-label-pull-requests-ready-for-human-when-every-gate-has-passed.md)
 - [0017 — Deploy main from a verified rolling dev release](adr/0017-deploy-main-from-a-verified-rolling-dev-release.md)
+- [0018 — Leave workflow changes to people](adr/0018-leave-workflow-changes-to-people.md)
 
 ### Org-wide decisions
 

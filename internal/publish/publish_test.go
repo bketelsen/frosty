@@ -321,8 +321,12 @@ func TestPublishRefusesExistingBranchWithOtherTip(t *testing.T) {
 	}
 }
 
+// The runner stops a candidate that touches a workflow before review
+// (ADR-0018), so this one changes an ordinary file and the remote refuses as
+// GitHub would. GitHub's refusal stays the backstop, for example for a
+// receipt saved before that check existed.
 func TestPublishWorkflowRefusal(t *testing.T) {
-	f := setup(t, workflow)
+	f := setup(t, "hello")
 	hook := "#!/bin/sh\necho 'refusing to allow a GitHub App to create or update workflow `.github/workflows/ci.yml` without `workflows` permission' >&2\nexit 1\n"
 	must(t, os.WriteFile(filepath.Join(f.remote, "hooks/pre-receive"), []byte(hook), 0700))
 	if err := f.Publish(t.Context(), f.task.ID); !errors.Is(err, publish.ErrPushRefused) {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"strings"
 	"sync"
 	"time"
 
@@ -268,6 +269,11 @@ func (r *Runner) rounds(ctx context.Context, t *store.Task, p Plan, steps []stor
 		}
 		sha, source = work.Candidate, impl.Checkout
 		t.Candidate, t.Verdict = sha, ""
+		if work.Workflows != "" {
+			// Stop before review spends budget on a change Frosty will not
+			// publish (ADR-0018).
+			return r.finish(ctx, t, "publish_refused", proof.WorkflowRefusal(strings.Split(work.Workflows, "\n")))
+		}
 		extra = map[string]any{"candidate": sha, "implementation_run": impl.RunID, "attempt": work.Attempt}
 		maps.Copy(extra, update)
 		delete(extra, "conflict_paths")
