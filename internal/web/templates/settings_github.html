@@ -25,12 +25,15 @@
     </div>
     <div class="row">
       <div class="main">
-        <div class="title">Installed repositories</div>
         {{if .Repos}}
-        <ul>
-          {{range .Repos}}<li class="repo">{{.FullName}}</li>{{end}}
-        </ul>
+        <details>
+          <summary class="title">Installed repositories <span class="count">{{len .Repos}}</span></summary>
+          <ul>
+            {{range .Repos}}<li class="repo">{{.FullName}}</li>{{end}}
+          </ul>
+        </details>
         {{else}}
+        <div class="title">Installed repositories</div>
         <div class="meta">No installed repositories.</div>
         {{end}}
       </div>

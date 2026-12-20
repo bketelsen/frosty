@@ -19,7 +19,8 @@ type settingsLimit struct {
 	Max   int
 }
 
-func (settingsPage) Title() string { return "Settings" }
+func (settingsPage) Title() string    { return "Settings" }
+func (settingsPage) DocTitle() string { return "Settings" }
 
 var limitLabels = map[string]string{
 	"max_tasks":          "Most tasks at once",

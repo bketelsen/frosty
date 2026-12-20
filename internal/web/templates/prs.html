@@ -60,8 +60,8 @@
   <h1>{{.Repo}}#{{.Number}} · {{scrub .Title}}</h1>
   <p>Private advisory review · {{.Status}} · {{.Verdict}}</p>
   {{template "stop-review" .}}
-  <p>Head <code class="sha">{{.HeadSHA}}</code></p>
-  {{with .MergeBase}}<p>Merge base <code class="sha">{{.}}</code></p>{{end}}
+  <p>Head <code class="sha" title="{{.HeadSHA}}">{{shortSHA .HeadSHA}}</code></p>
+  {{with .MergeBase}}<p>Merge base <code class="sha" title="{{.}}">{{shortSHA .}}</code></p>{{end}}
   {{with .Focus}}<h2>Requested focus</h2><pre>{{scrub .}}</pre>{{end}}
   {{with .Body}}<details><summary>PR description</summary><pre>{{scrub .}}</pre></details>{{end}}
   {{with .Error}}<h2>Failure</h2><p class="review-error">{{scrub .}}</p>{{end}}

@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-20",
+  "scope": "internal/web templates",
+  "correction": "aria-current=\"page\" belongs only on a link whose href is the page being shown; a section link that points elsewhere gets \"true\". Parsed-page tests assert the ARIA value and href, and use full-length SHAs and fingerprints so shortening is exercised.",
+  "evidence": "Review of the a11y-polish candidate on bketelsen/frosty: layout.html gave /settings/github aria-current=page on /settings/passkeys; GitHub settings, question and advisory pages lacked one-h1 and title assertions; the task base fixture was only six characters",
+  "promoted_to": "internal/web/a11y_test.go"
+}

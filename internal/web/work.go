@@ -10,7 +10,8 @@ import (
 
 const activityLimit = 50
 
-func (workPage) Title() string { return "Work" }
+func (workPage) Title() string    { return "Work" }
+func (workPage) DocTitle() string { return "Work" }
 
 func (s *Server) work(w http.ResponseWriter, r *http.Request) {
 	data, err := s.readWork(r.Context())

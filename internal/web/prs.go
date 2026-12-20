@@ -48,7 +48,8 @@ type prsPage struct {
 	Login   string
 }
 
-func (prsPage) Title() string { return "Pull requests" }
+func (prsPage) Title() string    { return "Pull requests" }
+func (prsPage) DocTitle() string { return "Pull requests" }
 
 func (s *Server) prs(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
@@ -185,6 +186,18 @@ type prPage struct {
 }
 
 func (prPage) Title() string { return "Pull request" }
+
+// DocTitle names the pull request, so each tab says what it shows.
+func (p prPage) DocTitle() string {
+	return fmt.Sprintf("%s#%d · %s", p.Repo, p.Number, p.heading())
+}
+
+func (p prRow) heading() string {
+	if p.Task.Title != "" {
+		return redact.Scrub(p.Task.Title)
+	}
+	return p.Name
+}
 
 func (s *Server) tracked(r *http.Request) (store.PR, bool) {
 	n, err := strconv.Atoi(r.PathValue("n"))
@@ -386,6 +399,11 @@ type advisoryPage struct {
 }
 
 func (advisoryPage) Title() string { return "Advisory review" }
+
+func (p advisoryPage) DocTitle() string {
+	return fmt.Sprintf("Advisory review %s#%d · %s", p.Review.Repo, p.Review.Number, redact.Scrub(p.Review.Title))
+}
+
 func (s *Server) advisoryReview(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id < 1 {

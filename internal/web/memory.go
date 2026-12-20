@@ -24,7 +24,8 @@ type memoryPage struct {
 	Plans                         []planRow
 }
 
-func (memoryPage) Title() string { return "Memory" }
+func (memoryPage) Title() string    { return "Memory" }
+func (memoryPage) DocTitle() string { return "Memory" }
 
 type watchRow struct {
 	store.Watch

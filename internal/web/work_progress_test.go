@@ -15,9 +15,15 @@ import (
 	"github.com/bketelsen/frosty/internal/store"
 )
 
+// fullSHA and fullDigest are as long as the real values, so the pages must
+// shorten them.
+const fullSHA = "abc1230000000000000000000000000000000000"
+
+func fullDigest(prefix string) string { return prefix + strings.Repeat("0", 64-len(prefix)) }
+
 func batchFixture(t *testing.T, st *store.Store) store.Batch {
 	t.Helper()
-	b, err := st.CreateBatch(t.Context(), "batch-fingerprint", []store.Task{{Name: "Hello", Title: "feat: greet", Repo: "a/b", Budget: 4, PlanDigest: "plan-fingerprint", PlanJSON: `{"name":"Hello","title":"feat: greet","repo":"a/b","base_branch":"main","base_sha":"abc123","check":"go test ./...","spec":"<script>hello</script>","coder":"a/coder","reviewer":"b/reviewer","budget":4}`}})
+	b, err := st.CreateBatch(t.Context(), fullDigest("batch-fingerprint"), []store.Task{{Name: "Hello", Title: "feat: greet", Repo: "a/b", Budget: 4, PlanDigest: fullDigest("plan-fingerprint"), PlanJSON: `{"name":"Hello","title":"feat: greet","repo":"a/b","base_branch":"main","base_sha":"` + fullSHA + `","check":"go test ./...","spec":"<script>hello</script>","coder":"a/coder","reviewer":"b/reviewer","budget":4}`}})
 	if err != nil {
 		t.Fatal(err)
 	}

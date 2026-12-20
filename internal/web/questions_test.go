@@ -64,6 +64,7 @@ func TestAnswerQuestionNeedsPasskeyAndBoundAnswer(t *testing.T) {
 	begin := func() prompt { return decodePrompt(t, d.post("/passkey/begin", in)) }
 	p := begin()
 	page := get(d, "/questions/1").Body.String()
+	a11yCheckPage(t, page, "Question 1 for task #1", "")
 	if !strings.Contains(get(d, "/").Body.String(), "/questions/1") || strings.Contains(page, "<script>ask") || !strings.Contains(page, "&lt;script&gt;ask") || !strings.Contains(page, p.Summary) || !strings.Contains(page, `data-kind="answer_question"`) {
 		t.Fatal("missing or unsafe prompt")
 	}

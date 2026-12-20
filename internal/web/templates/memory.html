@@ -1,5 +1,6 @@
 {{define "memory"}}
 <main class="body mem" data-init="@get('/live/memory')" aria-label="Memory">
+  <h1>Memory</h1>
   <p id="memory-notice" role="status"></p>
   {{template "memory-panels" .}}
 </main>

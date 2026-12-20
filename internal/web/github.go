@@ -40,7 +40,8 @@ type githubSettingsPage struct {
 	Apps []githubAppView
 }
 
-func (githubSettingsPage) Title() string { return "GitHub settings" }
+func (githubSettingsPage) Title() string    { return "GitHub settings" }
+func (githubSettingsPage) DocTitle() string { return "GitHub settings" }
 
 type githubAppView struct {
 	Name, Account, LinkURL, Login string

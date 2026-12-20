@@ -22,18 +22,18 @@
   {{with .PR}}
   <section id="task-pr" class="panel">
     <h2>{{template "pr-link" .}} {{if and .Draft (eq .State "open")}}Draft{{else}}{{.State}}{{end}} · CI {{.CIState}}</h2>
-    <p>Head <code class="sha">{{.HeadSHA}}</code></p>
+    <p>Head <code class="sha" title="{{.HeadSHA}}">{{shortSHA .HeadSHA}}</code></p>
     {{if and .CISummary (ne .CISummary $.Task.Error)}}<p>{{scrub .CISummary}}</p>{{end}}
     {{template "failing-checks" .}}
   </section>
   {{end}}
   <section id="task-plan" class="panel">
     <h2>Plan</h2>
-    <p class="repo">{{.Task.Name}} · {{.Task.Repo}} · {{.Plan.BaseBranch}} · <code class="sha">{{.Plan.BaseSHA}}</code></p>
+    <p class="repo">{{.Task.Name}} · {{.Task.Repo}} · {{.Plan.BaseBranch}} · <code class="sha" title="{{.Plan.BaseSHA}}">{{shortSHA .Plan.BaseSHA}}</code></p>
     <details id="task-spec" open data-preserve-attr="open"><summary>Specification</summary><pre>{{.Plan.Spec}}</pre></details>
     <h2>Acceptance check</h2><pre>{{.Plan.Check}}</pre>
     <p>Coder <code>{{.Plan.Coder}}</code> · Reviewer <code>{{.Plan.Reviewer}}</code></p>
-    <p>Plan fingerprint <code class="sha">{{.Task.PlanDigest}}</code></p>
+    <p>Plan fingerprint <code class="sha" title="{{.Task.PlanDigest}}">{{shortDigest .Task.PlanDigest}}</code></p>
   </section>
   <section id="task-steps" class="panel">
     <h2>Steps</h2>

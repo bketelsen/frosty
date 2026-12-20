@@ -17,6 +17,10 @@ type questionPage struct {
 
 func (questionPage) Title() string { return "Stage question" }
 
+func (p questionPage) DocTitle() string {
+	return fmt.Sprintf("Question %d for task #%d", p.Question.ID, p.Question.TaskID)
+}
+
 func questionSummary(q store.Question) string {
 	return fmt.Sprintf("Send this answer to %s for task %d, question %d", q.StageID, q.TaskID, q.ID)
 }

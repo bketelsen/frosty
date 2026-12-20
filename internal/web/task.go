@@ -13,6 +13,7 @@ import (
 	"github.com/starfederation/datastar-go/datastar"
 
 	"github.com/bketelsen/frosty/internal/delivery"
+	"github.com/bketelsen/frosty/internal/redact"
 	"github.com/bketelsen/frosty/internal/store"
 	"github.com/bketelsen/frosty/internal/tsauth"
 )
@@ -60,6 +61,14 @@ func (s *Server) readTask(ctx context.Context, id int64) (taskPage, error) {
 }
 
 var errInvalidPlan = errors.New("invalid plan")
+
+func (p taskPage) DocTitle() string {
+	name := p.Task.Title
+	if name == "" {
+		name = p.Task.Name
+	}
+	return fmt.Sprintf("Task #%d · %s", p.Task.ID, redact.Scrub(name))
+}
 
 func (s *Server) task(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
