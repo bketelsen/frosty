@@ -190,7 +190,9 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if scheduler != nil {
 		if client != nil {
 			r := scheduler.Runner
-			scheduler.Publisher = &publish.Publisher{Store: st, GitHub: client, Mirrors: r.Mirrors, Helper: r.Helper, SF: r.SF, DashboardURL: baseURL, Log: log}
+			publisher := &publish.Publisher{UserLogin: cfg.GitHub.UserLogin, Store: st, GitHub: client, Mirrors: r.Mirrors, Helper: r.Helper, SF: r.SF, DashboardURL: baseURL, Log: log}
+			scheduler.Publisher = publisher
+			scheduler.Updater = &delivery.Updater{Runner: r, Publisher: publisher, Mirrors: r.Mirrors, Store: st, Log: log}
 			scheduler.CI = watcher
 		}
 		workers.Go(func() { scheduler.Loop(workerCtx) })
@@ -218,6 +220,7 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	syncRequests := make(installationSync, 1)
 	notices := &noticeHandler{syncRequests: syncRequests, st: st, refresh: collector.Refresh, log: log}
 	notices.ci = watcher
+	notices.scheduler = scheduler
 	noticeListener := webhook.Listener{Path: cfg.Webhook.Socket, Store: st, Handler: notices, Revoke: users.Revoke, Log: log}
 	listenerDone := make(chan error, 1)
 	go func() {
@@ -309,6 +312,7 @@ func newMemoryAPI(st *store.Store, client *github.Client, apiURL string, log *sl
 type installationSync chan struct{}
 
 type noticeHandler struct {
+	scheduler    *delivery.Scheduler
 	ci           *ci.Watcher
 	syncRequests installationSync
 	st           *store.Store
@@ -342,6 +346,11 @@ func (s installationSync) HandleNotice(_ context.Context, n webhook.Notice) {
 
 func (h *noticeHandler) HandleNotice(ctx context.Context, n webhook.Notice) {
 	h.syncRequests.HandleNotice(ctx, n)
+	if n.Event == "push" && h.scheduler != nil {
+		if err := h.scheduler.BasePush(ctx, n.Repo, n.Ref); err != nil && h.log != nil {
+			h.log.Warn("could not schedule base push refresh")
+		}
+	}
 	if n.Event == "pull_request" && n.Number > 0 {
 		if err := h.st.ApplyPRNotice(ctx, n.Repo, n.Number, n.Action, n.HeadSHA, n.Merged); err != nil && h.log != nil {
 			h.log.Error("could not record PR state", "repo", n.Repo, "number", n.Number)

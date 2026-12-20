@@ -28,11 +28,32 @@ var (
 	commitID = regexp.MustCompile(`^[0-9a-f]{40}$`)
 )
 
-func (m *Mirrors) path(repo string) (string, error) {
+// Path returns the worker-owned bare mirror path for repo.
+func (m *Mirrors) Path(repo string) (string, error) {
+	repo = strings.ToLower(repo)
 	if !repoName.MatchString(repo) || strings.HasSuffix(repo, "/.") || strings.HasSuffix(repo, "/..") {
 		return "", errors.New("invalid repository name")
 	}
 	return filepath.Join(m.Dir, repo+".git"), nil
+}
+
+// BranchTip reads a branch from the most recent fetch, never an arbitrary
+// revision expression or a ref outside the mirrored heads.
+func (m *Mirrors) BranchTip(ctx context.Context, repo, branch string) (string, error) {
+	dir, err := m.Path(repo)
+	if err != nil {
+		return "", err
+	}
+	ref := "refs/heads/" + branch
+	if err := git(ctx, dir, "check-ref-format", ref).Run(); err != nil {
+		return "", errors.New("invalid branch name")
+	}
+	out, err := git(ctx, dir, "show-ref", "--verify", "--hash", ref).Output()
+	sha := strings.TrimSpace(string(out))
+	if err != nil || !commitID.MatchString(sha) {
+		return "", errors.New("branch missing from mirror")
+	}
+	return sha, nil
 }
 
 // Serialize ref updates for tasks sharing a mirror, without blocking other repos.
@@ -40,7 +61,7 @@ var fetching sync.Map
 
 func (m *Mirrors) Fetch(ctx context.Context, repo string, shas ...string) error {
 	repo = strings.ToLower(repo)
-	dir, err := m.path(repo)
+	dir, err := m.Path(repo)
 	if err != nil {
 		return err
 	}
@@ -99,7 +120,7 @@ func (m *Mirrors) Fetch(ctx context.Context, repo string, shas ...string) error 
 }
 
 func (m *Mirrors) Bundle(ctx context.Context, repo, sha string) (io.ReadCloser, error) {
-	dir, err := m.path(strings.ToLower(repo))
+	dir, err := m.Path(repo)
 	if err != nil {
 		return nil, err
 	}
@@ -209,7 +230,7 @@ func gitAuth(token string) ([]string, error) {
 }
 
 func (m *Mirrors) ImportBundle(ctx context.Context, repo string, r io.Reader, sha string) error {
-	dir, err := m.path(strings.ToLower(repo))
+	dir, err := m.Path(repo)
 	if err != nil {
 		return err
 	}
@@ -223,6 +244,18 @@ func (m *Mirrors) ImportBundle(ctx context.Context, repo string, r io.Reader, sh
 	if err != nil || len(fields) != 2 || fields[0] != sha {
 		return errors.New("bundle did not supply the reviewed candidate")
 	}
+	return m.PinCandidate(ctx, repo, sha)
+}
+
+// PinCandidate keeps a replay or imported candidate reachable across fetches.
+func (m *Mirrors) PinCandidate(ctx context.Context, repo, sha string) error {
+	dir, err := m.Path(repo)
+	if err != nil {
+		return err
+	}
+	if !commitID.MatchString(sha) {
+		return errors.New("invalid candidate SHA")
+	}
 	kind, err := git(ctx, dir, "cat-file", "-t", sha).Output()
 	if err != nil || strings.TrimSpace(string(kind)) != "commit" {
 		return errors.New("candidate is not a commit")
@@ -231,7 +264,7 @@ func (m *Mirrors) ImportBundle(ctx context.Context, repo string, r io.Reader, sh
 }
 
 func (m *Mirrors) VerifyCandidate(ctx context.Context, repo, base, sha string) error {
-	dir, err := m.path(strings.ToLower(repo))
+	dir, err := m.Path(repo)
 	if err != nil {
 		return err
 	}
@@ -255,13 +288,29 @@ type PushResult struct{ Workflow string }
 var publishBranch = regexp.MustCompile(`^frosty/[0-9a-f]{16}$`)
 var workflowRefusal = regexp.MustCompile("refusing to allow a GitHub App to create or update workflow `(\\.github/workflows/[^`\\r\\n]+)` without `workflows` permission")
 
+var ErrBranchChanged = errors.New("PR branch changed outside Frosty")
+
 func (m *Mirrors) Push(ctx context.Context, repo, sha, branch, token string) (PushResult, error) {
+	return m.push(ctx, repo, "", sha, branch, token)
+}
+
+// UpdateWithLease permits replacement of only the exact reviewed head. A
+// previous successful push whose reply was lost is safe to resume.
+func (m *Mirrors) UpdateWithLease(ctx context.Context, repo, old, next, branch, token string) error {
+	if !commitID.MatchString(old) || old == strings.Repeat("0", 40) {
+		return errors.New("invalid update lease")
+	}
+	_, err := m.push(ctx, repo, old, next, branch, token)
+	return err
+}
+
+func (m *Mirrors) push(ctx context.Context, repo, old, sha, branch, token string) (PushResult, error) {
 	repo = strings.ToLower(repo)
-	dir, err := m.path(repo)
+	dir, err := m.Path(repo)
 	if err != nil {
 		return PushResult{}, err
 	}
-	if !commitID.MatchString(sha) || !publishBranch.MatchString(branch) || token == "" {
+	if !commitID.MatchString(sha) || sha == strings.Repeat("0", 40) || !publishBranch.MatchString(branch) || token == "" {
 		return PushResult{}, errors.New("invalid publish request")
 	}
 	auth, err := gitAuth(token)
@@ -287,11 +336,24 @@ func (m *Mirrors) Push(ctx context.Context, repo, sha, branch, token string) (Pu
 	if err != nil || current == sha {
 		return PushResult{}, err
 	}
-	if current != "" {
+	if current != old {
+		if old != "" {
+			return PushResult{}, ErrBranchChanged
+		}
 		return PushResult{}, errors.New("publish branch already has a different tip")
 	}
 	var stderr diagnostic
-	if _, err := networkGit(ctx, dir, auth, &stderr, "push", "--force-with-lease="+ref+":", remote, sha+":"+ref); err != nil {
+	if _, err := networkGit(ctx, dir, auth, &stderr, "push", "--force-with-lease="+ref+":"+old, remote, sha+":"+ref); err != nil {
+		// The branch can change after our first read. Check again to
+		// distinguish lease loss from transport or permission failures.
+		if old != "" {
+			if after, readErr := tip(); readErr == nil && after != old {
+				if after == sha {
+					return PushResult{}, nil
+				}
+				return PushResult{}, ErrBranchChanged
+			}
+		}
 		// Only the named workflow may cross the credential boundary.
 		if match := workflowRefusal.FindSubmatch(stderr); match != nil {
 			file := string(match[1])
@@ -301,7 +363,13 @@ func (m *Mirrors) Push(ctx context.Context, repo, sha, branch, token string) (Pu
 		}
 		return PushResult{}, errors.New("git push failed")
 	}
-	if current, err = tip(); err != nil || current != sha {
+	if current, err = tip(); err != nil {
+		return PushResult{}, err
+	}
+	if current != sha {
+		if old != "" {
+			return PushResult{}, ErrBranchChanged
+		}
 		return PushResult{}, errors.New("remote branch does not match reviewed candidate")
 	}
 	return PushResult{}, nil

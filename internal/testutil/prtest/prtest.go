@@ -24,6 +24,7 @@ const Head = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 const Moved = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 
 type Fixture struct {
+	OnApprove                                  func()
 	Base, BaseRef, Workflows, Checks, Statuses string
 	Merged                                     bool
 	MoveDuringChecks, MoveOnApprove            bool
@@ -119,6 +120,9 @@ func NewWithStatus(t *testing.T, owner string, linked bool, status string) *Fixt
 			if !user || json.NewDecoder(r.Body).Decode(&body) != nil || body["commit_id"] != Head || body["event"] != "APPROVE" {
 				t.Error("wrong approval")
 			}
+			if f.OnApprove != nil {
+				f.OnApprove()
+			}
 			f.Writes = append(f.Writes, "approve")
 			if f.MoveOnApprove {
 				f.Head = Moved
@@ -165,7 +169,7 @@ func NewWithStatus(t *testing.T, owner string, linked bool, status string) *Fixt
 			fmt.Fprint(w, `{"protection":{"required_status_checks":{"contexts":["ready-check"]}}}`)
 		case root + "/rules/branches/main":
 			fmt.Fprint(w, "[]")
-		case root + "/commits/" + Head + "/check-runs":
+		case root + "/commits/" + Head + "/check-runs", root + "/commits/" + f.Head + "/check-runs":
 			if f.MoveDuringChecks {
 				f.Head = Moved
 			}
@@ -178,11 +182,11 @@ func NewWithStatus(t *testing.T, owner string, linked bool, status string) *Fixt
 				state = "completed"
 			}
 			fmt.Fprintf(w, `{"check_runs":[{"name":"ready-check","status":%q,"conclusion":"success"},{"name":"Frosty review","status":"completed","conclusion":"success"}]}`, state)
-		case root + "/commits/" + Head + "/status":
+		case root + "/commits/" + Head + "/status", root + "/commits/" + f.Head + "/status":
 			fmt.Fprintf(w, `{"statuses":[%s]}`, f.Statuses)
-		case root + "/compare/" + Moved + "..." + Head:
+		case root + "/compare/" + f.Base + "..." + f.Head:
 			fmt.Fprintf(w, `{"status":"diverged","merge_base_commit":{"sha":%q}}`, MergeBase)
-		case root + "/compare/" + MergeBase + "..." + Head:
+		case root + "/compare/" + MergeBase + "..." + f.Head:
 			f.Compared = true
 			json.NewEncoder(w).Encode(map[string]any{"files": []github.PullFile{{Filename: "main.go", Status: "modified", Additions: 1, Deletions: 1, Patch: f.Patch}}})
 		default:

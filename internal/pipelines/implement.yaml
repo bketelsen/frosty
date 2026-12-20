@@ -35,6 +35,17 @@ echo "$candidate"` .BaseSHA | yamlquote }}
       - id: changes
         type: command
         run: {{ printf `git diff --name-status %s HEAD` .BaseSHA | yamlquote }}
+{{template "acceptance" .}}
+      - id: checked
+        type: command
+        run: git diff --exit-code HEAD && git rev-parse HEAD
+    on_verify_fail:
+      mode: repair
+      max_attempts: {{ .MaxAttempts | yamlquote }}
+      retry_safety: idempotent
+      include_failed_checks: true
+
+{{define "acceptance"}}
       - id: acceptance
         type: command
         run: {{ printf `set -e
@@ -48,11 +59,4 @@ cd "$clean"
 bash -c '%s'
 git diff --exit-code HEAD
 test "$(git rev-parse HEAD)" = "$candidate"` (shellEscape .Check) | yamlquote }}
-      - id: checked
-        type: command
-        run: git diff --exit-code HEAD && git rev-parse HEAD
-    on_verify_fail:
-      mode: repair
-      max_attempts: {{ .MaxAttempts | yamlquote }}
-      retry_safety: idempotent
-      include_failed_checks: true
+{{end}}

@@ -47,6 +47,9 @@ func batchSummary(id int64, n int, digest string) string {
 	return fmt.Sprintf("Approve %d %s in batch %d (fingerprint %s)", n, noun, id, digest)
 }
 func (s *Server) prSummary(kind string, p store.PR) string {
+	if kind == "send_back" {
+		return fmt.Sprintf("Send %s#%d at %.7s back to Frosty with these comments", p.Repo, p.Number, p.HeadSHA)
+	}
 	verb := "Approve"
 	if kind == "approve_merge" {
 		verb += " and merge"
@@ -132,8 +135,8 @@ func (s *Server) finishRegistration(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) beginAction(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Kind, Binding string
-		Targets       []string
+		Kind, Binding, Comments string
+		Targets                 []string
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -154,7 +157,7 @@ func (s *Server) beginAction(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-	case "approve_pr", "approve_merge", "approve_batch":
+	case "approve_pr", "approve_merge", "approve_batch", "send_back":
 		if len(in.Targets) != 1 {
 			break
 		}
@@ -163,7 +166,8 @@ func (s *Server) beginAction(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		a.Targets = []string{strconv.FormatInt(id, 10)}
-		if in.Kind == "approve_batch" {
+		switch in.Kind {
+		case "approve_batch":
 			n, err := s.human.BatchPreview(ctx, id, in.Binding)
 			if err != nil {
 				decisionError(w, err)
@@ -171,7 +175,16 @@ func (s *Server) beginAction(w http.ResponseWriter, r *http.Request) {
 			}
 			a.Binding = in.Binding
 			a.Summary = batchSummary(id, n, a.Binding)
-		} else {
+		case "send_back":
+			p, err := s.human.SendBackPreview(ctx, id, in.Binding, in.Comments, approver(r, ""))
+			if err != nil {
+				decisionError(w, err)
+				return
+			}
+			a.Text = in.Comments
+			a.Binding = humanapi.SendBackBinding(p.HeadSHA, a.Text)
+			a.Summary = s.prSummary(in.Kind, p)
+		default:
 			p, err := s.human.PRPreview(ctx, in.Kind, id, in.Binding, approver(r, ""))
 			if err != nil {
 				decisionError(w, err)
@@ -197,7 +210,10 @@ func approver(r *http.Request, credential string) humanapi.Approver {
 	return humanapi.Approver{Login: owner.Login, Node: owner.Node, CredentialID: credential}
 }
 func (s *Server) finishPasskeyAction(w http.ResponseWriter, r *http.Request) {
-	var in finishRequest
+	var in struct {
+		finishRequest
+		Comments json.RawMessage
+	}
 	if !readJSON(w, r, &in) {
 		return
 	}
@@ -228,6 +244,17 @@ func (s *Server) finishPasskeyAction(w http.ResponseWriter, r *http.Request) {
 		err = s.human.ApprovePR(ctx, id, a.Binding, by)
 	case "approve_merge":
 		err = s.human.ApproveAndMerge(ctx, id, a.Binding, by)
+	case "send_back":
+		head, _, _ := strings.Cut(a.Binding, ":")
+		// The browser sends only the assertion. If a client also supplies
+		// comments, reject any mismatch and always use the challenge text.
+		var supplied string
+		if a.Binding != humanapi.SendBackBinding(head, a.Text) ||
+			(in.Comments != nil && (json.Unmarshal(in.Comments, &supplied) != nil || supplied != a.Text)) {
+			err = s.human.RefuseChangedText(ctx, a.Kind, id, a.Binding, by)
+		} else {
+			err = s.human.SendBack(ctx, id, head, a.Text, by)
+		}
 	default:
 		http.Error(w, "Unknown action", 400)
 		return

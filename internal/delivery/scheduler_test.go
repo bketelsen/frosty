@@ -122,3 +122,40 @@ func TestPollKeepsRegistrationAndTimeoutDeadlines(t *testing.T) {
 		}
 	}
 }
+
+type blockingRefresh struct {
+	started, release chan struct{}
+}
+
+func (b blockingRefresh) Refresh(ctx context.Context, id int64) error {
+	close(b.started)
+	select {
+	case <-b.release:
+	case <-ctx.Done():
+	}
+	return nil
+}
+func TestRefreshReservesSlotDuringFetch(t *testing.T) {
+	f := newUpdate(t, 3, successful)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	requireOK(t, f.Store.ApplyPRNotice(ctx, f.pr.Repo, f.pr.Number, "base_changed", f.pr.HeadSHA, false))
+	b := blockingRefresh{make(chan struct{}), make(chan struct{})}
+	s := &Scheduler{Store: f.Store, Runner: f.Runner, Updater: b, Defaults: config.Limits{MaxTasks: 2, MaxTasksPerRepo: 1}}
+	done := make(chan struct{})
+	go func() { defer close(done); s.Loop(ctx) }()
+	defer func() { cancel(); <-done }()
+	select {
+	case <-b.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("missing refresh")
+	}
+	next := queue(t, f.Store, draft(), f.base)
+	requireOK(t, s.schedule(ctx, func(int64, bool) {}))
+	current, err := f.Store.Task(ctx, next.ID)
+	if err != nil || current.Status != "queued" {
+		t.Fatal("lost reservation", current.Status, err)
+	}
+	close(b.release)
+	waitFor(t, func() bool { current, _ := f.Store.Task(ctx, next.ID); return current.Status == "reviewed" })
+}

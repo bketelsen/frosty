@@ -162,3 +162,11 @@ func TestWorkActionsAndCapacity(t *testing.T) {
 		t.Error("missing Stop, Withdraw or Retry for active run")
 	}
 }
+
+func TestNoRetryForExternalPRChanges(t *testing.T) {
+	for _, reason := range []string{store.HeadChanged, store.BranchChanged} {
+		if (workPage{}).CanRetry(store.Task{Status: "error", Error: reason}) {
+			t.Fatal("offered retry after external change", reason)
+		}
+	}
+}

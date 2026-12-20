@@ -497,3 +497,66 @@ func TestMergeDeadlineDuringPoll(t *testing.T) {
 	pollMerge(t, w, f, "approve,ready")
 	checkStatus(t, f, "ci_failed")
 }
+
+func TestSendBackAuthorizationAndEligibility(t *testing.T) {
+	for _, status := range []string{"your_review", "approved", "ci_failed", "merging", "ci"} {
+		t.Run(status, func(t *testing.T) {
+			ctx := t.Context()
+			f := prtest.NewWithStatus(t, "frostyard", false, status)
+			h := actions(f)
+			if err := h.SendBack(ctx, f.PR.TaskID, prtest.Head, "Fix this", Approver{}); err == nil {
+				t.Fatal("missing passkey accepted")
+			}
+			if err := h.SendBack(ctx, f.PR.TaskID, prtest.Head, "  ", brian); err == nil {
+				t.Fatal("blank feedback accepted")
+			}
+			if err := h.SendBack(ctx, f.PR.TaskID, prtest.Moved, "Fix this", brian); !errors.Is(err, ErrHeadMoved) {
+				t.Fatal("wrong head accepted", err)
+			}
+			checkStatus(t, f, status)
+			err := h.SendBack(ctx, f.PR.TaskID, prtest.Head, "Fix this", brian)
+			if status == "merging" || status == "ci" {
+				if err == nil {
+					t.Fatal("ineligible task")
+				}
+				checkStatus(t, f, status)
+			} else if err != nil {
+				t.Fatal(err)
+			} else {
+				checkStatus(t, f, "updating")
+			}
+		})
+	}
+}
+
+func TestUpdateWaitsForInFlightApproval(t *testing.T) {
+	f := prtest.New(t, "frostyard", true)
+	ctx := t.Context()
+	started, release := make(chan struct{}), make(chan struct{})
+	f.OnApprove = func() { close(started); <-release }
+	approved, claimed := make(chan error, 1), make(chan error, 1)
+	go func() { approved <- actions(f).ApprovePR(ctx, f.PR.TaskID, f.PR.HeadSHA, brian) }()
+	select {
+	case <-started:
+	case err := <-approved:
+		t.Fatal("approval did not start", err)
+	}
+	go func() {
+		claimed <- f.BeginUpdate(ctx, f.PR.TaskID, store.Replay{Old: f.PR.HeadSHA, Base: f.Base, Kind: "conflict"})
+	}()
+	select {
+	case err := <-claimed:
+		close(release)
+		<-approved
+		t.Fatal("claimed during approval POST", err)
+	case <-time.After(50 * time.Millisecond):
+		close(release)
+	}
+	if err := <-approved; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-claimed; err != nil {
+		t.Fatal(err)
+	}
+	checkStatus(t, f, "updating")
+}

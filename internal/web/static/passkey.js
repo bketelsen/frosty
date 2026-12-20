@@ -37,6 +37,9 @@ document.addEventListener('click', async event => {
   if (!button) return
   const {kind, target, binding} = button.dataset
   const notice = document.getElementById('action-notice')
+  const comments = kind === 'send_back' ? document.getElementById('comments') : null
+  if (comments && !comments.reportValidity()) return
+  if (comments) comments.readOnly = true
   button.disabled = true
   try {
     let prompt
@@ -47,7 +50,7 @@ document.addEventListener('click', async event => {
       prompt = await post('/settings/passkeys/register/begin', {setup_code: code.value})
       code.value = ''
     } else {
-      prompt = await post('/passkey/begin', {kind, targets: target ? [target] : [], binding})
+      prompt = await post('/passkey/begin', {kind, targets: target ? [target] : [], binding, comments: comments?.value})
       const summary = button.closest('.decision').querySelector('.summary')
       if (summary.textContent !== prompt.summary) throw new Error('Action changed. Reload to review it again.')
       notice.textContent = prompt.summary
@@ -68,6 +71,7 @@ document.addEventListener('click', async event => {
     location.reload()
   } catch (error) {
     notice.textContent = error instanceof DOMException ? 'Passkey request cancelled or unavailable.' : error.message
+    if (comments) comments.readOnly = false
     button.disabled = false
   }
 })

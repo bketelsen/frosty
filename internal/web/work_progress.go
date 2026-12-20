@@ -26,7 +26,7 @@ type workPage struct {
 }
 
 func (workPage) CanRetry(task store.Task) bool {
-	return task.Status == "error" && task.Error != store.HeadChanged
+	return task.Status == "error" && task.Error != store.HeadChanged && task.Error != store.BranchChanged
 }
 
 type runningRow struct {
@@ -103,7 +103,7 @@ func (s *Server) readWork(ctx context.Context) (workPage, error) {
 		switch task.Status {
 		case "needs_scope", "budget_exhausted", "error", "your_review", "ci_failed", "publish_refused", "stale_base":
 			p.Needs = append(p.Needs, task)
-		case "approved", "merging":
+		case "approved", "merging", "updating":
 			row := progress(task)
 			row.Segments = []segment{{task.Status, "now"}}
 			p.Running = append(p.Running, row)

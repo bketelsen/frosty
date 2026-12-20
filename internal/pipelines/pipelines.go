@@ -21,7 +21,7 @@ type Params struct {
 	MaxAttempts                     int
 }
 
-//go:embed implement.yaml review.yaml
+//go:embed implement.yaml review.yaml replay-review.yaml
 var files embed.FS
 
 func shellEscape(s string) string { return strings.ReplaceAll(s, "'", `'\''`) }
@@ -118,9 +118,17 @@ func Review(p Params) (map[string]any, error) {
 	return render("review.yaml", p.Reviewer, p)
 }
 
+func ReplayReview(p Params) (map[string]any, error) {
+	return render("replay-review.yaml", p.Reviewer, p)
+}
+
 var modelID = regexp.MustCompile(`^[^/[:space:]]+/[^[:space:]]+$`)
 
-func Digest(p Params) (string, error) {
+func Digest(p Params) (string, error) { return pipelineDigest(p, false) }
+
+func ReplayDigest(p Params) (string, error) { return pipelineDigest(p, true) }
+
+func pipelineDigest(p Params, replay bool) (string, error) {
 	if !modelID.MatchString(p.Coder) || !modelID.MatchString(p.Reviewer) || strings.EqualFold(p.Coder, p.Reviewer) {
 		return "", errors.New("coder and reviewer must be distinct provider/model IDs")
 	}
@@ -132,5 +140,12 @@ func Digest(p Params) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return digest.Of(map[string]any{"implement": implement, "review": review})
+	defs := map[string]any{"implement": implement, "review": review}
+	if replay {
+		defs["replay"], err = ReplayReview(p)
+		if err != nil {
+			return "", err
+		}
+	}
+	return digest.Of(defs)
 }

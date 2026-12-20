@@ -154,7 +154,9 @@ td { border-bottom: 1px solid var(--line); padding: 8px; vertical-align: top; }
 .summary { font-size: 12.5px; }
 .pull .summary { display: block; margin-bottom: 6px; }
 .panel.decision { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.decision input { padding: 6px; border-radius: 6px; border: 1px solid var(--line); }
+.pull .decision summary { cursor: pointer; color: var(--you); }
+.pull .decision textarea { display: block; width: 100%; margin-bottom: 6px; resize: vertical; font: inherit; }
+.decision textarea, .decision input { padding: 6px; border-radius: 6px; border: 1px solid var(--line); }
 button { cursor: pointer; }
 button:disabled { cursor: wait; opacity: .65; }
 #action-notice { color: var(--bad); }

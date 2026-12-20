@@ -132,10 +132,10 @@ type fileView struct {
 type prPage struct {
 	pageLayout
 	prRow
-	Checks                             []check
-	Files                              []fileView
-	Changed, Truncated, CanAct         bool
-	Login, Approve, Merge, LinkMessage string
+	Checks                                       []check
+	Files                                        []fileView
+	Changed, Truncated, CanAct                   bool
+	Login, Approve, Merge, LinkMessage, SendBack string
 }
 
 func (prPage) Title() string { return "Pull request" }
@@ -163,7 +163,11 @@ func (s *Server) pr(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page := prPage{pageLayout: pageLayout{owner, true, false}, prRow: row, Login: s.login, Changed: r.URL.Query().Has("changed") || row.HeadSHA != p.HeadSHA}
-	page.CanAct = s.keys != nil && row.State == "open" && row.BaseBranch == p.BaseBranch && humanapi.CanApprove(row.Task, p, row.HeadSHA)
+	available := s.keys != nil && row.State == "open" && row.BaseBranch == p.BaseBranch
+	if available && humanapi.CanSendBack(row.Task, p, row.HeadSHA) {
+		page.SendBack = s.prSummary("send_back", row.PR)
+	}
+	page.CanAct = available && humanapi.CanApprove(row.Task, p, row.HeadSHA)
 	if page.CanAct {
 		page.Approve = s.prSummary("approve_pr", row.PR)
 		page.Merge = s.prSummary("approve_merge", row.PR)

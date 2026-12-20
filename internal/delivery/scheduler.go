@@ -3,6 +3,8 @@ package delivery
 import (
 	"context"
 	"log/slog"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -12,7 +14,14 @@ import (
 )
 
 type Scheduler struct {
-	Publisher interface {
+	Updater interface {
+		Refresh(context.Context, int64) error
+	}
+	refreshes  refreshQueue
+	admission  sync.Mutex
+	refreshing map[int64]string
+	released   chan struct{}
+	Publisher  interface {
 		Publish(context.Context, int64) error
 	}
 	CI       *ci.Watcher
@@ -39,6 +48,10 @@ func (s *Scheduler) Loop(ctx context.Context) {
 	defer ticker.Stop()
 	var workers sync.WaitGroup
 	defer workers.Wait()
+	if s.Updater != nil {
+		s.released = make(chan struct{}, 1)
+		workers.Go(func() { s.watchUpdates(ctx) })
+	}
 	if s.CI != nil {
 		workers.Go(func() { s.WatchCI(ctx) })
 	}
@@ -90,6 +103,7 @@ func (s *Scheduler) Loop(ctx context.Context) {
 			return
 		case <-changes:
 		case <-finished:
+		case <-s.released:
 		case <-ticker.C:
 		}
 	}
@@ -125,7 +139,9 @@ func (s *Scheduler) schedule(ctx context.Context, launch func(int64, bool)) erro
 		if err != nil {
 			return err
 		}
-		task, ok, err := s.Store.NextDelivery(ctx, limits.MaxTasks, limits.MaxTasksPerRepo, s.Publisher != nil)
+		s.admission.Lock()
+		task, ok, err := s.Store.NextDeliveryWithRefresh(ctx, limits.MaxTasks, limits.MaxTasksPerRepo, s.Publisher != nil, slices.Collect(maps.Keys(s.refreshing)))
+		s.admission.Unlock()
 		if err != nil || !ok {
 			return err
 		}

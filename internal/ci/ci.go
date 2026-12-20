@@ -227,6 +227,9 @@ func (w *Watcher) checkHead(ctx context.Context, task store.Task, pr store.PR, e
 		if json.Unmarshal([]byte(task.PlanJSON), &plan) != nil || plan.BaseSHA == "" {
 			return decision{}, errors.New("ci: missing approved base")
 		}
+		if task.UpdateBase != "" {
+			plan.BaseSHA = task.UpdateBase
+		}
 		comparison, err := w.GitHub.Compare(ctx, tok, pr.Repo, plan.BaseSHA, pr.BaseBranch)
 		if err != nil {
 			return decision{}, err

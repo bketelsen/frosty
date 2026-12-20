@@ -35,16 +35,26 @@
       {{else}}<p>No changed files.</p>{{end}}
     </div>
   </div>
-  {{if .CanAct}}
+  {{if or .CanAct .SendBack}}
   <div class="actionbar">
     <div class="why">Actions apply only to head <code class="sha">{{printf "%.7s" .HeadSHA}}</code>.
       {{if .LinkMessage}}<p><a href="/settings/github">{{.LinkMessage}}</a></p>{{end}}
       <div id="action-notice" role="status"></div>
     </div>
+    {{if .SendBack}}
+    <details class="decision">
+      <summary>Send back to Frosty</summary>
+      <label class="summary" for="comments">{{.SendBack}}</label>
+      <textarea id="comments" name="comments" rows="3" required></textarea>
+      <button type="button" class="btn you" data-kind="send_back" data-target="{{.TaskID}}" data-binding="{{.HeadSHA}}">Send back 🔑</button>
+    </details>
+    {{end}}
+    {{if .CanAct}}
     <div class="decision"><span class="summary">{{.Approve}}</span>
       <button id="approve" class="btn you" data-kind="approve_pr" data-target="{{.TaskID}}" data-binding="{{.HeadSHA}}">Approve as {{.Login}} 🔑</button></div>
     <div class="decision"><span class="summary">{{.Merge}}</span>
       <button id="merge" class="btn you" data-kind="approve_merge" data-target="{{.TaskID}}" data-binding="{{.HeadSHA}}">Approve and merge 🔑</button></div>
+    {{end}}
   </div>
   {{else}}<p class="row">Task status · {{.Task.Status}}</p>{{end}}
 </main>

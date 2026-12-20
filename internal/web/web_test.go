@@ -77,11 +77,16 @@ func TestWorkPageEscapesEventText(t *testing.T) {
 
 func openStream(t *testing.T, h http.Handler) (*bufio.Reader, context.CancelFunc) {
 	t.Helper()
+	return openStreamAt(t, h, "/live/work")
+}
+
+func openStreamAt(t *testing.T, h http.Handler, path string) (*bufio.Reader, context.CancelFunc) {
+	t.Helper()
 	srv := httptest.NewServer(identified(h))
 	t.Cleanup(srv.Close)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	t.Cleanup(cancel)
-	req, err := http.NewRequestWithContext(ctx, "GET", srv.URL+"/live/work", nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", srv.URL+path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

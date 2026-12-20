@@ -17,6 +17,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/bketelsen/frosty/internal/delivery/proof"
 	"github.com/bketelsen/frosty/internal/digest"
 	"github.com/bketelsen/frosty/internal/gitops"
 	"github.com/bketelsen/frosty/internal/stageflow"
@@ -61,6 +62,10 @@ func successful(ctx context.Context, s fakehost.Step) stageflow.Envelope {
 
 func newFixture(t *testing.T, budget int, script fakehost.Script) *fixture {
 	t.Helper()
+	return fixtureWithCheck(t, budget, script, draft().Check)
+}
+func fixtureWithCheck(t *testing.T, budget int, script fakehost.Script, check string) *fixture {
+	t.Helper()
 	ctx := t.Context()
 	dir := t.TempDir()
 	root := t.TempDir()
@@ -81,6 +86,7 @@ func newFixture(t *testing.T, budget int, script fakehost.Script) *fixture {
 	r := &Runner{Store: st, SF: sf, ProjectRoot: root, Helper: gitops.NewLocalHelper(root), Mirrors: &gitops.Mirrors{Dir: t.TempDir()}}
 	d := draft()
 	d.Budget = budget
+	d.Check = check
 	task := queue(t, st, d, base)
 	return &fixture{Runner: r, host: h, task: task, base: base, remote: dir, url: url}
 }
@@ -245,7 +251,7 @@ func TestRunnerResumesPersistedStartingStep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req, err := request(plan, f.task.PlanDigest, f.ProjectRoot, step, f.base, 4, nil)
+	req, err := proof.Request(plan, f.task.PlanDigest, f.ProjectRoot, step, f.base, 4, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -386,7 +392,7 @@ func TestRunnerTransportBackoffDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()
 		calls := 0
-		_, err := retry(t.Context(), func() (int, error) { calls++; return 0, errors.New("transport") })
+		_, err := stageflow.Retry(t.Context(), func() (int, error) { calls++; return 0, errors.New("transport") })
 		if err == nil || time.Since(start) != 10*time.Minute || calls < 3 || calls > 40 {
 			t.Fatal(err, time.Since(start), calls)
 		}
@@ -601,7 +607,7 @@ func TestRunnerCapacityBackoff(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				last := time.Now()
 				n := 0
-				_, err := retry(t.Context(), func() (int, error) {
+				_, err := stageflow.Retry(t.Context(), func() (int, error) {
 					if n > 0 && time.Since(last) != min(5*time.Second<<(n-1), time.Minute) {
 						t.Fatalf("delay %d: %v", n, time.Since(last))
 					}

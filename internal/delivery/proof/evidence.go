@@ -1,4 +1,4 @@
-package delivery
+package proof
 
 import (
 	"bytes"
@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 
 	"go.yaml.in/yaml/v3"
 
@@ -19,7 +20,7 @@ import (
 	"github.com/bketelsen/frosty/internal/store"
 )
 
-func request(p Plan, approval, root string, step store.Step, sha string, remaining int, extra map[string]any) (stageflow.StartRequest, error) {
+func Request(p Plan, approval, root string, step store.Step, sha string, remaining int, extra map[string]any) (stageflow.StartRequest, error) {
 	var req stageflow.StartRequest
 	body, err := digest.Canonical(p)
 	if err != nil {
@@ -36,10 +37,14 @@ func request(p Plan, approval, root string, step store.Step, sha string, remaini
 	req = stageflow.StartRequest{ProjectRoot: root, Checkout: step.Checkout, GitSHA: sha, Task: stageflow.Task{ID: step.StageflowTaskID, Input: input}}
 	if step.Name == "implement" {
 		req.Task.Goal = "Implement the approved specification."
-		req.Pipeline, err = pipelines.Implement(p.params(remaining))
+		req.Pipeline, err = pipelines.Implement(p.Params(remaining))
 	} else {
 		req.Task.Goal = "Review the candidate against the approved spec."
-		req.Pipeline, err = pipelines.Review(p.params(remaining))
+		if step.Name == "replay_review" {
+			req.Pipeline, err = pipelines.ReplayReview(p.Params(remaining))
+		} else {
+			req.Pipeline, err = pipelines.Review(p.Params(remaining))
+		}
 	}
 	return req, err
 }
@@ -83,7 +88,7 @@ func candidate(a stageflow.Attempt) (string, error) {
 
 // Stored in Step.Outcome before advancing the task. Replaying these receipts
 // after a restart doesn't depend on the Host retaining old artifacts.
-type receipt struct {
+type Receipt struct {
 	Approval       string `json:"approval,omitempty"`
 	Checked        string `json:"checked,omitempty"`
 	Reviewed       string `json:"reviewed,omitempty"`
@@ -101,8 +106,8 @@ type receipt struct {
 
 // verifiedReceipt is shared by the runner and the pre-push recheck. It only
 // needs the run projection and verification, never an expiring artifact.
-func verifiedReceipt(step store.Step, req stageflow.StartRequest, remaining int, run stageflow.Run, v stageflow.Verification) (receipt, error) {
-	var out receipt
+func verifiedReceipt(step store.Step, req stageflow.StartRequest, remaining int, run stageflow.Run, v stageflow.Verification) (Receipt, error) {
+	var out Receipt
 	if err := verifyManifest(run, step.RunID, req); err != nil {
 		return out, err
 	}
@@ -111,6 +116,17 @@ func verifiedReceipt(step store.Step, req stageflow.StartRequest, remaining int,
 		return out, errors.New("missing Stageflow verification attempts")
 	}
 	out.Attempt = a.Attempt
+	if step.Name == "replay_review" {
+		decision, err := ReplayDecision(a, req.GitSHA, run.Status)
+		if err != nil {
+			return out, err
+		}
+		if run.Status == "failed" {
+			decision.Approval, _ = req.Task.Input["approval"].(string)
+			return decision, nil
+		}
+		out.Acceptance = decision.Acceptance
+	}
 	if step.Name == "implement" {
 		if step.Attempts > remaining {
 			return out, errors.New("implementation attempts exceed the approved budget")
@@ -124,7 +140,7 @@ func verifiedReceipt(step store.Step, req stageflow.StartRequest, remaining int,
 			return out, nil // Retain failed acceptance and account for every repair.
 		}
 	}
-	if run.Status != "succeeded" || a.Outcome != "passed" || len(run.Stages) != 1 || run.Stages[0].ID != step.Name || run.Stages[0].Envelope == nil || run.Stages[0].Envelope.Status != "success" {
+	if run.Status != "succeeded" || a.Outcome != "passed" || len(run.Stages) != 1 || run.Stages[0].ID != StageID(step.Name) || run.Stages[0].Envelope == nil || run.Stages[0].Envelope.Status != "success" {
 		return out, errors.New("Stageflow run, verification or envelope did not succeed")
 	}
 	env := run.Stages[0].Envelope
@@ -150,12 +166,14 @@ func verifiedReceipt(step store.Step, req stageflow.StartRequest, remaining int,
 	return out, nil
 }
 
-func (r *Runner) evidence(ctx context.Context, step store.Step, req stageflow.StartRequest, remaining int, run stageflow.Run, v stageflow.Verification) (receipt, error) {
+func Evidence(ctx context.Context, sf *stageflow.Client, step store.Step, req stageflow.StartRequest, remaining int, run stageflow.Run, v stageflow.Verification) (Receipt, error) {
 	out, err := verifiedReceipt(step, req, remaining, run, v)
 	if err != nil || run.Status != "succeeded" {
 		return out, err
 	}
-	env, err := retry(ctx, func() (stageflow.Envelope, error) { return r.SF.Envelope(ctx, step.RunID, step.Name, out.Attempt) })
+	env, err := stageflow.Retry(ctx, func() (stageflow.Envelope, error) {
+		return sf.Envelope(ctx, step.RunID, StageID(step.Name), out.Attempt)
+	})
 	if err != nil {
 		return out, err
 	}
@@ -167,11 +185,53 @@ func (r *Runner) evidence(ctx context.Context, step store.Step, req stageflow.St
 	}
 	path := fmt.Sprintf("stages/review/attempts/%d/artifacts/pr-summary.md", out.Attempt)
 	if slices.Contains(env.Artifacts, path) {
-		summary, err := retry(ctx, func() (string, error) { return r.SF.Artifact(ctx, step.RunID, path) })
+		summary, err := stageflow.Retry(ctx, func() (string, error) { return sf.Artifact(ctx, step.RunID, path) })
 		if err != nil {
 			return out, err
 		}
 		out.PRSummary = redact.Scrub(summary)
 	}
 	return out, nil
+}
+
+func StageID(name string) string {
+	if name == "replay_review" {
+		return "review"
+	}
+	return name
+}
+
+// A failed clean check leaves no stored envelope. Only recover feedback,
+// never an approval, from the decision check in that same attempt.
+func ReplayDecision(a stageflow.Attempt, sha, status string) (Receipt, error) {
+	var out Receipt
+	reviewed, ok := a.PassedStdout("reviewed")
+	if !ok || reviewed != sha {
+		return out, errors.New("replay review does not match candidate")
+	}
+	out.Reviewed, out.Attempt, out.RunStatus, out.Verification = reviewed, a.Attempt, status, a.Outcome
+	for _, c := range a.Checks {
+		if c.ID != "acceptance" {
+			continue
+		}
+		out.Acceptance = c.Status
+		if status == "succeeded" && c.Status == "passed" {
+			return out, nil
+		}
+		if status != "failed" || c.Status != "failed" || a.Outcome != "failed" {
+			break
+		}
+		raw, passed := a.PassedStdout("decision")
+		var env stageflow.Envelope
+		if !passed || json.Unmarshal([]byte(raw), &env) != nil || env.Status != "success" {
+			break
+		}
+		out.Verdict = "changes_requested"
+		if env.Payload["verdict"] == "needs_scope" {
+			out.Verdict = "needs_scope"
+		}
+		out.Summary = redact.Scrub(strings.Join([]string{env.Summary, "Clean acceptance failed.", c.Stderr, c.Stdout}, "\n"))
+		return out, nil
+	}
+	return out, errors.New("invalid replay acceptance evidence")
 }

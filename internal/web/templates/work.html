@@ -74,7 +74,7 @@
       </div>
       <div class="steps">{{range .Segments}}<div class="step {{.State}}"><i></i>{{.Label}}</div>{{end}}</div>
       <a class="btn" href="/tasks/{{.ID}}">Details</a>
-      {{if eq .Status "running"}}<button class="btn danger" data-on:click="@post('/work/{{.ID}}/stop')">Stop</button>{{end}}
+      {{if or (eq .Status "running") (eq .Status "updating")}}<button class="btn danger" data-on:click="@post('/work/{{.ID}}/stop')">Stop</button>{{end}}
     </div>
     {{else}}<div class="row empty">Nothing running.</div>{{end}}
   </section>

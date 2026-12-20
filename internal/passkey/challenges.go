@@ -14,6 +14,8 @@ type Action struct {
 	Kind             string
 	Targets          []string
 	Binding, Summary string
+	// Text stays in the pending challenge. Only its digest goes in Binding.
+	Text string
 }
 type challenge struct {
 	session      webauthn.SessionData

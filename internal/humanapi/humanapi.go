@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/bketelsen/frosty/internal/delivery"
@@ -20,7 +19,6 @@ type API struct {
 	gh    *github.Client
 	users *github.UserTokens
 	login string
-	prMu  sync.Mutex
 }
 
 type Approver struct{ Login, Node, CredentialID string }
@@ -142,7 +140,7 @@ type pull struct {
 // PRPreview never authorizes an action. Audit a refused begin even though no
 // passkey assertion will be submitted for it.
 func (h *API) PRPreview(ctx context.Context, kind string, id int64, head string, by Approver) (store.PR, error) {
-	p, err := h.readPR(ctx, id, head)
+	p, err := h.readPR(ctx, id, head, CanApprove)
 	if err != nil {
 		return store.PR{}, h.audit(ctx, kind, id, head, by, func(row int64) error { return err })
 	}
@@ -153,7 +151,7 @@ func CanApprove(task store.Task, pr store.PR, head string) bool {
 	return (task.Status == "your_review" || task.Status == "approved") && task.ID == pr.TaskID && task.Repo == pr.Repo && pr.State == "open" && pr.CIState == "passed" && head != "" && pr.HeadSHA == head
 }
 
-func (h *API) readPR(ctx context.Context, id int64, head string) (pull, error) {
+func (h *API) readPR(ctx context.Context, id int64, head string, allowed func(store.Task, store.PR, string) bool) (pull, error) {
 	var p pull
 	pr, ok, err := h.st.PRByTask(ctx, id)
 	if err != nil {
@@ -169,10 +167,10 @@ func (h *API) readPR(ctx context.Context, id int64, head string) (pull, error) {
 		return p, ErrHeadMoved
 	}
 	task, err := h.st.Task(ctx, id)
-	if err != nil || !CanApprove(task, pr, head) {
+	if err != nil || !allowed(task, pr, head) {
 		return p, refusal("PR unavailable for review")
 	}
-	if h.gh == nil || h.users == nil {
+	if h.gh == nil {
 		return p, errGitHub
 	}
 	p.PR = pr
@@ -209,6 +207,9 @@ func (h *API) refresh(ctx context.Context, p *pull) error {
 }
 
 func (h *API) userToken(ctx context.Context, repo string) (github.Token, error) {
+	if h.users == nil {
+		return github.Token{}, errGitHub
+	}
 	app, _, err := h.gh.InstallationForRepo(ctx, repo)
 	if err != nil {
 		return github.Token{}, errGitHub
@@ -250,9 +251,9 @@ func (h *API) actPR(ctx context.Context, id int64, head string, merge bool, appr
 			result = movedAfterPost(posted)
 		}
 	}()
-	h.prMu.Lock()
-	defer h.prMu.Unlock()
-	p, err := h.readPR(ctx, id, head)
+	unlock := h.st.LockPRDecision()
+	defer unlock()
+	p, err := h.readPR(ctx, id, head, CanApprove)
 	if err != nil {
 		return err
 	}
