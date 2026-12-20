@@ -298,11 +298,18 @@ func TestStreamableHTTPSessionTimeout(t *testing.T) {
 	})
 }
 
+func TestSaveDraftRequiresTitle(t *testing.T) {
+	c := connect(t)
+	call(t, c, "save_target", map[string]any{"repo": "a/b", "check": "true", "coder": "a/b", "reviewer": "b/c"}, false)
+	call(t, c, "save_draft", map[string]any{"name": "x", "repo": "a/b", "spec": "say hi"}, true)
+	call(t, c, "save_draft", map[string]any{"name": "x", "repo": "a/b", "spec": "say hi", "title": "say hi"}, true)
+}
+
 func TestMCPHasNoApproveTool(t *testing.T) {
 	c := connect(t)
 	call(t, c, "save_target", map[string]any{"repo": "a/b", "check": "true", "coder": "a/b", "reviewer": "b/c"}, false)
-	call(t, c, "save_draft", map[string]any{"name": "x", "repo": "a/b", "base_branch": "main", "spec": "say hi", "coder": "a/b", "reviewer": "b/c", "check": "true"}, false)
-	if !strings.Contains(call(t, c, "list_drafts", nil, false), `"name":"x"`) {
+	call(t, c, "save_draft", map[string]any{"name": "x", "title": "feat: say hi", "repo": "a/b", "base_branch": "main", "spec": "say hi", "coder": "a/b", "reviewer": "b/c", "check": "true"}, false)
+	if drafts := call(t, c, "list_drafts", nil, false); !strings.Contains(drafts, `"name":"x"`) || !strings.Contains(drafts, `"title":"feat: say hi"`) {
 		t.Fatal("missing draft")
 	}
 	forbidden := func(name string) bool {
@@ -328,7 +335,7 @@ func TestMCPHasNoApproveTool(t *testing.T) {
 func TestDeliveryWithoutStageflow(t *testing.T) {
 	c := connect(t)
 	call(t, c, "save_target", map[string]any{"repo": "a/b", "check": "true", "coder": "a/b", "reviewer": "b/c"}, false)
-	call(t, c, "save_draft", map[string]any{"name": "x", "repo": "a/b", "base_branch": "main", "spec": "say hi", "coder": "a/b", "reviewer": "b/c", "check": "true"}, false)
+	call(t, c, "save_draft", map[string]any{"name": "x", "title": "feat: say hi", "repo": "a/b", "base_branch": "main", "spec": "say hi", "coder": "a/b", "reviewer": "b/c", "check": "true"}, false)
 	preview := call(t, c, "submit_batch", map[string]any{"names": []string{"x"}}, false)
 	if !strings.Contains(preview, "/batches/1") || !strings.Contains(preview, strings.Repeat("a", 40)) {
 		t.Fatal("missing receipt")

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -42,6 +43,10 @@ func TestPublicationRechecksEveryCorrectionRound(t *testing.T) {
 		}
 	}
 	check(true)
+	original := steps[0].Outcome
+	steps[0].Outcome = strings.Replace(original, "snow[bot]", "other[bot]", 1)
+	check(false)
+	steps[0].Outcome = original
 	// A pre-migration approval is valid only while the full run can be verified.
 	for i, s := range steps {
 		if s.Name == "acceptance" {
@@ -51,7 +56,7 @@ func TestPublicationRechecksEveryCorrectionRound(t *testing.T) {
 		if err = json.Unmarshal([]byte(s.Outcome), &v); err != nil {
 			t.Fatal(err)
 		}
-		legacy := proof.Receipt{Attempt: v.Attempt, Candidate: v.Candidate, Summary: v.Summary, Verdict: v.Verdict, PRSummary: v.PRSummary, Acceptance: v.Acceptance}
+		legacy := proof.Receipt{GitIdentity: v.GitIdentity, Attempt: v.Attempt, Candidate: v.Candidate, Summary: v.Summary, Verdict: v.Verdict, PRSummary: v.PRSummary, Acceptance: v.Acceptance}
 		b, err := json.Marshal(legacy)
 		if err != nil {
 			t.Fatal(err)

@@ -13,10 +13,16 @@ type StartRequest struct {
 	Task        Task           `json:"task"`
 }
 
+type GitIdentity struct {
+	Name  string `json:"name"`
+	Email string `json:"email"`
+}
+
 type Task struct {
-	ID    string         `json:"id"`
-	Goal  string         `json:"goal"`
-	Input map[string]any `json:"input,omitempty" yaml:"input,omitempty"`
+	ID          string         `json:"id"`
+	Goal        string         `json:"goal"`
+	GitIdentity *GitIdentity   `json:"git_identity,omitempty" yaml:"git_identity,omitempty"`
+	Input       map[string]any `json:"input,omitempty" yaml:"input,omitempty"`
 }
 
 type StartResult struct {

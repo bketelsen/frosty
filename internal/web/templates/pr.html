@@ -4,7 +4,8 @@
   <header class="pr-head">
     <div class="main">
       <div class="repo">{{.Repo}} · <a href="{{.URL}}">#{{.Number}} on GitHub ↗</a> · {{if and .Draft (eq .State "open")}}Draft{{else}}{{.State}}{{end}}</div>
-      <h2>{{.Name}}</h2>
+      <h2>{{or .Task.Title .Name}}</h2>
+      {{if .Task.Title}}<div class="repo">{{.Task.Name}}</div>{{end}}
       <div>Base <code class="sha">{{.BaseBranch}} @ {{.BaseSHA}}</code><br>Head <code class="sha">{{.HeadSHA}}</code></div>
     </div>
     <span class="badge b-ice">{{.BaseStatus}}</span>

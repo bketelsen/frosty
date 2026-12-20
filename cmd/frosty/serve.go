@@ -272,7 +272,9 @@ func newScheduler(cfg *config.Config, st *store.Store, client *github.Client, lo
 		return nil, err
 	}
 	mirrors := &gitops.Mirrors{Dir: filepath.Join(cfg.DataDir, "mirrors"), WebURL: cfg.GitHub.WebURL}
+	runner := &delivery.Runner{Store: st, SF: host, Mirrors: mirrors, Helper: gitops.NewSudoHelper(binary, sf.StageAccount, sf.ProjectRoot), ProjectRoot: sf.ProjectRoot, Log: log}
 	if client != nil {
+		runner.BotIdentity = client.BotIdentity
 		mirrors.Tokens = func(ctx context.Context, repo string) (string, error) {
 			token, err := client.RepoToken(ctx, repo, github.ReadPermissions)
 			if errors.Is(err, github.ErrNotInstalled) {
@@ -284,7 +286,6 @@ func newScheduler(cfg *config.Config, st *store.Store, client *github.Client, lo
 			return token.Value, nil
 		}
 	}
-	runner := &delivery.Runner{Store: st, SF: host, Mirrors: mirrors, Helper: gitops.NewSudoHelper(binary, sf.StageAccount, sf.ProjectRoot), ProjectRoot: sf.ProjectRoot, Log: log}
 	return &delivery.Scheduler{Store: st, Runner: runner, Defaults: cfg.Limits, Log: log}, nil
 }
 

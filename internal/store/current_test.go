@@ -29,6 +29,7 @@ func TestCurrentMigrationPreservesAuthorizedMerge(t *testing.T) {
 		}
 	}
 	if _, err = db.Exec(`INSERT INTO batches VALUES(1,'digest','approved','','','');
+ INSERT INTO drafts VALUES('legacy','a/b','main','spec','true','a/c','b/r',4,'','');
  INSERT INTO tasks(id,batch_id,position,name,repo,plan_json,plan_digest,status,budget,created_at,updated_at,candidate)
  VALUES(1,1,1,'title','a/b','{}','digest','merging',4,'','','head');
  INSERT INTO pull_requests VALUES(1,'a/b',42,'url','branch','head','main','open',0,'pending','','[]','','');
@@ -37,6 +38,14 @@ func TestCurrentMigrationPreservesAuthorizedMerge(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := openStore(t, path)
+	drafts, err := s.Drafts(ctx)
+	if err != nil || len(drafts) != 1 || drafts[0].Name != "legacy" || drafts[0].Title != "" {
+		t.Fatal(drafts, err)
+	}
+	task, err := s.Task(ctx, 1)
+	if err != nil || task.Title != "" || task.Name != "title" {
+		t.Fatal(task, err)
+	}
 	if err := s.BeginUpdate(ctx, 1, Replay{Kind: "already_included", Old: "head", Base: "base"}); !errors.Is(err, ErrNotFound) {
 		t.Fatal(err)
 	}

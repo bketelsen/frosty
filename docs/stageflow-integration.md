@@ -306,7 +306,9 @@ Save only the intended PR images as PNG files with simple names in $STAGEFLOW_ST
 From that folder run sha256sum *.png > ../pr-screenshots.sha256 and declare pr-screenshots.sha256 in envelope.artifacts.
 Do not commit generated evidence. The publisher uploads those images and writes the GitHub links.
 ```
-Verify commands, verbatim (`${base}` is interpolated):
+Frosty supplies the installed GitHub App bot’s name and noreply email in `task.git_identity` on every run. Stageflow sets both the Git author and committer from that identity.
+
+In these verify commands, `<BASE_SHA>` is the approved base and `<TITLE>` is the shell-quoted Conventional Commits title. For tasks created before titles were required, the message is `Frosty delivery candidate`.
 ```bash
 # candidate
 set -e
@@ -316,7 +318,7 @@ if [[ "$tree" == "$(git rev-parse <BASE_SHA>^{tree})" ]]; then
   echo "No changes from approved base" >&2
   exit 1
 fi
-candidate=$(git -c user.name=Frosty -c user.email=frosty@localhost commit-tree "$tree" -p <BASE_SHA> -m 'Frosty delivery candidate')
+candidate=$(git commit-tree "$tree" -p <BASE_SHA> -m <TITLE>)
 git checkout --quiet --detach "$candidate"
 echo "$candidate"
 # changes
@@ -495,7 +497,7 @@ Notes:
 - Result: `{approval, directory, rounds:[{implementation, review, attempts, candidate, verdict, feedback, publication_review?}], verdict, reviewed_commit?, checkout?}`.
 
 **Candidate**
-- The candidate is created by the `candidate` command check, inside the stage: `commit-tree` with parent = the approved base, using Frosty identity. Its 40-hex id is read from that check's stdout (M:delivery.mjs:80-89, 202-207).
+- The candidate is created by the `candidate` command check, inside the stage: `commit-tree` with parent = the approved base, using the installed GitHub App bot identity. Its 40-hex id is read from that check's stdout (M:delivery.mjs:80-89, 202-207).
 - The commit object exists only in the checkout dir on disk. The handoff bundle is `git bundle create handoff/candidate.bundle HEAD ^<plan.base>`, run in the **review** checkout (`result.checkout = review.checkout`) (M:delivery.mjs:255, 305-312). It is not taken from an artifact or from Stageflow.
 
 **Budget**
@@ -510,14 +512,14 @@ Notes:
    - `base === tip` → `{replay:"current"}`
    - `git merge-tree --write-tree --merge-base=<base> --name-only --no-messages -z <tip> <candidate>` exit 1 with stdout → `{replay:"conflict", paths}`
    - merged tree == tip tree → `{replay:"already_included"}`
-   - otherwise → `commit-tree <tree> -p <tip> -m "Replay Frosty candidate <c>"`, with author and committer `Frosty <frosty@localhost>` and both dates = the candidate's `%cI`. The SHA is stable across retries. Result: `{replay:"needs_verification", replayed_commit[, bundle]}`.
+   - otherwise → `commit-tree <tree> -p <tip> -m <message>`, with the reviewed commit’s full message and its author as both author and committer. Both dates come from the reviewed commit’s `%cI`. The SHA is stable across retries. Result: `{replay:"needs_verification", replayed_commit[, bundle]}`.
 6. When `replayed_commit` is set: build replayPlan, then launch the `replay-review` run from the temp bare repo with input `{...plan, approval, candidate: replayed}`, then `replayDecision`.
 7. If `changes_requested` and `remaining_corrections > 0`: run `reviewedRun` from the replayed commit with feedback.
 8. For update-pr: `writeHandoff(plan, result, {original: handoff, replay_review})`.
 
 **publish update-with-lease** (M:publish.mjs:182-303)
 - Branch `refs/heads/frosty/<branchApproval>`. `branchApproval` is the original draft approval, even for updates (M:publish.mjs:59, 75, 186).
-- **Create**: `git push --force-with-lease=<ref>: <remote> <candidate>:<ref>`. The empty lease means create-only. Then verify `ls-remote` tip == candidate and open the draft PR (`draft=true`, title `Frosty: <key>`) (M:publish.mjs:290-302).
+- **Create**: `git push --force-with-lease=<ref>: <remote> <candidate>:<ref>`. The empty lease means create-only. Then verify `ls-remote` tip == candidate and open the draft PR (`draft=true`, the approved title, or `Frosty: <name>` for legacy tasks) (M:publish.mjs:290-302).
 - **Update**:
   1. Remote tip must be `original_candidate` (or already `candidate`).
   2. Run `checkBase` (target branch must still contain `plan.base`).

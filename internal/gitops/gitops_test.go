@@ -251,7 +251,7 @@ func TestPipelineCommandsInCheckout(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		result, err := c.StartRun(ctx, stageflow.StartRequest{ProjectRoot: root, Checkout: checkout, GitSHA: sha, Pipeline: pipe, Task: stageflow.Task{ID: "frosty-1-" + stage + "-1", Goal: stage}})
+		result, err := c.StartRun(ctx, stageflow.StartRequest{ProjectRoot: root, Checkout: checkout, GitSHA: sha, Pipeline: pipe, Task: stageflow.Task{ID: "frosty-1-" + stage + "-1", Goal: stage, GitIdentity: &stageflow.GitIdentity{Name: "test[bot]", Email: "1+test[bot]@users.noreply.github.com"}}})
 		if err != nil {
 			t.Fatal(err)
 		}

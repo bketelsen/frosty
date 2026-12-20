@@ -17,9 +17,9 @@ import (
 )
 
 type Params struct {
-	Coder, Reviewer, Check, BaseSHA string
-	MaxAttempts                     int
-	UpdatePR                        bool
+	Coder, Reviewer, Check, BaseSHA, Title string
+	MaxAttempts                            int
+	UpdatePR                               bool
 }
 
 //go:embed implement.yaml review.yaml replay-review.yaml pr-review.yaml
@@ -27,9 +27,12 @@ var files embed.FS
 
 func shellEscape(s string) string { return strings.ReplaceAll(s, "'", `'\''`) }
 
+func shellquote(s string) string { return "'" + shellEscape(s) + "'" }
+
 var templates = template.Must(template.New("pipelines").Funcs(template.FuncMap{
 	"yamlquote":   yamlquote,
 	"shellEscape": shellEscape,
+	"shellquote":  shellquote,
 }).ParseFS(files, "*.yaml"))
 
 // JSON scalars are YAML scalars. Quote whole commands after shell escaping
@@ -88,9 +91,9 @@ func validateImplementation(stage map[string]any, p Params) error {
 	}
 	candidate := command(0, "candidate")
 	if !strings.Contains(candidate, "git rev-parse "+p.BaseSHA+"^{tree}") ||
-		!strings.Contains(candidate, "commit-tree \"$tree\" -p "+p.BaseSHA+" -m ") ||
+		!strings.Contains(candidate, "\ncandidate=$(git commit-tree \"$tree\" -p "+p.BaseSHA+" -m "+shellquote(p.Title)+")\n") ||
 		command(1, "changes") != "git diff --name-status "+p.BaseSHA+" HEAD" {
-		return errors.New("base SHA changed during pipeline rendering")
+		return errors.New("base SHA or title changed during pipeline rendering")
 	}
 	_, tail, ok := strings.Cut(command(2, "acceptance"), "\ncd \"$clean\"\nbash -c '")
 	if !ok || tail != shellEscape(p.Check)+"'\ngit diff --exit-code HEAD\ntest \"$(git rev-parse HEAD)\" = \"$candidate\"" {
@@ -111,6 +114,9 @@ func Implement(p Params) (map[string]any, error) {
 	}
 	if strings.IndexFunc(p.Check, func(r rune) bool { return r != '\t' && r != '\n' && unicode.IsControl(r) }) >= 0 {
 		return nil, errors.New("check contains a disallowed control character")
+	}
+	if p.Title == "" {
+		p.Title = "Frosty delivery candidate"
 	}
 	return render("implement.yaml", p.Coder, p)
 }

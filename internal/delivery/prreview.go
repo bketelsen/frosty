@@ -179,6 +179,10 @@ func (r *Runner) reviewPR(ctx context.Context, v *store.PRReview) error {
 			},
 		},
 	}
+	req.Task.GitIdentity, err = r.gitIdentity(ctx, v.Repo)
+	if err != nil {
+		return err
+	}
 	if step.RunID == "" {
 		if err = r.start(ctx, nil, &step, Plan{Repo: v.Repo, BaseSHA: v.BaseSHA}, req, "", resume); err != nil {
 			return err

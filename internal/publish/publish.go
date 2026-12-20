@@ -158,7 +158,11 @@ func (p *Publisher) publish(ctx context.Context, t store.Task, steps []store.Ste
 		return zero, errors.New("could not look up the draft PR")
 	}
 	if !found {
-		pull, err = p.GitHub.CreatePull(ctx, tok, t.Repo, github.NewPull{Title: "Frosty: " + t.Name, Body: body(t, plan, link), Base: plan.BaseBranch, Head: branch})
+		title := t.Title
+		if title == "" {
+			title = "Frosty: " + t.Name
+		}
+		pull, err = p.GitHub.CreatePull(ctx, tok, t.Repo, github.NewPull{Title: title, Body: body(t, plan, link), Base: plan.BaseBranch, Head: branch})
 		if err != nil {
 			return zero, publishError("could not create the draft PR", err)
 		}

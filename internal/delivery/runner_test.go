@@ -60,11 +60,24 @@ func successful(ctx context.Context, s fakehost.Step) stageflow.Envelope {
 	return env
 }
 
+func testBot(context.Context, string) (string, string, error) {
+	return "snow[bot]", "123+snow[bot]@users.noreply.github.com", nil
+}
+
 func newFixture(t *testing.T, budget int, script fakehost.Script) *fixture {
 	t.Helper()
 	return fixtureWithCheck(t, budget, script, draft().Check)
 }
 func fixtureWithCheck(t *testing.T, budget int, script fakehost.Script, check string) *fixture {
+	t.Helper()
+	d := draft()
+	d.Title = "feat: say hello"
+	d.Budget = budget
+	d.Check = check
+	return fixtureWithDraft(t, d, script)
+}
+
+func fixtureWithDraft(t *testing.T, d store.Draft, script fakehost.Script) *fixture {
 	t.Helper()
 	ctx := t.Context()
 	dir := t.TempDir()
@@ -83,10 +96,7 @@ func fixtureWithCheck(t *testing.T, budget int, script fakehost.Script, check st
 	url, h := fakehost.New(t, root, script)
 	sf := stageflow.New(url, "", nil, nil)
 	t.Cleanup(sf.Close)
-	r := &Runner{Store: st, SF: sf, ProjectRoot: root, Helper: gitops.NewLocalHelper(root), Mirrors: &gitops.Mirrors{Dir: t.TempDir()}}
-	d := draft()
-	d.Budget = budget
-	d.Check = check
+	r := &Runner{BotIdentity: testBot, Store: st, SF: sf, ProjectRoot: root, Helper: gitops.NewLocalHelper(root), Mirrors: &gitops.Mirrors{Dir: t.TempDir()}}
 	task := queue(t, st, d, base)
 	return &fixture{Runner: r, host: h, task: task, base: base, remote: dir, url: url}
 }
@@ -101,7 +111,7 @@ func queue(t *testing.T, st *store.Store, d store.Draft, sha string) store.Task 
 	j, _ := digest.Canonical(p)
 	pd, _ := digest.Of(p)
 	bd, _ := BatchDigest([]Plan{p})
-	b, err := st.CreateBatch(ctx, bd, []store.Task{{Repo: p.Repo, Name: p.Name, Budget: p.Budget, PlanJSON: string(j), PlanDigest: pd}})
+	b, err := st.CreateBatch(ctx, bd, []store.Task{{Repo: p.Repo, Name: p.Name, Title: p.Title, Budget: p.Budget, PlanJSON: string(j), PlanDigest: pd}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,6 +152,16 @@ func TestRunnerHappyPath(t *testing.T) {
 	starts := f.host.Starts()
 	if len(starts) != 2 || starts[0].Task.Input["approval"] != got.PlanDigest || starts[0].GitSHA != f.base || starts[1].GitSHA != got.Candidate {
 		t.Fatal("wrong chain")
+	}
+	for _, req := range starts {
+		id := req.Task.GitIdentity
+		if id == nil || id.Name != "snow[bot]" || id.Email != "123+snow[bot]@users.noreply.github.com" {
+			t.Fatal("wrong bot identity", id)
+		}
+	}
+	const ident = "snow[bot] <123+snow[bot]@users.noreply.github.com>"
+	if info := git(t, filepath.Join(f.ProjectRoot, steps[2].Checkout), "show", "-s", "--format=%an <%ae>%n%cn <%ce>%n%B", "HEAD"); info != ident+"\n"+ident+"\nfeat: say hello" {
+		t.Fatal(info)
 	}
 }
 
@@ -233,7 +253,9 @@ func TestRunnerRestartsStepWhenRunNeverStarted(t *testing.T) {
 }
 
 func TestRunnerResumesPersistedStartingStep(t *testing.T) {
-	f := newFixture(t, 4, successful)
+	d := draft()
+	d.Title = "feat: say hello"
+	f := fixtureWithDraft(t, d, successful)
 	ctx := t.Context()
 	step := starting(t, f)
 	if err := f.Mirrors.Fetch(ctx, f.task.Repo, f.base); err != nil {
@@ -255,11 +277,16 @@ func TestRunnerResumesPersistedStartingStep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	req.Task.GitIdentity = &stageflow.GitIdentity{Name: "snow[bot]", Email: "123+snow[bot]@users.noreply.github.com"}
 	f.host.LoseNextStartReply()
 	if _, err = f.SF.StartRun(ctx, req); !errors.Is(err, stageflow.ErrUncertain) {
 		t.Fatal(err)
 	}
-	f.run(t, "reviewed")
+	task := f.run(t, "reviewed")
+	steps, err := f.Store.Steps(ctx, task.ID)
+	requireOK(t, err)
+	_, err = PublicationEvidence(ctx, f.SF, task, plan, steps)
+	requireOK(t, err)
 	if len(f.host.Starts()) != 2 {
 		t.Fatal("duplicate start after restart")
 	}
@@ -919,5 +946,27 @@ func TestRetryRequiresVerificationHistory(t *testing.T) {
 	f.retryTask(t)
 	if got := f.run(t, "reviewed"); got.AttemptsUsed != 2 {
 		t.Fatal(got.AttemptsUsed)
+	}
+}
+
+func TestRunnerRetriesBotIdentityBeforeStarting(t *testing.T) {
+	f := newFixture(t, 4, successful)
+	calls := 0
+	f.BotIdentity = func(ctx context.Context, repo string) (string, string, error) {
+		calls++
+		if repo != "owner/repo" {
+			t.Fatal(repo)
+		}
+		if calls == 1 {
+			return "", "", errors.New("GitHub unavailable")
+		}
+		if calls == 2 && len(f.host.Starts()) != 0 {
+			t.Fatal("started without bot identity")
+		}
+		return testBot(ctx, repo)
+	}
+	f.run(t, "reviewed")
+	if calls < 2 {
+		t.Fatal("missing bot lookup")
 	}
 }

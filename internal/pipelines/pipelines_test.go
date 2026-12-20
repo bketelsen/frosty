@@ -2,6 +2,9 @@ package pipelines
 
 import (
 	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -35,7 +38,7 @@ if [[ "$tree" == "$(git rev-parse <BASE_SHA>^{tree})" ]]; then
   echo "No changes from approved base" >&2
   exit 1
 fi
-candidate=$(git -c user.name=Frosty -c user.email=frosty@localhost commit-tree "$tree" -p <BASE_SHA> -m 'Frosty delivery candidate')
+candidate=$(git commit-tree "$tree" -p <BASE_SHA> -m 'Frosty delivery candidate')
 git checkout --quiet --detach "$candidate"
 echo "$candidate"`
 	changesCommand    = `git diff --name-status <BASE_SHA> HEAD`
@@ -202,5 +205,39 @@ func TestPRReviewStageTimeout(t *testing.T) {
 	}
 	if got := body["stages"].([]any)[0].(map[string]any)["timeout_ms"]; got != 1800000 {
 		t.Fatal(got)
+	}
+}
+
+func TestCandidatePreservesTitle(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	for _, role := range []string{"AUTHOR", "COMMITTER"} {
+		t.Setenv("GIT_"+role+"_NAME", "snow[bot]")
+		t.Setenv("GIT_"+role+"_EMAIL", "123+snow[bot]@users.noreply.github.com")
+	}
+	run := func(name string, args ...string) string {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), name, args...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s %v: %v: %s", name, args, err, out)
+		}
+		return string(out)
+	}
+	run("git", "init", "-q")
+	run("git", "commit", "--allow-empty", "-qm", "base")
+	p := params()
+	p.BaseSHA = strings.TrimSpace(run("git", "rev-parse", "HEAD"))
+	p.Title = "fix(cli): don't expand \"$HOME\" $(exit 1) \\ `pwd`; echo café"
+	if err := os.WriteFile(filepath.Join(dir, "change"), []byte("ok"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check := stage(t, Implement, p)["verify"].([]any)[0].(object)
+	run("bash", "-c", check["run"].(string))
+	_, message, ok := strings.Cut(run("git", "cat-file", "commit", "HEAD"), "\n\n")
+	if !ok || message != p.Title+"\n" {
+		t.Fatalf("candidate message = %q", message)
 	}
 }

@@ -61,6 +61,9 @@ func advisory(t *testing.T, lose bool) {
 		t.Fatal("duplicate run", len(starts))
 	}
 	req := starts[0]
+	if id := req.Task.GitIdentity; id == nil || id.Name != "snow[bot]" {
+		t.Fatal(id)
+	}
 	if req.Pipeline["id"] != "frosty-pr-review" || req.Pipeline["model"] != "provider/reviewer" || req.Task.Input["merge_base"] != f.base || req.Task.Input["head"] != head || req.GitSHA != head || req.Task.Input["focus"] != "parser" {
 		t.Fatal("incorrect review task")
 	}

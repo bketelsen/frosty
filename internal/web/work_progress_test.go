@@ -17,7 +17,7 @@ import (
 
 func batchFixture(t *testing.T, st *store.Store) store.Batch {
 	t.Helper()
-	b, err := st.CreateBatch(t.Context(), "batch-fingerprint", []store.Task{{Name: "Hello", Repo: "a/b", Budget: 4, PlanDigest: "plan-fingerprint", PlanJSON: `{"name":"Hello","repo":"a/b","base_branch":"main","base_sha":"abc123","check":"go test ./...","spec":"<script>hello</script>","coder":"a/coder","reviewer":"b/reviewer","budget":4}`}})
+	b, err := st.CreateBatch(t.Context(), "batch-fingerprint", []store.Task{{Name: "Hello", Title: "feat: greet", Repo: "a/b", Budget: 4, PlanDigest: "plan-fingerprint", PlanJSON: `{"name":"Hello","title":"feat: greet","repo":"a/b","base_branch":"main","base_sha":"abc123","check":"go test ./...","spec":"<script>hello</script>","coder":"a/coder","reviewer":"b/reviewer","budget":4}`}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func TestBatchPageShowsFingerprint(t *testing.T) {
 	if w.Code != 200 || strings.Contains(body, "<button") || strings.Contains(body, "<script>hello") {
 		t.Fatal(w.Code, body)
 	}
-	for _, text := range []string{"batch-fingerprint", "plan-fingerprint", "abc123", "go test ./...", "&lt;script&gt;", "a/coder", "b/reviewer", "main", "Hello", "a/b"} {
+	for _, text := range []string{"batch-fingerprint", "plan-fingerprint", "abc123", "go test ./...", "&lt;script&gt;", "a/coder", "b/reviewer", "main", "Hello", "<h2>feat: greet</h2>", "a/b"} {
 		if !strings.Contains(body, text) {
 			t.Errorf("missing %s", text)
 		}

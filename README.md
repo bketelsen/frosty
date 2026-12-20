@@ -4,6 +4,10 @@ Frosty gives you a dashboard for following work you hand to an AI and deciding w
 
 Slice 1 provides the Go service, owner-only access over Tailscale, SQLite storage, and a Work page with live activity. See the [design](docs/superpowers/specs/2026-12-19-frosty-design.md) and [roadmap](docs/superpowers/plans/2026-12-19-frosty-roadmap.md).
 
+## Draft a task
+
+Use `save_draft` with a draft name, specification, acceptance check and a Conventional Commits title such as `feat(textutil): add Capitalize`. Keep the title on one line, at most 72 characters, with no final period. Frosty uses it for both the PR title and the commit message. The draft name still identifies the draft in `submit_batch`.
+
 ## Build
 
 Use Go 1.27.4 or later.

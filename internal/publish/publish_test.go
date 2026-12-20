@@ -62,6 +62,9 @@ func (f *fixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 	send := func(v any) { json.NewEncoder(w).Encode(v) }
 	switch r.URL.Path {
+	case "/users/frosty-app[bot]":
+		send(map[string]any{"id": 123})
+		return
 	case "/repos/o/r/installation":
 		send(map[string]any{"id": 1, "app_slug": "frosty-app"})
 		return
@@ -160,6 +163,11 @@ func setupSummary(t *testing.T, file, summary string) *fixture {
 
 func newFixture(t *testing.T, file, summary string) (*fixture, *delivery.Runner) {
 	t.Helper()
+	return fixtureWithTitle(t, file, summary, "")
+}
+
+func fixtureWithTitle(t *testing.T, file, summary, title string) (*fixture, *delivery.Runner) {
+	t.Helper()
 	ctx := t.Context()
 	dir, root := t.TempDir(), t.TempDir()
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
@@ -192,7 +200,7 @@ func newFixture(t *testing.T, file, summary string) (*fixture, *delivery.Runner)
 	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "db"))
 	must(t, err)
 	t.Cleanup(func() { st.Close() })
-	p, err := delivery.BuildPlan(ctx, store.Draft{Name: "hello", Repo: "o/r", BaseBranch: "main", Spec: "first paragraph\n\nsecond paragraph", Coder: "a/c", Reviewer: "a/r", Check: "test -f " + file}, base)
+	p, err := delivery.BuildPlan(ctx, store.Draft{Name: "hello", Title: title, Repo: "o/r", BaseBranch: "main", Spec: "first paragraph\n\nsecond paragraph", Coder: "a/c", Reviewer: "a/r", Check: "test -f " + file}, base)
 	must(t, err)
 	j, err := digest.Canonical(p)
 	must(t, err)
@@ -200,7 +208,7 @@ func newFixture(t *testing.T, file, summary string) (*fixture, *delivery.Runner)
 	must(t, err)
 	bd, err := delivery.BatchDigest([]delivery.Plan{p})
 	must(t, err)
-	b, err := st.CreateBatch(ctx, bd, []store.Task{{Repo: p.Repo, Name: p.Name, Budget: p.Budget, PlanJSON: string(j), PlanDigest: pd}})
+	b, err := st.CreateBatch(ctx, bd, []store.Task{{Repo: p.Repo, Name: p.Name, Title: p.Title, Budget: p.Budget, PlanJSON: string(j), PlanDigest: pd}})
 	must(t, err)
 	must(t, st.DecideBatch(ctx, b.ID, bd, "approved", "owner"))
 	task, ok, err := st.NextQueued(ctx, 1, 1)
@@ -215,6 +223,7 @@ func newFixture(t *testing.T, file, summary string) (*fixture, *delivery.Runner)
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	must(t, err)
 	client := github.NewClient([]*github.App{github.NewApp("frosty", "o", "client", 1, key, "")}, github.Options{APIURL: srv.URL, WebURL: web})
+	runner.BotIdentity = client.BotIdentity
 	f.Publisher = &publish.Publisher{Store: st, GitHub: client, Mirrors: runner.Mirrors, Helper: runner.Helper, SF: sf, DashboardURL: "https://dashboard.test/"}
 	return f, &runner
 }
@@ -564,5 +573,18 @@ func TestPublishValidationMessage(t *testing.T) {
 				t.Errorf("missing or unsafe validation error %q", msg)
 			}
 		})
+	}
+}
+
+func TestPublishUsesApprovedTitle(t *testing.T) {
+	const title = "feat(cli): say hello"
+	f, r := fixtureWithTitle(t, "hello", "", title)
+	must(t, r.Run(t.Context(), f.task.ID))
+	f.task = f.status(t, "reviewed")
+	must(t, f.Publish(t.Context(), f.task.ID))
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.pull.Title != title {
+		t.Fatal(f.pull.Title)
 	}
 }

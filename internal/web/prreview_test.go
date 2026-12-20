@@ -52,7 +52,10 @@ func TestStopAdvisoryReview(t *testing.T) {
 			})
 			sf := stageflow.New(url, "", nil, nil)
 			defer sf.Close()
-			s := &delivery.Scheduler{Store: f.Store, Runner: &delivery.Runner{SF: sf, Store: f.Store}}
+			bot := func(context.Context, string) (string, string, error) {
+				return "snow[bot]", "123+snow[bot]@users.noreply.github.com", nil
+			}
+			s := &delivery.Scheduler{Store: f.Store, Runner: &delivery.Runner{SF: sf, Store: f.Store, BotIdentity: bot}}
 			d := humanDashboardWithScheduler(t, f, s)
 			id, err := f.QueuePRReview(ctx, store.PRReview{Repo: "a/b", Number: 42})
 			if err != nil {

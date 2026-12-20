@@ -91,12 +91,14 @@ func candidate(a stageflow.Attempt) (string, error) {
 // Stored in Step.Outcome before advancing the task. Replaying these receipts
 // after a restart doesn't depend on the Host retaining old artifacts.
 type Receipt struct {
-	Approval       string `json:"approval,omitempty"`
-	Checked        string `json:"checked,omitempty"`
-	Reviewed       string `json:"reviewed,omitempty"`
-	RunStatus      string `json:"run_status,omitempty"`
-	Verification   string `json:"verification,omitempty"`
-	EnvelopeStatus string `json:"envelope_status,omitempty"`
+	// Preserve the exact task for pre-push manifest checks across restarts.
+	GitIdentity    stageflow.GitIdentity `json:"git_identity,omitzero"`
+	Approval       string                `json:"approval,omitempty"`
+	Checked        string                `json:"checked,omitempty"`
+	Reviewed       string                `json:"reviewed,omitempty"`
+	RunStatus      string                `json:"run_status,omitempty"`
+	Verification   string                `json:"verification,omitempty"`
+	EnvelopeStatus string                `json:"envelope_status,omitempty"`
 
 	Attempt    int    `json:"attempt"`
 	Candidate  string `json:"candidate,omitempty"`
@@ -113,6 +115,9 @@ func verifiedReceipt(step store.Step, req stageflow.StartRequest, remaining int,
 	if err := verifyManifest(run, step.RunID, req); err != nil {
 		return out, err
 	}
+	if req.Task.GitIdentity != nil {
+		out.GitIdentity = *req.Task.GitIdentity
+	}
 	a, ok := v.Latest()
 	if !ok || a.Attempt < 1 {
 		return out, errors.New("missing Stageflow verification attempts")
@@ -124,6 +129,7 @@ func verifiedReceipt(step store.Step, req stageflow.StartRequest, remaining int,
 			return out, err
 		}
 		if run.Status == "failed" {
+			decision.GitIdentity = out.GitIdentity
 			decision.Approval, _ = req.Task.Input["approval"].(string)
 			return decision, nil
 		}

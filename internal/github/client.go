@@ -35,6 +35,7 @@ type Client struct {
 type clientCache struct {
 	mu            sync.Mutex
 	installations map[string]installation
+	botIDs        map[string]int64
 	tokens        map[installationTokenKey]Token
 	syncInstalls  chan struct{}
 }
@@ -82,6 +83,7 @@ func NewClient(apps []*App, opts Options) *Client {
 		userAgent: opts.UserAgent, http: httpClient, now: opts.Now,
 		cache: &clientCache{
 			installations: make(map[string]installation),
+			botIDs:        make(map[string]int64),
 			tokens:        make(map[installationTokenKey]Token),
 			syncInstalls:  make(chan struct{}, 1),
 		},
