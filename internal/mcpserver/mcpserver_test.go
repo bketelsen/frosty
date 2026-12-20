@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -389,15 +390,19 @@ func TestWorkToolsWrapStageflowText(t *testing.T) {
 		t.Fatal(err)
 	}
 	var work agentapi.Work
-	var list []store.Task
-	if err = json.Unmarshal([]byte(call(t, c, "list_work", nil, false)), &list); err != nil || len(list) != 1 {
+	var list []map[string]any
+	raw := call(t, c, "list_work", nil, false)
+	if err = json.Unmarshal([]byte(raw), &list); err != nil || len(list) != 1 {
 		t.Fatal(err)
+	}
+	if strings.Contains(raw, "untrusted_external_text") || strings.Contains(raw, "summary") || strings.Contains(raw, "feedback") {
+		t.Error("list_work row carries summary or feedback")
 	}
 	if err = json.Unmarshal([]byte(call(t, c, "get_work", map[string]any{"task_id": task.ID}, false)), &work); err != nil || len(work.Steps) != 1 {
 		t.Fatal(err)
 	}
 	want := redact.Untrusted("stageflow", text)
-	for _, got := range []string{list[0].Summary, list[0].Feedback, list[0].PRSummary, work.Task.Summary, work.Task.Feedback, work.Task.PRSummary, work.Steps[0].Outcome} {
+	for _, got := range []string{work.Task.Summary, work.Task.Feedback, work.Task.PRSummary, work.Steps[0].Outcome} {
 		if got != want {
 			t.Errorf("unsafe model text %q", got)
 		}
@@ -453,12 +458,160 @@ func TestGetWorkIncludesPR(t *testing.T) {
 	if len(work.Steps) != 1 || work.Steps[0].Outcome != wantError {
 		t.Error("unsafe CI step outcome")
 	}
-	for _, got := range []map[string]any{work.Task, list[0]} {
+	if list[0]["error"] != wantError || list[0]["pr_number"] != float64(pr.Number) || list[0]["pr_url"] != pr.URL || list[0]["ci_state"] != pr.CIState {
+		t.Error("list_work row lacks wrapped error or PR metadata")
+	}
+	for _, key := range []string{"plan_json", "plan_digest", "spec", "summary", "pr_summary", "feedback", "verdict", "candidate", "head_sha"} {
+		if _, ok := list[0][key]; ok {
+			t.Errorf("list_work row has %s", key)
+		}
+	}
+	for _, got := range []map[string]any{work.Task} {
 		if got["error"] != wantError {
 			t.Error("unsafe CI failure")
 		}
 		if got["pr_url"] != pr.URL || got["head_sha"] != pr.HeadSHA || got["ci_state"] != pr.CIState || got["pr_summary"] != redact.Untrusted("stageflow", task.PRSummary) {
 			t.Error("missing PR metadata or unsafe summary")
 		}
+	}
+}
+
+// listWorkFixture stores n approved tasks with a populated plan and spec.
+func listWorkFixture(t *testing.T, n int, title string) (*mcp.ClientSession, *store.Store, []store.Task) {
+	t.Helper()
+	ctx := t.Context()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	c := connectTo(t, New(agentapi.New(st, reader{}, nil, "test", nil), "test", nil))
+	var tasks []store.Task
+	for i := range n {
+		name := "task" + strconv.Itoa(i)
+		tasks = append(tasks, store.Task{
+			Repo: "a/b", Name: name, Title: title + name, Budget: 5,
+			PlanJSON: `{"spec":"SPEC-` + name + `","check":"true"}`, PlanDigest: "pd" + name,
+		})
+	}
+	b, err := st.CreateBatch(ctx, "digest", tasks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = st.DecideBatch(ctx, b.ID, b.Digest, "approved", "owner"); err != nil {
+		t.Fatal(err)
+	}
+	var out []store.Task
+	for range n {
+		task, ok, err := st.NextQueued(ctx, n, n)
+		if err != nil || !ok {
+			t.Fatal(err)
+		}
+		out = append(out, task)
+	}
+	return c, st, out
+}
+
+func TestListWorkCompactRowsAndFilter(t *testing.T) {
+	c, st, tasks := listWorkFixture(t, 2, "feat: ")
+	ctx := t.Context()
+	first := tasks[0]
+	first.Status, first.Step, first.Round, first.AttemptsUsed = "ci_failed", "ci", 2, 1
+	first.Error, first.Summary, first.Feedback, first.PRSummary = "boom", "SUMMARY-X", "FEEDBACK-X", "PRSUM-X"
+	if err := st.UpdateTask(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	second := tasks[1]
+	second.Status = "error"
+	if err := st.UpdateTask(ctx, second); err != nil {
+		t.Fatal(err)
+	}
+	pr := store.PR{TaskID: first.ID, Repo: "a/b", Number: 7, Branch: "x", BaseBranch: "main", URL: "https://example.org/a/b/pull/7", HeadSHA: strings.Repeat("c", 40), State: "open", CIState: "failed"}
+	if err := st.SavePR(ctx, pr); err != nil {
+		t.Fatal(err)
+	}
+	var list []map[string]any
+	raw := call(t, c, "list_work", map[string]any{"status": "ci_failed"}, false)
+	if err := json.Unmarshal([]byte(raw), &list); err != nil || len(list) != 1 {
+		t.Fatalf("filter returned %d rows: %v", len(list), err)
+	}
+	row := list[0]
+	want := map[string]any{
+		"id": float64(first.ID), "batch_id": float64(first.BatchID), "position": float64(first.Position),
+		"name": first.Name, "title": first.Title, "repo": "a/b", "status": "ci_failed", "step": "ci",
+		"round": float64(2), "attempts_used": float64(1), "budget": float64(5),
+		"pr_number": float64(7), "pr_url": pr.URL, "ci_state": "failed",
+		"error": redact.Untrusted("github:a/b/commits/"+pr.HeadSHA, "boom"),
+	}
+	for k, v := range want {
+		if row[k] != v {
+			t.Errorf("row[%s] = %v, want %v", k, row[k], v)
+		}
+	}
+	for _, k := range []string{"created_at", "updated_at", "started_at", "finished_at"} {
+		if _, ok := row[k]; !ok {
+			t.Errorf("row lacks %s", k)
+		}
+	}
+	for _, s := range []string{"SPEC-", "plan", "SUMMARY-X", "FEEDBACK-X", "PRSUM-X"} {
+		if strings.Contains(raw, s) {
+			t.Errorf("list_work leaks %q", s)
+		}
+	}
+	for _, status := range []string{"error", "nosuch"} {
+		var other []map[string]any
+		if err := json.Unmarshal([]byte(call(t, c, "list_work", map[string]any{"status": status}, false)), &other); err != nil {
+			t.Fatal(err)
+		}
+		if (status == "error") != (len(other) == 1) || (len(other) == 1 && other[0]["name"] != second.Name) {
+			t.Errorf("status %s returned %d rows", status, len(other))
+		}
+	}
+	var all []map[string]any
+	if err := json.Unmarshal([]byte(call(t, c, "list_work", nil, false)), &all); err != nil || len(all) != 2 {
+		t.Fatalf("unfiltered list: %d rows %v", len(all), err)
+	}
+
+	var work agentapi.Work
+	if err := json.Unmarshal([]byte(call(t, c, "get_work", map[string]any{"task_id": first.ID}, false)), &work); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(work.Task.PlanJSON, "SPEC-task0") || work.Task.PlanDigest != "pdtask0" {
+		t.Errorf("get_work lost plan: %q", work.Task.PlanJSON)
+	}
+	for _, got := range []string{work.Task.Summary, work.Task.Feedback, work.Task.PRSummary} {
+		if !strings.Contains(got, "-X") {
+			t.Errorf("get_work lost text %q", got)
+		}
+	}
+}
+
+func TestListWorkPagesAcrossBoundary(t *testing.T) {
+	c, _, _ := listWorkFixture(t, 15, strings.Repeat("t", 5000))
+	var names []string
+	var raw strings.Builder
+	for page := 1; page <= 10; page++ {
+		text := call(t, c, "list_work", map[string]any{"page": page}, false)
+		more := strings.Contains(text, "call again with page="+strconv.Itoa(page+1))
+		if page == 1 && !more {
+			t.Fatal("first page did not cross the page boundary")
+		}
+		raw.WriteString(strings.TrimSuffix(text, nextPage(page)))
+		if !more {
+			break
+		}
+		if page == 10 {
+			t.Fatal("too many pages")
+		}
+	}
+	var list []struct{ Name string }
+	if err := json.Unmarshal([]byte(raw.String()), &list); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range list {
+		names = append(names, r.Name)
+	}
+	if len(names) != 15 || names[0] != "task0" || names[14] != "task14" {
+		t.Errorf("paged rows = %v", names)
 	}
 }
