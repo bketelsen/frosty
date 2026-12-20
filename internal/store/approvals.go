@@ -103,3 +103,14 @@ func (s *Store) EndMergeWait(ctx context.Context, p PR, approvalID int64, reason
 		return fmt.Sprint(p.TaskID), nil
 	})
 }
+
+// SetMergeWaitSummary shows why a merge wait is blocked. It writes only while
+// that wait is still active on the open head, so a late write never touches a
+// PR whose wait has ended or moved. It changes neither ci_state nor the task.
+func (s *Store) SetMergeWaitSummary(ctx context.Context, p PR, approvalID int64, summary string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE pull_requests SET ci_summary=?,updated_at=?
+ WHERE task_id=? AND head_sha=? AND state='open' AND ci_summary<>?
+ AND EXISTS (SELECT 1 FROM merge_waits WHERE task_id=? AND head=? AND approval_id=?)`,
+		summary, stamp(time.Now()), p.TaskID, p.HeadSHA, summary, p.TaskID, p.HeadSHA, approvalID)
+	return err
+}

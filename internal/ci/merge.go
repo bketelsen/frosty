@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/bketelsen/frosty/internal/github"
+	"github.com/bketelsen/frosty/internal/redact"
 	"github.com/bketelsen/frosty/internal/store"
 )
 
@@ -113,6 +115,59 @@ func (w *Watcher) pollMerge(ctx context.Context, p store.PR, m store.MergeWait, 
 	if m.ApprovalID == 0 || elapsed < time.Minute {
 		return false, nil
 	}
+	required, err := w.GitHub.RequiredChecks(ctx, tok, p.Repo, p.BaseBranch)
+	waiting := "Waiting for required merge checks"
+	scrub := func(s string) string { return redact.Scrub(strings.ReplaceAll(s, tok.Value, "[redacted]")) }
+	switch {
+	case err != nil:
+		// APIError.Error includes the response body: report only the status.
+		var api *github.APIError
+		if errors.As(err, &api) {
+			waiting += fmt.Sprintf(": could not read the required checks (GitHub API error %d)", api.Status)
+		} else {
+			waiting += ": could not read the required checks"
+		}
+	case len(required.Warnings) > 0:
+		waiting += ": " + scrub(strings.Join(required.Warnings, ". "))
+	}
+	if p.CISummary != waiting {
+		if serr := w.Store.SetMergeWaitSummary(ctx, p, m.ApprovalID, waiting); serr != nil && w.Log != nil {
+			w.Log.Warn("could not record merge wait summary", "task", p.TaskID, "error", serr)
+		}
+	}
+	if err != nil || len(required.Warnings) > 0 {
+		return false, err
+	}
+	apps := w.GitHub.Apps()
+	// A known failure of a required check ends the wait now. Test Failing, not
+	// State: State is also "failed" when statuses alone report nothing.
+	// Only named required checks count: with an empty required list Evaluate
+	// accepts every name, and an optional failure must not end the wait.
+	endWait := func(failing []string) (bool, error) {
+		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		err := w.Store.EndMergeWait(saveCtx, p, m.ApprovalID, scrub("CI did not pass: "+strings.Join(failing, ", ")))
+		if errors.Is(err, store.ErrNotFound) {
+			err = nil
+		}
+		return true, err
+	}
+	runs, err := w.GitHub.CheckRuns(ctx, tok, p.Repo, m.Head)
+	if err != nil {
+		return false, err
+	}
+	checks := latestChecks(runs, apps)
+	if r := Evaluate(required.Names, checks, nil, elapsed, apps); len(requiredFailing(required.Names, r.Failing)) > 0 {
+		return endWait(requiredFailing(required.Names, r.Failing))
+	}
+	statuses, err := w.GitHub.CombinedStatus(ctx, tok, p.Repo, m.Head)
+	if err != nil {
+		return false, err
+	}
+	final := Evaluate(required.Names, checks, statuses, elapsed, apps)
+	if len(requiredFailing(required.Names, final.Failing)) > 0 {
+		return endWait(requiredFailing(required.Names, final.Failing))
+	}
 	workflows, err := w.GitHub.WorkflowRuns(ctx, tok, p.Repo, m.Head)
 	if err != nil {
 		return false, err
@@ -133,20 +188,7 @@ func (w *Watcher) pollMerge(ctx context.Context, p store.PR, m store.MergeWait, 
 			return false, nil
 		}
 	}
-	required, err := w.GitHub.RequiredChecks(ctx, tok, p.Repo, p.BaseBranch)
-	if err != nil || len(required.Warnings) > 0 {
-		return false, err
-	}
-	runs, err := w.GitHub.CheckRuns(ctx, tok, p.Repo, m.Head)
-	if err != nil {
-		return false, err
-	}
-	statuses, err := w.GitHub.CombinedStatus(ctx, tok, p.Repo, m.Head)
-	if err != nil {
-		return false, err
-	}
-	apps := w.GitHub.Apps()
-	if Evaluate(required.Names, latestChecks(runs, apps), statuses, elapsed, apps).State != "passed" {
+	if final.State != "passed" {
 		return false, nil
 	}
 	if w.Users == nil {
@@ -183,6 +225,17 @@ func (w *Watcher) pollMerge(ctx context.Context, p store.PR, m store.MergeWait, 
 		return false, err
 	}
 	return true, w.Store.EndMergeWait(ctx, p, m.ApprovalID, "")
+}
+
+// requiredFailing keeps the failing names that are named required checks.
+func requiredFailing(required, failing []string) []string {
+	var out []string
+	for _, name := range failing {
+		if slices.Contains(required, name) {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // A re-run supersedes its draft job. Exclude Frosty before grouping, even
