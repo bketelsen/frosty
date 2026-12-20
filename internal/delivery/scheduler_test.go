@@ -71,3 +71,54 @@ func TestSchedulerResumesRunningTasks(t *testing.T) {
 		t.Fatal(got, err)
 	}
 }
+
+type publishFunc func(context.Context, int64) error
+
+func (f publishFunc) Publish(ctx context.Context, id int64) error { return f(ctx, id) }
+
+func TestSchedulerPublishesReviewedTasks(t *testing.T) {
+	f := newFixture(t, 4, successful)
+	f.run(t, "reviewed")
+	other := queue(t, f.Store, draft(), f.base)
+	started := make(chan int64, 2)
+	ctx, cancel := context.WithCancel(t.Context())
+	scheduler := Scheduler{Store: f.Store, Runner: f.Runner, Defaults: config.Limits{MaxTasks: 1, MaxTasksPerRepo: 1},
+		Publisher: publishFunc(func(ctx context.Context, id int64) error {
+			started <- id
+			<-ctx.Done()
+			return ctx.Err()
+		})}
+	done := make(chan struct{})
+	go func() { defer close(done); scheduler.Loop(ctx) }()
+	defer func() { cancel(); <-done }()
+	select {
+	case id := <-started:
+		if id != f.task.ID {
+			t.Fatal(id)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("reviewed task was not published")
+	}
+	task, err := f.Store.Task(ctx, f.task.ID)
+	if err != nil || task.Status != "publishing" {
+		t.Fatal(task.Status, err)
+	}
+	if _, ok, err := f.Store.NextQueued(ctx, 1, 1); ok || err != nil {
+		t.Fatal("publisher did not reserve its slot")
+	}
+	task, err = f.Store.Task(ctx, other.ID)
+	if err != nil || task.Status != "queued" {
+		t.Fatal(task.Status, err)
+	}
+}
+
+func TestPollKeepsRegistrationAndTimeoutDeadlines(t *testing.T) {
+	start := time.Now()
+	for _, tc := range []struct{ elapsed, want time.Duration }{
+		{0, time.Minute}, {50 * time.Second, time.Minute}, {61 * time.Second, 2 * time.Minute}, {139 * time.Second, 199 * time.Second}, {299 * time.Second, 5 * time.Minute},
+	} {
+		if got := nextPoll(start, start.Add(tc.elapsed), 5*time.Minute).Sub(start); got != tc.want {
+			t.Errorf("after %s, got %s want %s", tc.elapsed, got, tc.want)
+		}
+	}
+}

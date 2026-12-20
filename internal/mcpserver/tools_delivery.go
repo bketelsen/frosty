@@ -30,17 +30,25 @@ type taskInput struct {
 	TaskID int64 `json:"task_id"`
 }
 
-func stageflowText(text string) string {
+func workText(task *agentapi.WorkTask, step, text string) string {
 	if text == "" {
 		return ""
 	}
-	return redact.Untrusted("stageflow", text)
+	source := "stageflow"
+	switch step {
+	case "ci":
+		source = "github:" + task.Repo + "/commits/" + task.HeadSHA
+	case "publish":
+		source = "github:" + task.Repo + "/publish"
+	}
+	return redact.Untrusted(source, text)
 }
 
-func wrapWorkText(task *store.Task) {
-	task.Summary = stageflowText(task.Summary)
-	task.Feedback = stageflowText(task.Feedback)
-	task.PRSummary = stageflowText(task.PRSummary)
+func wrapWorkText(task *agentapi.WorkTask) {
+	task.Summary = workText(task, "review", task.Summary)
+	task.Feedback = workText(task, "review", task.Feedback)
+	task.PRSummary = workText(task, "review", task.PRSummary)
+	task.Error = workText(task, task.Step, task.Error)
 }
 
 func deliveryTools(s *mcp.Server, a *agentapi.API) {
@@ -72,7 +80,7 @@ func deliveryTools(s *mcp.Server, a *agentapi.API) {
 		}
 		return jsonResult(1)(preview, nil)
 	})
-	add(s, "list_work", "List delivery tasks, optionally filtered by status.", func(ctx context.Context, in struct {
+	add(s, "list_work", "List delivery tasks with PR and CI status, optionally filtered by task status.", func(ctx context.Context, in struct {
 		paging
 		Status string `json:"status,omitempty"`
 	}) (string, error) {
@@ -82,14 +90,15 @@ func deliveryTools(s *mcp.Server, a *agentapi.API) {
 		}
 		return jsonResult(in.Page)(tasks, err)
 	})
-	add(s, "get_work", "Read a task and its step evidence.", func(ctx context.Context, in struct {
+	add(s, "get_work", "Read a task, its step evidence, PR URL, head SHA and CI state.", func(ctx context.Context, in struct {
 		paging
 		taskInput
 	}) (string, error) {
 		work, err := a.GetWork(ctx, in.TaskID)
 		wrapWorkText(&work.Task)
 		for i := range work.Steps {
-			work.Steps[i].Outcome = stageflowText(work.Steps[i].Outcome)
+			step := &work.Steps[i]
+			step.Outcome = workText(&work.Task, step.Name, step.Outcome)
 		}
 		return jsonResult(in.Page)(work, err)
 	})

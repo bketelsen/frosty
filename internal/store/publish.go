@@ -1,0 +1,219 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
+
+type PR struct {
+	TaskID                                  int64
+	Repo                                    string
+	Number                                  int
+	URL, Branch, HeadSHA, BaseBranch, State string
+	Draft                                   bool
+	CIState, CISummary                      string
+	CreatedAt, UpdatedAt                    time.Time
+}
+
+// PRDetails includes the failing check links shown on the dashboard.
+type PRDetails struct {
+	PR
+	Failures []CheckFailure
+}
+
+type CheckFailure struct{ Name, URL string }
+
+const prCols = "task_id,repo,number,url,branch,head_sha,base_branch,state,draft,ci_state,ci_summary,failures,created_at,updated_at"
+
+func scanPR(row scanner) (PR, error) {
+	p, err := scanPRDetails(row)
+	return p.PR, err
+}
+
+func scanPRDetails(row scanner) (PRDetails, error) {
+	var p PRDetails
+	var failures string
+	err := row.Scan(&p.TaskID, &p.Repo, &p.Number, &p.URL, &p.Branch, &p.HeadSHA, &p.BaseBranch, &p.State, &p.Draft, &p.CIState, &p.CISummary, &failures, (*timestamp)(&p.CreatedAt), (*timestamp)(&p.UpdatedAt))
+	if err == nil {
+		err = json.Unmarshal([]byte(failures), &p.Failures)
+	}
+	return p, err
+}
+
+func (s *Store) SavePR(ctx context.Context, p PR) error {
+	return s.deliveryWrite(ctx, "saved PR", func(tx *sql.Tx) (string, error) {
+		return fmt.Sprintf("%s#%d", p.Repo, p.Number), savePR(ctx, tx, p)
+	})
+}
+
+func savePR(ctx context.Context, tx *sql.Tx, p PR) error {
+	repo, err := repository(p.Repo)
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	if p.CreatedAt.IsZero() {
+		p.CreatedAt = now
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO pull_requests (`+prCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+ ON CONFLICT(task_id) DO UPDATE SET repo=excluded.repo,number=excluded.number,url=excluded.url,branch=excluded.branch,
+ head_sha=excluded.head_sha,base_branch=excluded.base_branch,state=excluded.state,draft=excluded.draft,
+ ci_state=excluded.ci_state,ci_summary=excluded.ci_summary,failures=CASE WHEN excluded.head_sha=head_sha AND excluded.ci_state='failed' THEN failures ELSE '[]' END,updated_at=excluded.updated_at`,
+		p.TaskID, repo, p.Number, p.URL, p.Branch, p.HeadSHA, p.BaseBranch, p.State, p.Draft, p.CIState, p.CISummary, "[]", stamp(p.CreatedAt), stamp(now))
+	return err
+}
+
+// BeginCI records the PR and hands the task from publishing to CI atomically.
+// There is no interval where a tracked PR can close before the wait exists.
+func (s *Store) BeginCI(ctx context.Context, p PR, step Step) error {
+	return s.deliveryWrite(ctx, "published task", func(tx *sql.Tx) (string, error) {
+		p.CreatedAt = time.Now().UTC()
+		now := stamp(p.CreatedAt)
+		if err := changed(tx.ExecContext(ctx, `UPDATE tasks SET status='ci',step='ci',updated_at=?,finished_at='',error=''
+ WHERE id=? AND status='publishing' AND candidate=?`, now, p.TaskID, p.HeadSHA)); err != nil {
+			return "", err
+		}
+		if err := savePR(ctx, tx, p); err != nil {
+			return "", err
+		}
+		if err := changed(tx.ExecContext(ctx, `UPDATE steps SET status='succeeded',outcome=?,finished_at=? WHERE id=? AND task_id=? AND name='publish'`,
+			fmt.Sprintf("Draft PR #%d and both checks published", p.Number), now, step.ID, p.TaskID)); err != nil {
+			return "", err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO steps(task_id,name,round,try,stageflow_task_id,run_id,checkout,status,attempts,started_at,finished_at,outcome)
+ VALUES(?,'ci',?,1,'','','','running',0,?,'','')`, p.TaskID, step.Round, now)
+		return fmt.Sprint(p.TaskID), err
+	})
+}
+
+func (s *Store) lookupPR(ctx context.Context, where string, args ...any) (PR, bool, error) {
+	p, err := scanPR(s.db.QueryRowContext(ctx, "SELECT "+prCols+" FROM pull_requests WHERE "+where, args...))
+	if errors.Is(err, sql.ErrNoRows) {
+		return PR{}, false, nil
+	}
+	return p, err == nil, err
+}
+
+func (s *Store) PRByTask(ctx context.Context, id int64) (PR, bool, error) {
+	return s.lookupPR(ctx, "task_id=?", id)
+}
+
+func (s *Store) PRByNumber(ctx context.Context, repo string, n int) (PR, bool, error) {
+	return s.lookupPR(ctx, "repo=? AND number=?", strings.ToLower(repo), n)
+}
+
+func (s *Store) OpenPRs(ctx context.Context) ([]PR, error) {
+	return collect(ctx, s, scanPR, "SELECT "+prCols+" FROM pull_requests WHERE state='open' ORDER BY task_id")
+}
+
+// PendingCI excludes open PRs already waiting on the owner or stopped by a
+// head change. Only these PRs need poll timers and webhook wakeups.
+func (s *Store) PendingCI(ctx context.Context) ([]PR, error) {
+	return collect(ctx, s, scanPR, "SELECT "+prCols+" FROM pull_requests WHERE state='open' AND task_id IN (SELECT id FROM tasks WHERE status='ci') ORDER BY task_id")
+}
+
+func (s *Store) PRDetailsByTask(ctx context.Context, id int64) (PRDetails, bool, error) {
+	p, err := scanPRDetails(s.db.QueryRowContext(ctx, "SELECT "+prCols+" FROM pull_requests WHERE task_id=?", id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return PRDetails{}, false, nil
+	}
+	return p, err == nil, err
+}
+
+func (s *Store) PRs(ctx context.Context) ([]PRDetails, error) {
+	return collect(ctx, s, scanPRDetails, "SELECT "+prCols+" FROM pull_requests ORDER BY task_id")
+}
+
+// RecordCI commits the decision with its evidence. A late check cannot resurrect
+// a closed PR or report success for a head changed by a synchronize notice.
+func (s *Store) RecordCI(ctx context.Context, p PR, status, summary string, failures []CheckFailure) error {
+	var finished, reason string
+	step := "running"
+	now := stamp(time.Now())
+	switch status {
+	case "ci":
+	case "your_review":
+		finished, step = now, "succeeded"
+	case "ci_failed", "stale_base":
+		finished, step, reason = now, "failed", summary
+	default:
+		return errors.New("invalid CI transition")
+	}
+	data, err := json.Marshal(failures)
+	if err != nil {
+		return err
+	}
+	err = s.deliveryWrite(ctx, status+" task", func(tx *sql.Tx) (string, error) {
+		err := changed(tx.ExecContext(ctx, `UPDATE pull_requests SET ci_state=?,ci_summary=?,failures=?,updated_at=?
+ WHERE task_id=? AND state='open' AND head_sha=? AND (ci_state<>? OR ci_summary<>?)`,
+			p.CIState, summary, string(data), now, p.TaskID, p.HeadSHA, p.CIState, summary))
+		if errors.Is(err, ErrNotFound) {
+			// Distinguish an unchanged decision from a closed or superseded head.
+			var open bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pull_requests WHERE task_id=? AND state='open' AND head_sha=?)`, p.TaskID, p.HeadSHA).Scan(&open); err != nil {
+				return "", err
+			}
+			if open {
+				return "", sql.ErrNoRows
+			}
+		}
+		if err != nil {
+			return "", err
+		}
+		if err := changed(tx.ExecContext(ctx, `UPDATE tasks SET status=?,step='ci',error=?,updated_at=?,finished_at=? WHERE id=? AND status='ci'`,
+			status, reason, now, finished, p.TaskID)); err != nil {
+			return "", err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO steps(task_id,name,round,try,stageflow_task_id,run_id,checkout,status,attempts,started_at,finished_at,outcome)
+ SELECT id,'ci',round,1,'','','',?,0,?,?,? FROM tasks WHERE id=?
+ ON CONFLICT(task_id,round,name,try) DO UPDATE SET status=excluded.status,finished_at=excluded.finished_at,outcome=excluded.outcome`, step, stamp(p.CreatedAt), finished, summary, p.TaskID)
+		return fmt.Sprint(p.TaskID), err
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	return err
+}
+
+const HeadChanged = "PR head changed outside Frosty"
+
+// ApplyPRNotice updates the PR and stops any in-flight wait in one transaction.
+// Ignore unrelated repositories, duplicate closes and unchanged synchronizations.
+func (s *Store) ApplyPRNotice(ctx context.Context, repo string, number int, action, head string, merged bool) error {
+	if action != "closed" && (action != "synchronize" || head == "") {
+		return nil
+	}
+	err := s.deliveryWrite(ctx, "updated PR", func(tx *sql.Tx) (string, error) {
+		now := stamp(time.Now())
+		var taskID int64
+		var err error
+		status, reason := "closed", ""
+		if action == "closed" {
+			if merged {
+				status = "merged"
+			}
+			err = tx.QueryRowContext(ctx, `UPDATE pull_requests SET state=?,updated_at=? WHERE repo=? AND number=? AND state='open' RETURNING task_id`, status, now, repo, number).Scan(&taskID)
+		} else {
+			status, reason = "error", HeadChanged
+			err = tx.QueryRowContext(ctx, `UPDATE pull_requests SET head_sha=?,ci_state='pending',ci_summary='',failures='[]',updated_at=?
+ WHERE repo=? AND number=? AND state='open' AND head_sha<>? RETURNING task_id`, head, now, repo, number, head).Scan(&taskID)
+		}
+		if err != nil {
+			return "", err
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE tasks SET status=?,error=?,updated_at=?,finished_at=? WHERE id=?`, status, reason, now, now, taskID); err != nil {
+			return "", err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE steps SET status=?,outcome=?,finished_at=? WHERE task_id=? AND name IN ('ci','publish') AND finished_at=''`, status, reason, now, taskID)
+		return fmt.Sprint(taskID), err
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	return err
+}

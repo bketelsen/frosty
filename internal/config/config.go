@@ -121,8 +121,8 @@ func Load(path string) (*Config, error) {
 		return nil, errors.New("limits.max_tasks_per_repo must be between 1 and max_tasks")
 	case c.Limits.Budget < 1 || c.Limits.Budget > 10:
 		return nil, errors.New("limits.budget must be between 1 and 10")
-	case c.Limits.CITimeout.Duration <= 0:
-		return nil, errors.New("limits.ci_timeout must be positive")
+	case c.Limits.CITimeout.Duration < 5*time.Minute:
+		return nil, errors.New("limits.ci_timeout must be at least 5 minutes")
 	}
 	seen := make(map[string]bool)
 	for _, app := range c.Apps {

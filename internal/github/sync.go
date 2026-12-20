@@ -8,6 +8,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/bketelsen/frosty/internal/store"
@@ -148,8 +149,25 @@ func (c *Client) syncApp(ctx context.Context, st InstallStore, app *App) error {
 }
 
 func (c *Client) syncPages(ctx context.Context, token, path string, read func(json.RawMessage) error) error {
+	path, query, _ := strings.Cut(path, "?")
+	filters, err := url.ParseQuery(query)
+	if err != nil {
+		return err
+	}
 	seen := make(map[string]bool)
 	for page := path + "?per_page=100"; page != ""; {
+		// Keep the original filters even if a pagination link omits them.
+		if len(filters) > 0 {
+			u, err := url.Parse(page)
+			if err != nil {
+				return err
+			}
+			q := u.Query()
+			for k, v := range filters {
+				q[k] = v
+			}
+			page = path + "?" + q.Encode()
+		}
 		if seen[page] {
 			return errors.New("github: repeated pagination link")
 		}
@@ -204,7 +222,7 @@ func nextSyncPage(links []string, currentURL, path string) (string, error) {
 				}
 				resolved := current.ResolveReference(ref)
 				if resolved.Scheme != current.Scheme || resolved.Host != current.Host || resolved.User != nil ||
-					resolved.EscapedPath() != current.EscapedPath() || resolved.RawQuery == "" {
+					!samePagePath(current.EscapedPath(), resolved.EscapedPath(), path) || resolved.RawQuery == "" {
 					return "", errors.New(invalidLink)
 				}
 				next = path + "?" + resolved.RawQuery
@@ -212,6 +230,24 @@ func nextSyncPage(links []string, currentURL, path string) (string, error) {
 		}
 	}
 	return next, nil
+}
+
+var numericRepoPath = regexp.MustCompile(`^/repositories/[0-9]+/`)
+
+// GitHub can use a numeric repository URL in Link. Only take the query
+// from it, keeping the original repository, ref and endpoint for every GET.
+func samePagePath(current, next, path string) bool {
+	if current == next {
+		return true
+	}
+	prefix, ok := strings.CutSuffix(current, path)
+	if !ok || !strings.HasPrefix(path, "/repos/") || !strings.HasPrefix(next, prefix) {
+		return false
+	}
+	parts := strings.SplitN(path, "/", 5)
+	next = strings.TrimPrefix(next, prefix)
+	alias := numericRepoPath.FindString(next)
+	return len(parts) == 5 && alias != "" && strings.TrimPrefix(next, alias) == parts[4]
 }
 
 // Commas inside quoted attribute values do not separate links.

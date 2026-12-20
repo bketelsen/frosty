@@ -292,15 +292,24 @@ func scanTask(row scanner) (Task, error) {
 
 // NextQueued atomically reserves a slot, skipping repos already at capacity.
 func (s *Store) NextQueued(ctx context.Context, maxTasks, maxPerRepo int) (Task, bool, error) {
+	return s.NextDelivery(ctx, maxTasks, maxPerRepo, false)
+}
+
+// NextDelivery reserves a single shared worker slot. Without a configured
+// publisher, reviewed work stays put and cannot starve queued implementations.
+func (s *Store) NextDelivery(ctx context.Context, maxTasks, maxPerRepo int, publish bool) (Task, bool, error) {
 	var t Task
 	err := s.deliveryWrite(ctx, "started task", func(tx *sql.Tx) (string, error) {
 		now := stamp(time.Now())
 		var err error
-		t, err = scanTask(tx.QueryRowContext(ctx, `UPDATE tasks SET status='running',updated_at=?,started_at=coalesce(nullif(started_at,''),?)
- WHERE id=(SELECT q.id FROM tasks q WHERE q.status='queued'
- AND (SELECT count(*) FROM tasks WHERE status='running') < ?
- AND (SELECT count(*) FROM tasks WHERE status='running' AND repo=q.repo) < ?
- ORDER BY q.id LIMIT 1) RETURNING `+taskCols, now, now, maxTasks, maxPerRepo))
+		t, err = scanTask(tx.QueryRowContext(ctx, `UPDATE tasks SET
+ status=CASE WHEN status='reviewed' THEN 'publishing' ELSE 'running' END,
+ step=CASE WHEN status='reviewed' THEN 'publish' ELSE step END,
+ finished_at='',updated_at=?,started_at=coalesce(nullif(started_at,''),?)
+ WHERE id=(SELECT q.id FROM tasks q WHERE (q.status='queued' OR (? AND q.status='reviewed'))
+ AND (SELECT count(*) FROM tasks WHERE status IN ('running','publishing')) < ?
+ AND (SELECT count(*) FROM tasks WHERE status IN ('running','publishing') AND repo=q.repo) < ?
+ ORDER BY q.id LIMIT 1) RETURNING `+taskCols, now, now, publish, maxTasks, maxPerRepo))
 		return fmt.Sprint(t.ID), err
 	})
 	if errors.Is(err, sql.ErrNoRows) {
@@ -330,8 +339,9 @@ func (s *Store) UpdateTask(ctx context.Context, t Task) error {
 	return s.deliveryWrite(ctx, t.Status+" task", func(tx *sql.Tx) (string, error) {
 		return fmt.Sprint(t.ID), changed(tx.ExecContext(ctx, `UPDATE tasks SET status=?,step=?,attempts_used=?,round=?,candidate=?,verdict=?,feedback=?,
  summary=?,pr_summary=?,error=?,updated_at=?,started_at=?,finished_at=?
- WHERE id=? AND (status='running' OR (status='queued' AND ? IN ('withdrawn','running')) OR (status='error' AND ? IN ('queued','withdrawn')))`,
-			t.Status, t.Step, t.AttemptsUsed, t.Round, t.Candidate, t.Verdict, t.Feedback, t.Summary, t.PRSummary, t.Error, stamp(time.Now()), optionalStamp(t.StartedAt), optionalStamp(t.FinishedAt), t.ID, t.Status, t.Status))
+ WHERE id=? AND (status='running' OR (status='reviewed' AND ?='publishing')
+ OR (status='publishing' AND ? IN ('error','publish_refused','ci')) OR (status='queued' AND ? IN ('withdrawn','running')) OR (status='error' AND ? IN ('queued','withdrawn')))`,
+			t.Status, t.Step, t.AttemptsUsed, t.Round, t.Candidate, t.Verdict, t.Feedback, t.Summary, t.PRSummary, t.Error, stamp(time.Now()), optionalStamp(t.StartedAt), optionalStamp(t.FinishedAt), t.ID, t.Status, t.Status, t.Status, t.Status))
 	})
 }
 
@@ -403,7 +413,7 @@ func (s *Store) WithdrawTask(ctx context.Context, id int64) error {
 
 func (s *Store) RetryTask(ctx context.Context, id int64) error {
 	return s.deliveryWrite(ctx, "retried task", func(tx *sql.Tx) (string, error) {
-		if err := changed(tx.ExecContext(ctx, `UPDATE tasks SET status='queued',error='',updated_at=?,finished_at='' WHERE id=? AND status='error'`, stamp(time.Now()), id)); err != nil {
+		if err := changed(tx.ExecContext(ctx, `UPDATE tasks SET status='queued',error='',updated_at=?,finished_at='' WHERE id=? AND status='error' AND error<>?`, stamp(time.Now()), id, HeadChanged)); err != nil {
 			return "", err
 		}
 		// Only an explicit retry authorizes replacing an interrupted or failed run.

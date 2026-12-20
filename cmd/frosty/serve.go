@@ -18,6 +18,7 @@ import (
 	"tailscale.com/tsnet"
 
 	"github.com/bketelsen/frosty/internal/agentapi"
+	"github.com/bketelsen/frosty/internal/ci"
 	"github.com/bketelsen/frosty/internal/config"
 	"github.com/bketelsen/frosty/internal/delivery"
 	"github.com/bketelsen/frosty/internal/ghread"
@@ -25,6 +26,7 @@ import (
 	"github.com/bketelsen/frosty/internal/gitops"
 	"github.com/bketelsen/frosty/internal/mcpserver"
 	"github.com/bketelsen/frosty/internal/memory"
+	"github.com/bketelsen/frosty/internal/publish"
 	"github.com/bketelsen/frosty/internal/stageflow"
 	"github.com/bketelsen/frosty/internal/store"
 	"github.com/bketelsen/frosty/internal/tsauth"
@@ -163,6 +165,11 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	workerCtx, stopWorker := context.WithCancel(ctx)
 	var workers sync.WaitGroup
 	if scheduler != nil {
+		if client != nil {
+			r := scheduler.Runner
+			scheduler.Publisher = &publish.Publisher{Store: st, GitHub: client, Mirrors: r.Mirrors, Helper: r.Helper, SF: r.SF, DashboardURL: baseURL, Log: log}
+			scheduler.CI = &ci.Watcher{Store: st, GitHub: client, Timeout: cfg.Limits.CITimeout.Duration, Log: log}
+		}
 		workers.Go(func() { scheduler.Loop(workerCtx) })
 	}
 	workers.Go(func() { collector.Loop(workerCtx, time.Minute) })
@@ -183,6 +190,9 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 
 	syncRequests := make(installationSync, 1)
 	notices := &noticeHandler{syncRequests: syncRequests, st: st, refresh: collector.Refresh, log: log}
+	if scheduler != nil {
+		notices.ci = scheduler.CI
+	}
 	noticeListener := webhook.Listener{Path: cfg.Webhook.Socket, Store: st, Handler: notices, Revoke: users.Revoke, Log: log}
 	listenerDone := make(chan error, 1)
 	go func() {
@@ -218,7 +228,7 @@ func newScheduler(cfg *config.Config, st *store.Store, client *github.Client, lo
 	if err != nil {
 		return nil, err
 	}
-	mirrors := &gitops.Mirrors{Dir: filepath.Join(cfg.DataDir, "mirrors")}
+	mirrors := &gitops.Mirrors{Dir: filepath.Join(cfg.DataDir, "mirrors"), WebURL: cfg.GitHub.WebURL}
 	if client != nil {
 		mirrors.Tokens = func(ctx context.Context, repo string) (string, error) {
 			token, err := client.RepoToken(ctx, repo, github.ReadPermissions)
@@ -263,6 +273,7 @@ func newMemoryAPI(st *store.Store, client *github.Client, apiURL string, log *sl
 type installationSync chan struct{}
 
 type noticeHandler struct {
+	ci           *ci.Watcher
 	syncRequests installationSync
 	st           *store.Store
 	refresh      func(context.Context, string) (store.Snapshot, error)
@@ -295,6 +306,14 @@ func (s installationSync) HandleNotice(_ context.Context, n webhook.Notice) {
 
 func (h *noticeHandler) HandleNotice(ctx context.Context, n webhook.Notice) {
 	h.syncRequests.HandleNotice(ctx, n)
+	if n.Event == "pull_request" && n.Number > 0 {
+		if err := h.st.ApplyPRNotice(ctx, n.Repo, n.Number, n.Action, n.HeadSHA, n.Merged); err != nil && h.log != nil {
+			h.log.Error("could not record PR state", "repo", n.Repo, "number", n.Number)
+		}
+	}
+	if h.ci != nil {
+		h.ci.Notice(n)
+	}
 	switch n.Event {
 	case "push", "issues", "pull_request", "workflow_run", "check_suite":
 		if n.Repo != "" {

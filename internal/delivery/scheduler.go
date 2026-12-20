@@ -6,11 +6,16 @@ import (
 	"sync"
 	"time"
 
+	"github.com/bketelsen/frosty/internal/ci"
 	"github.com/bketelsen/frosty/internal/config"
 	"github.com/bketelsen/frosty/internal/store"
 )
 
 type Scheduler struct {
+	Publisher interface {
+		Publish(context.Context, int64) error
+	}
+	CI       *ci.Watcher
 	Store    *store.Store
 	Runner   *Runner
 	Defaults config.Limits
@@ -34,19 +39,42 @@ func (s *Scheduler) Loop(ctx context.Context) {
 	defer ticker.Stop()
 	var workers sync.WaitGroup
 	defer workers.Wait()
+	if s.CI != nil {
+		workers.Go(func() { s.watchCI(ctx) })
+	}
 	var active sync.Map
+	finished := make(chan struct{}, 1)
 	launch := func(id int64, withdrawn bool) {
 		if _, busy := active.LoadOrStore(id, true); busy {
 			return
 		}
 
 		workers.Go(func() {
-			defer active.Delete(id)
 			var err error
+			defer func() {
+				active.Delete(id)
+				// Retry unconfirmed starts on the periodic pass.
+				if withdrawn || err != nil {
+					return
+				}
+				// The final store change can arrive while the old worker still owns the slot.
+				select {
+				case finished <- struct{}{}:
+				default:
+				}
+			}()
 			if withdrawn {
 				err = s.Runner.cancelOpen(ctx, id)
 			} else {
-				err = s.Runner.Run(ctx, id)
+				task, readErr := s.Store.Task(ctx, id)
+				switch {
+				case readErr != nil:
+					err = readErr
+				case task.Status == "publishing" && s.Publisher != nil:
+					err = s.Publisher.Publish(ctx, id)
+				case task.Status == "running":
+					err = s.Runner.Run(ctx, id)
+				}
 			}
 			if err != nil && ctx.Err() == nil && s.Log != nil {
 				s.Log.Warn("delivery task stopped with an error", "task", id)
@@ -61,17 +89,21 @@ func (s *Scheduler) Loop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-changes:
+		case <-finished:
 		case <-ticker.C:
 		}
 	}
 }
 
 func (s *Scheduler) schedule(ctx context.Context, launch func(int64, bool)) error {
-	running, err := s.Store.TasksByStatus(ctx, "running")
+	running, err := s.Store.TasksByStatus(ctx, "running", "publishing")
 	if err != nil {
 		return err
 	}
 	for _, t := range running {
+		if t.Status == "publishing" && s.Publisher == nil {
+			continue
+		}
 		launch(t.ID, false)
 	}
 	// Recover a stop committed just before shutdown, including interrupted runs.
@@ -93,11 +125,111 @@ func (s *Scheduler) schedule(ctx context.Context, launch func(int64, bool)) erro
 		if err != nil {
 			return err
 		}
-		task, ok, err := s.Store.NextQueued(ctx, limits.MaxTasks, limits.MaxTasksPerRepo)
+		task, ok, err := s.Store.NextDelivery(ctx, limits.MaxTasks, limits.MaxTasksPerRepo, s.Publisher != nil)
 		if err != nil || !ok {
 			return err
 		}
 		launch(task.ID, false)
 	}
 	return ctx.Err()
+}
+
+// CI waits do not hold delivery slots. Each head gets an immediate poll, a
+// one-minute fallback and coalesced webhook wakeups, even during an active GET.
+func (s *Scheduler) watchCI(ctx context.Context) {
+	changes, unsubscribe := s.Store.Changes()
+	defer unsubscribe()
+	var workers sync.WaitGroup
+	defer workers.Wait()
+	completed := make(chan int64)
+	active := map[int64]context.CancelFunc{}
+	type schedule struct {
+		periodic, webhookAfter time.Time
+		notified               bool
+	}
+	next := map[int64]schedule{}
+	timer := time.NewTimer(time.Minute)
+	defer timer.Stop()
+	for ctx.Err() == nil {
+		prs, err := s.Store.PendingCI(ctx)
+		if err != nil && s.Log != nil && ctx.Err() == nil {
+			s.Log.Warn("could not schedule CI")
+		}
+		now := time.Now()
+		wake := now.Add(time.Minute)
+		due := make(map[int64]schedule, len(prs))
+		for _, pr := range prs {
+			id := pr.TaskID
+			entry := next[id]
+			at := entry.periodic
+			if entry.notified && entry.webhookAfter.Before(at) {
+				at = entry.webhookAfter
+			}
+			if active[id] == nil && !at.After(now) {
+				poll, cancel := context.WithCancel(ctx)
+				active[id] = cancel
+				entry.periodic = nextPoll(pr.CreatedAt, now, s.CI.Timeout)
+				// Start the window at dispatch, including when a previous
+				// request kept a coalesced notice waiting.
+				if entry.notified && !entry.webhookAfter.After(now) {
+					entry.notified = false
+					entry.webhookAfter = now.Add(10 * time.Second)
+				}
+				workers.Go(func() {
+					_, err := s.CI.Check(poll, id)
+					if err != nil && poll.Err() == nil && s.Log != nil {
+						s.Log.Warn("CI poll failed", "task", id)
+					}
+					select {
+					case completed <- id:
+					case <-ctx.Done():
+					}
+				})
+			}
+			due[id] = entry
+			if active[id] == nil && at.Before(wake) {
+				wake = at
+			}
+		}
+		if err == nil {
+			next = due
+			for id, cancel := range active {
+				if _, watching := due[id]; !watching {
+					cancel()
+				}
+			}
+		}
+		timer.Reset(time.Until(wake))
+		select {
+		case <-ctx.Done():
+			return
+		case <-changes:
+		case <-timer.C:
+		case id := <-completed:
+			active[id]()
+			delete(active, id)
+		case <-s.CI.Wake():
+			for _, id := range s.CI.TakePending() {
+				entry := next[id]
+				entry.notified = true
+				next[id] = entry
+			}
+		}
+	}
+}
+
+// A webhook at 59s must not delay registration, the no-jobs decision, or
+// the overall timeout by another full polling interval.
+func nextPoll(start, now time.Time, timeout time.Duration) time.Time {
+	if timeout == 0 {
+		timeout = ci.DefaultTimeout
+	}
+	next := now.Add(time.Minute)
+	for _, d := range []time.Duration{time.Minute, 2 * time.Minute, timeout} {
+		at := start.Add(d)
+		if at.After(now) && at.Before(next) {
+			next = at
+		}
+	}
+	return next
 }
