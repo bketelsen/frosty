@@ -2,9 +2,13 @@ package delivery
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/bketelsen/frosty/internal/config"
 )
 
 // Coalesce base pushes per tracked PR. The scheduler owns the timer and
@@ -119,8 +123,11 @@ func (s *Scheduler) watchUpdates(ctx context.Context) {
 					byRepo[t.Repo]++
 				}
 			}
-			for id := range pending {
-				if err != nil || limits.MaxTasks > 0 && busy >= limits.MaxTasks {
+			// Lowest ID first, so the slot each repository holds goes to its
+			// oldest due refresh.
+			held := make(map[int64]string)
+			for _, id := range slices.Sorted(maps.Keys(pending)) {
+				if err != nil {
 					break
 				}
 				if retryAfter[id].After(now) {
@@ -138,15 +145,15 @@ func (s *Scheduler) watchUpdates(ctx context.Context) {
 					err = readErr
 					break
 				}
-				if limits.MaxTasksPerRepo > 0 && byRepo[t.Repo] >= limits.MaxTasksPerRepo {
+				switch admitRefresh(t.Status, busy, byRepo[t.Repo], limits) {
+				case refreshDrop:
+					delete(pending, id)
+					continue
+				case refreshWait:
+					holdSlot(held, id, t.Repo)
 					continue
 				}
 				delete(pending, id)
-				switch t.Status {
-				case "ci", "ci_failed", "stale_base", "approved", "your_review", "updating":
-				default:
-					continue
-				}
 				active[id] = t.Repo
 				busy++
 				byRepo[t.Repo]++
@@ -159,6 +166,9 @@ func (s *Scheduler) watchUpdates(ctx context.Context) {
 					case <-ctx.Done():
 					}
 				})
+			}
+			if err == nil {
+				s.waiting = held
 			}
 		}
 		s.admission.Unlock()
@@ -198,4 +208,41 @@ func (s *Scheduler) watchUpdates(ctx context.Context) {
 			}
 		}
 	}
+}
+
+type refreshAdmission int
+
+const (
+	refreshStart refreshAdmission = iota
+	refreshWait
+	refreshDrop
+)
+
+// admitRefresh decides what a due refresh does on this pass. Updater.Refresh
+// moves only these statuses, so any other drops out of the pending set; a
+// later base push or sweep adds it again.
+func admitRefresh(status string, busy, repoBusy int, limits config.Limits) refreshAdmission {
+	switch status {
+	case "ci", "ci_failed", "stale_base", "approved", "your_review", "updating":
+	default:
+		return refreshDrop
+	}
+	if limits.MaxTasks > 0 && busy >= limits.MaxTasks || limits.MaxTasksPerRepo > 0 && repoBusy >= limits.MaxTasksPerRepo {
+		return refreshWait
+	}
+	return refreshStart
+}
+
+// holdSlot reserves the next free slot in a repository for its first waiting
+// refresh. Deliveries and advisory reviews count held slots as busy, so a PR
+// that only needs bringing up to date doesn't wait behind every queued task.
+// One per repository is enough to keep refreshes first, and it never holds
+// more overall capacity than one running task.
+func holdSlot(held map[int64]string, id int64, repo string) {
+	for _, r := range held {
+		if r == repo {
+			return
+		}
+	}
+	held[id] = repo
 }

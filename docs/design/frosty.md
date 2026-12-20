@@ -251,6 +251,7 @@ Port `previewRebase`, `replay.mjs` and the update path in `publish.mjs`:
 - `replayed`: run acceptance and replay-review on the new commit. On approve, push with `--force-with-lease=<ref>:<exact expected old head>`, dismiss any approval Brian gave the old head, and return the task to CI, then Your review.
 - `conflict` or a replay that needs corrections: a correction round within the remaining budget; with no budget left, `needs_scope`.
 - `already_included`: close the PR with a comment.
+- A refresh that becomes due while every slot is busy holds the next free slot in its repository. Deliveries and advisory reviews count that slot as busy, so a PR that only needs bringing up to date doesn't wait behind queued tasks. A repository holds at most one such slot, for its oldest due refresh. A refresh still inside the 30-second coalescing window after a base push holds nothing yet.
 - Updates within the original spec and budget do **not** need a new batch approval; Brian still reviews before merge (owner confirmed; today each replay plan needs its own digest approval).
 
 ### 9.6 Other flows

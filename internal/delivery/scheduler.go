@@ -20,8 +20,11 @@ type Scheduler struct {
 	refreshes  refreshQueue
 	admission  sync.Mutex
 	refreshing map[int64]string
-	released   chan struct{}
-	Publisher  interface {
+	// waiting holds, per repository, the first due refresh that has no slot
+	// yet. Guarded by admission, like refreshing.
+	waiting   map[int64]string
+	released  chan struct{}
+	Publisher interface {
 		Publish(context.Context, int64) error
 	}
 	CI       *ci.Watcher
@@ -135,6 +138,18 @@ func (s *Scheduler) Loop(ctx context.Context) {
 	}
 }
 
+// reservedLocked lists the tasks whose refresh holds a slot: refreshes that
+// are running and the waiting ones holdSlot chose. The caller holds admission.
+func (s *Scheduler) reservedLocked() []int64 {
+	ids := slices.Collect(maps.Keys(s.refreshing))
+	for id := range s.waiting {
+		if s.refreshing[id] == "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
 func (s *Scheduler) scheduleReviews(ctx context.Context, launchReview func(store.PRReview)) error {
 	reviews, err := s.Store.RunningPRReviews(ctx)
 	if err != nil {
@@ -149,7 +164,7 @@ func (s *Scheduler) scheduleReviews(ctx context.Context, launchReview func(store
 			return err
 		}
 		s.admission.Lock()
-		review, found, err := s.Store.NextPRReview(ctx, limits.MaxTasks, limits.MaxTasksPerRepo, slices.Collect(maps.Keys(s.refreshing)))
+		review, found, err := s.Store.NextPRReview(ctx, limits.MaxTasks, limits.MaxTasksPerRepo, s.reservedLocked())
 		s.admission.Unlock()
 		if err != nil || !found {
 			return err
@@ -193,7 +208,7 @@ func (s *Scheduler) schedule(ctx context.Context, launch func(int64, bool)) erro
 			return err
 		}
 		s.admission.Lock()
-		task, ok, err := s.Store.NextDeliveryWithRefresh(ctx, limits.MaxTasks, limits.MaxTasksPerRepo, s.Publisher != nil, slices.Collect(maps.Keys(s.refreshing)))
+		task, ok, err := s.Store.NextDeliveryWithRefresh(ctx, limits.MaxTasks, limits.MaxTasksPerRepo, s.Publisher != nil, s.reservedLocked())
 		s.admission.Unlock()
 		if err != nil || !ok {
 			return err

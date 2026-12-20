@@ -2,12 +2,14 @@ package delivery
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/bketelsen/frosty/internal/config"
 	"github.com/bketelsen/frosty/internal/stageflow"
 	"github.com/bketelsen/frosty/internal/stageflow/fakehost"
+	"github.com/bketelsen/frosty/internal/store"
 )
 
 func (f *fixture) schedule(t *testing.T) *Scheduler {
@@ -158,4 +160,91 @@ func TestRefreshReservesSlotDuringFetch(t *testing.T) {
 	}
 	close(b.release)
 	waitFor(t, func() bool { current, _ := f.Store.Task(ctx, next.ID); return current.Status == "reviewed" })
+}
+
+func TestAdmitRefresh(t *testing.T) {
+	limits := config.Limits{MaxTasks: 4, MaxTasksPerRepo: 2}
+	for _, tc := range []struct {
+		status         string
+		busy, repoBusy int
+		want           refreshAdmission
+	}{
+		{"ci_failed", 1, 1, refreshStart},
+		{"your_review", 3, 1, refreshStart},
+		{"approved", 4, 0, refreshWait},
+		{"stale_base", 2, 2, refreshWait},
+		{"updating", 0, 2, refreshWait},
+		{"ci", 0, 0, refreshStart},
+		{"needs_scope", 0, 0, refreshDrop},
+		{"needs_scope", 4, 2, refreshDrop},
+		{"merged", 0, 0, refreshDrop},
+		{"running", 0, 0, refreshDrop},
+	} {
+		if got := admitRefresh(tc.status, tc.busy, tc.repoBusy, limits); got != tc.want {
+			t.Errorf("%s busy=%d repo=%d: got %d, want %d", tc.status, tc.busy, tc.repoBusy, got, tc.want)
+		}
+	}
+	if got := admitRefresh("ci_failed", 99, 99, config.Limits{}); got != refreshStart {
+		t.Errorf("unlimited: got %d", got)
+	}
+}
+
+func TestHoldSlotKeepsOnePerRepository(t *testing.T) {
+	held := map[int64]string{}
+	for _, c := range []struct {
+		id   int64
+		repo string
+	}{{3, "a/x"}, {5, "a/x"}, {4, "b/y"}, {9, "a/x"}} {
+		holdSlot(held, c.id, c.repo)
+	}
+	if len(held) != 2 || held[3] != "a/x" || held[4] != "b/y" {
+		t.Fatalf("held %v", held)
+	}
+}
+
+// A refresh that becomes due while every slot is busy takes the next free
+// slot in its repository, ahead of queued deliveries.
+func TestWaitingRefreshHoldsNextSlot(t *testing.T) {
+	f := newUpdate(t, 3, successful)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	b := blockingRefresh{make(chan struct{}), make(chan struct{})}
+	s := &Scheduler{Store: f.Store, Updater: b, Defaults: config.Limits{MaxTasks: 2, MaxTasksPerRepo: 1}, released: make(chan struct{}, 1)}
+	// An advisory review fills the repository's only slot.
+	_, err := f.Store.QueuePRReview(ctx, store.PRReview{Repo: f.pr.Repo, Number: 9, HeadSHA: f.base, BaseSHA: f.base})
+	requireOK(t, err)
+	review, ok, err := f.Store.NextPRReview(ctx, 2, 1, nil)
+	if err != nil || !ok {
+		t.Fatal("review not started", err)
+	}
+	done := make(chan struct{})
+	go func() { defer close(done); s.watchUpdates(ctx) }()
+	defer func() { cancel(); <-done }()
+	requireOK(t, f.Store.ApplyPRNotice(ctx, f.pr.Repo, f.pr.Number, "base_changed", f.pr.HeadSHA, false))
+	waitFor(t, func() bool {
+		s.admission.Lock()
+		defer s.admission.Unlock()
+		return slices.Contains(s.reservedLocked(), f.pr.TaskID)
+	})
+	next := queue(t, f.Store, draft(), f.base)
+	requireOK(t, f.Store.FinishPRReview(ctx, review, "error"))
+	requireOK(t, s.schedule(ctx, func(int64, bool) {}))
+	if current, err := f.Store.Task(ctx, next.ID); err != nil || current.Status != "queued" {
+		t.Fatal("queued task took the held slot", current.Status, err)
+	}
+	select {
+	case <-b.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("missing refresh")
+	}
+	requireOK(t, s.schedule(ctx, func(int64, bool) {}))
+	if current, err := f.Store.Task(ctx, next.ID); err != nil || current.Status != "queued" {
+		t.Fatal("queued task started during the refresh", current.Status, err)
+	}
+	close(b.release)
+	waitFor(t, func() bool {
+		requireOK(t, s.schedule(ctx, func(int64, bool) {}))
+		current, _ := f.Store.Task(ctx, next.ID)
+		return current.Status == "running"
+	})
 }
