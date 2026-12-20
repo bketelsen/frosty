@@ -212,7 +212,7 @@ Entities (names indicative; the builder owns the schema):
 
 A task moves through these steps; each is a segment of its progress bar:
 
-1. **Draft**: Claude writes the spec (`save_draft`). Must include an acceptance check command.
+1. **Draft**: Claude writes the spec (`save_draft`). Each draft needs an acceptance check command and a Conventional Commits title of at most 72 characters. The title becomes the PR title and the commit message.
 2. **Awaiting approval**: Claude submits drafts as a batch (`submit_batch`). Appears in Needs you.
 3. **Queued**: Brian approved; waits for a slot. Two configurable limits (owner decision): `max_tasks` (running tasks overall, default **4**) and `max_tasks_per_repo` (default **2**). Both live in config and in the settings table, editable from the dashboard settings page; a change applies to the next task picked, never stops a running one. Each task has its own checkout and branch, so two tasks on one repository don't share state; when one merges, the other's PR shows as behind and §9.5 updates it.
 4. **Implement** (attempt n of budget).
@@ -228,7 +228,7 @@ Other terminal or waiting states: `needs_scope`, `budget_exhausted`, `ci_failed`
 
 ### 9.2 Plans and batches
 
-Each task's plan is canonical JSON: repo, base branch, base SHA, spec, check command, coder model, reviewer model (must differ from the coder), budget (default 4), pipeline digests, publication target (draft PR on the repo). The plan digest is SHA-256 over the canonical JSON; the batch digest covers its plans. Port the digest and verification approach from `delivery.mjs` and `publish.mjs`.
+Each task's plan is canonical JSON: repo, base branch, base SHA, title, spec, check command, coder model, reviewer model (must differ from the coder), budget (default 4), pipeline digests, publication target (draft PR on the repo). The plan digest is SHA-256 over the canonical JSON; the batch digest covers its plans. Port the digest and verification approach from `delivery.mjs` and `publish.mjs`.
 
 Brian's approval binds the batch digest. Any change to any plan makes a new batch. Tasks run on the approved base SHA even if the branch has moved; the PR then shows as behind and §9.5 updates it (owner confirmed; today a moved base invalidates the approval).
 

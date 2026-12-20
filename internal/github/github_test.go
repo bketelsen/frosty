@@ -533,3 +533,51 @@ func TestLoadAppsPrivateKeyMode(t *testing.T) {
 		}
 	}
 }
+
+func TestBotIdentityByInstallationSlug(t *testing.T) {
+	app, _ := newTestApp(t, "configured-name", "client", 7)
+	var calls atomic.Int32
+	srv := newFakeGitHub(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" {
+			t.Error(r.Method)
+		}
+		switch r.URL.EscapedPath() {
+		case "/repos/o/one/installation", "/repos/o/two/installation":
+			fmt.Fprint(w, `{"id":42,"app_slug":"snow"}`)
+		case "/repos/o/other/installation":
+			fmt.Fprint(w, `{"id":43,"app_slug":"ice"}`)
+		case "/repos/o/missing/installation":
+			fmt.Fprint(w, `{"id":44}`)
+		case "/users/snow%5Bbot%5D":
+			switch calls.Add(1) {
+			case 1:
+				w.WriteHeader(503)
+			case 2:
+				fmt.Fprint(w, `{"id":0}`)
+			default:
+				fmt.Fprint(w, `{"id":12345678901}`)
+			}
+		case "/users/ice%5Bbot%5D":
+			fmt.Fprint(w, `{"id":456}`)
+		default:
+			t.Error(r.URL)
+			http.NotFound(w, r)
+		}
+	})
+	c := NewClient([]*App{app}, Options{APIURL: srv.URL})
+	for _, repo := range []string{"o/missing", "o/one", "o/one"} {
+		if _, _, err := c.BotIdentity(t.Context(), repo); err == nil {
+			t.Errorf("accepted invalid identity for %s", repo)
+		}
+	}
+	for _, repo := range []string{"o/one", "o/two"} {
+		name, email, err := c.BotIdentity(t.Context(), repo)
+		if err != nil || name != "snow[bot]" || email != "12345678901+snow[bot]@users.noreply.github.com" {
+			t.Fatal(repo, name, email, err)
+		}
+	}
+	name, email, err := c.BotIdentity(t.Context(), "o/other")
+	if err != nil || name != "ice[bot]" || email != "456+ice[bot]@users.noreply.github.com" || calls.Load() != 3 {
+		t.Fatal(name, email, calls.Load(), err)
+	}
+}

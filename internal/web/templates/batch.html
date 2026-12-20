@@ -5,8 +5,8 @@
   <p>Batch fingerprint <code class="sha">{{.Batch.Digest}}</code></p>
   {{range .Plans}}
   <section class="panel">
-    <h2>{{.Name}}</h2>
-    <p class="repo">{{.Repo}} · {{.BaseBranch}} · <code class="sha">{{.BaseSHA}}</code></p>
+    <h2>{{or .Title .Name}}</h2>
+    <p class="repo">{{if .Title}}{{.Name}} · {{end}}{{.Repo}} · {{.BaseBranch}} · <code class="sha">{{.BaseSHA}}</code></p>
     <details open><summary>Specification</summary><pre>{{.Spec}}</pre></details>
     <h2>Acceptance check</h2><pre>{{.Check}}</pre>
     <p>Coder <code>{{.Coder}}</code> · Reviewer <code>{{.Reviewer}}</code> · Budget {{.Budget}} attempts</p>

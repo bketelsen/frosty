@@ -27,6 +27,7 @@ type Target struct {
 
 type Draft struct {
 	Name       string    `json:"name"`
+	Title      string    `json:"title"`
 	Repo       string    `json:"repo"`
 	BaseBranch string    `json:"base_branch"`
 	Spec       string    `json:"spec"`
@@ -52,6 +53,7 @@ type Task struct {
 	BatchID      int64      `json:"batch_id"`
 	Position     int        `json:"position"`
 	Name         string     `json:"name"`
+	Title        string     `json:"title"`
 	Repo         string     `json:"repo"`
 	PlanJSON     string     `json:"plan_json"`
 	PlanDigest   string     `json:"plan_digest"`
@@ -162,7 +164,7 @@ func (s *Store) Target(ctx context.Context, repo string) (Target, bool, error) {
 	return t, err == nil, err
 }
 
-const draftCols = "name,repo,base_branch,spec,check_command,coder,reviewer,budget,created_at,updated_at"
+const draftCols = "name,title,repo,base_branch,spec,check_command,coder,reviewer,budget,created_at,updated_at"
 
 func (s *Store) SaveDraft(ctx context.Context, d Draft) error {
 	repo, err := repository(d.Repo)
@@ -174,10 +176,10 @@ func (s *Store) SaveDraft(ctx context.Context, d Draft) error {
 	}
 	return s.deliveryWrite(ctx, "saved draft", func(tx *sql.Tx) (string, error) {
 		now := stamp(time.Now())
-		_, err := tx.ExecContext(ctx, `INSERT INTO drafts (`+draftCols+`) VALUES(?,?,?,?,?,?,?,?,?,?)
- ON CONFLICT(name) DO UPDATE SET repo=excluded.repo,base_branch=excluded.base_branch,spec=excluded.spec,check_command=excluded.check_command,
+		_, err := tx.ExecContext(ctx, `INSERT INTO drafts (`+draftCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+ ON CONFLICT(name) DO UPDATE SET title=excluded.title,repo=excluded.repo,base_branch=excluded.base_branch,spec=excluded.spec,check_command=excluded.check_command,
  coder=excluded.coder,reviewer=excluded.reviewer,budget=excluded.budget,updated_at=excluded.updated_at`,
-			d.Name, repo, d.BaseBranch, d.Spec, d.Check, d.Coder, d.Reviewer, defaultBudget(d.Budget), now, now)
+			d.Name, d.Title, repo, d.BaseBranch, d.Spec, d.Check, d.Coder, d.Reviewer, defaultBudget(d.Budget), now, now)
 		return d.Name, err
 	})
 }
@@ -191,7 +193,7 @@ func (s *Store) DeleteDraft(ctx context.Context, name string) error {
 func (s *Store) Drafts(ctx context.Context) ([]Draft, error) {
 	return collect(ctx, s, func(row scanner) (Draft, error) {
 		var d Draft
-		err := row.Scan(&d.Name, &d.Repo, &d.BaseBranch, &d.Spec, &d.Check, &d.Coder, &d.Reviewer, &d.Budget, (*timestamp)(&d.CreatedAt), (*timestamp)(&d.UpdatedAt))
+		err := row.Scan(&d.Name, &d.Title, &d.Repo, &d.BaseBranch, &d.Spec, &d.Check, &d.Coder, &d.Reviewer, &d.Budget, (*timestamp)(&d.CreatedAt), (*timestamp)(&d.UpdatedAt))
 		return d, err
 	}, "SELECT "+draftCols+" FROM drafts ORDER BY name")
 }
@@ -236,8 +238,8 @@ func (s *Store) CreateBatch(ctx context.Context, digest string, tasks []Task) (B
 			if err != nil {
 				return "", err
 			}
-			if _, err = tx.ExecContext(ctx, `INSERT INTO tasks(batch_id,position,name,repo,plan_json,plan_digest,status,budget,created_at,updated_at)
- VALUES(?,?,?,?,?,?,?,?,?,?)`, b.ID, i+1, t.Name, repo, t.PlanJSON, t.PlanDigest, b.Status, defaultBudget(t.Budget), now, now); err != nil {
+			if _, err = tx.ExecContext(ctx, `INSERT INTO tasks(batch_id,position,name,title,repo,plan_json,plan_digest,status,budget,created_at,updated_at)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?)`, b.ID, i+1, t.Name, t.Title, repo, t.PlanJSON, t.PlanDigest, b.Status, defaultBudget(t.Budget), now, now); err != nil {
 				return "", err
 			}
 		}
@@ -281,13 +283,13 @@ func (s *Store) BatchesAwaiting(ctx context.Context) ([]Batch, error) {
 	return collect(ctx, s, scanBatch, "SELECT "+batchCols+" FROM batches WHERE status='awaiting_approval' ORDER BY id")
 }
 
-const taskCols = `id,batch_id,position,name,repo,plan_json,plan_digest,status,step,attempts_used,round,budget,
+const taskCols = `id,batch_id,position,name,title,repo,plan_json,plan_digest,status,step,attempts_used,round,budget,
  candidate,verdict,feedback,summary,pr_summary,error,created_at,updated_at,started_at,finished_at,update_base`
 
 func scanTask(row scanner) (Task, error) {
 	var t Task
 	var start, end timestamp
-	err := row.Scan(&t.ID, &t.BatchID, &t.Position, &t.Name, &t.Repo, &t.PlanJSON, &t.PlanDigest, &t.Status, &t.Step, &t.AttemptsUsed, &t.Round, &t.Budget,
+	err := row.Scan(&t.ID, &t.BatchID, &t.Position, &t.Name, &t.Title, &t.Repo, &t.PlanJSON, &t.PlanDigest, &t.Status, &t.Step, &t.AttemptsUsed, &t.Round, &t.Budget,
 		&t.Candidate, &t.Verdict, &t.Feedback, &t.Summary, &t.PRSummary, &t.Error, (*timestamp)(&t.CreatedAt), (*timestamp)(&t.UpdatedAt), &start, &end, &t.UpdateBase)
 	t.StartedAt, t.FinishedAt = optionalTime(start), optionalTime(end)
 	return t, err

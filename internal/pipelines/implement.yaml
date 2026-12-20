@@ -32,9 +32,9 @@ if [[ "$tree" == "$(git rev-parse %[1]s^{tree})" ]]; then
   echo "No changes from approved base" >&2
   exit 1
 fi
-candidate=$(git -c user.name=Frosty -c user.email=frosty@localhost commit-tree "$tree" -p %[1]s -m 'Frosty delivery candidate')
+candidate=$(git commit-tree "$tree" -p %[1]s -m %[2]s)
 git checkout --quiet --detach "$candidate"
-echo "$candidate"` .BaseSHA | yamlquote }}
+echo "$candidate"` .BaseSHA (shellquote .Title) | yamlquote }}
       - id: changes
         type: command
         run: {{ printf `git diff --name-status %s HEAD` .BaseSHA | yamlquote }}

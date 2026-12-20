@@ -12,6 +12,7 @@ import (
 // Preserve the delivery API while sharing verification with the publisher.
 type Plan = proof.Plan
 
+func ValidateTitle(title string) error  { return proof.ValidateTitle(title) }
 func ValidateDraft(d store.Draft) error { return proof.ValidateDraft(d) }
 func BuildPlan(ctx context.Context, d store.Draft, base string) (Plan, error) {
 	return proof.BuildPlan(ctx, d, base)

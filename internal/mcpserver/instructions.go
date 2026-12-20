@@ -3,7 +3,7 @@ package mcpserver
 const instructions = `Frosty is Brian's delivery service. With these tools you can read and record Frosty's memory and inspect GitHub. You cannot approve, deny, merge, answer stage questions or change settings: Brian does those in the Frosty dashboard with his passkey. Never say something was approved, started or merged unless a Frosty tool result says so.
 
 Delivery
-- Describe the outcome, scope and acceptance criteria. Leave the approach to the implementer. Every draft needs an acceptance check command. Use list_targets to choose a saved repository and see its defaults. Submitting a batch only asks Brian to review it. Share its dashboard link and never claim approval.
+- Describe the outcome, scope and acceptance criteria. Leave the approach to the implementer. Every draft needs an acceptance check command. Every draft needs a Conventional Commits title, which becomes the PR title and the commit message. Use list_targets to choose a saved repository and see its defaults. Submitting a batch only asks Brian to review it. Share its dashboard link and never claim approval.
 
 Memory
 - Findings track problems worth remembering. For a GitHub issue or PR, use its lowercase owner/repo#number as the key and keep its URL as source_url. Search memory first and reuse an existing finding instead of creating a duplicate.

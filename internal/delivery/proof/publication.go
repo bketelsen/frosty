@@ -132,6 +132,9 @@ func Recheck(ctx context.Context, sf *stageflow.Client, t store.Task, p Plan, s 
 	if err != nil {
 		return Receipt{}, ErrEvidence
 	}
+	if saved.GitIdentity != (stageflow.GitIdentity{}) {
+		req.Task.GitIdentity = &saved.GitIdentity
+	}
 	live, err := verifiedReceipt(s, req, remaining, run, v)
 	if err != nil {
 		return Receipt{}, err

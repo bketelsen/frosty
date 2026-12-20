@@ -199,7 +199,7 @@ func TestPRPageShowsHeadBinding(t *testing.T) {
 	d := humanDashboard(t, prtest.New(t, "frostyard", false))
 	w := get(d, "/prs/frostyard/sled/42")
 	body := w.Body.String()
-	for _, want := range []string{"Actions apply only to head", prtest.Head, prtest.Moved, "Approve and merge frostyard/sled#42 at aaaaaaa as bketelsen", "How Frosty got here", "Behind", "Link your GitHub account for frostyard in Settings", "/live/prs/frostyard/sled/42"} {
+	for _, want := range []string{"<h2>feat: sled</h2>", "work", "Actions apply only to head", prtest.Head, prtest.Moved, "Approve and merge frostyard/sled#42 at aaaaaaa as bketelsen", "How Frosty got here", "Behind", "Link your GitHub account for frostyard in Settings", "/live/prs/frostyard/sled/42"} {
 		if !strings.Contains(body, want) {
 			t.Error("missing", want)
 		}

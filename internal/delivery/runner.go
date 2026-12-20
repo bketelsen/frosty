@@ -18,6 +18,7 @@ import (
 )
 
 type Runner struct {
+	BotIdentity func(context.Context, string) (name, email string, err error)
 	Store       *store.Store
 	SF          *stageflow.Client
 	Mirrors     *gitops.Mirrors
@@ -387,6 +388,10 @@ func (r *Runner) stage(ctx context.Context, t *store.Task, p Plan, steps []store
 	if err != nil {
 		return step, out, err
 	}
+	req.Task.GitIdentity, err = r.gitIdentity(ctx, p.Repo)
+	if err != nil {
+		return step, out, err
+	}
 	if step.RunID == "" {
 		err = r.start(ctx, t, &step, p, req, source, resume)
 		if err != nil {
@@ -540,6 +545,28 @@ func implementationProgress(v stageflow.Verification, prior, budget int) (string
 		count--
 	}
 	return "implement", min(count, budget-1)
+}
+
+// Use the same backoff as start_run. A transient lookup failure must never
+// dispatch a stage with the Host's default identity.
+func (r *Runner) gitIdentity(ctx context.Context, repo string) (*stageflow.GitIdentity, error) {
+	if r.BotIdentity == nil {
+		return nil, errors.New("GitHub App bot lookup is not configured")
+	}
+	id, err := stageflow.Retry(ctx, func() (*stageflow.GitIdentity, error) {
+		name, email, err := r.BotIdentity(ctx, repo)
+		if err != nil {
+			return nil, err
+		}
+		if name == "" || email == "" {
+			return nil, errors.New("missing GitHub App bot identity")
+		}
+		return &stageflow.GitIdentity{Name: name, Email: email}, nil
+	})
+	if errors.Is(err, stageflow.ErrUnavailable) {
+		return nil, errors.New("could not resolve GitHub App bot identity after 10 minutes")
+	}
+	return id, err
 }
 
 // Every retry after an uncertain start begins with a successful lookup. Never

@@ -79,15 +79,19 @@ func Preview(ctx context.Context, gitDir, oldBase, newBase, head string) (Outcom
 		return Outcome{Kind: "already_included"}, nil
 	}
 
-	out, err := git("show", "-s", "--format=%cI", head).Output()
+	out, err := git("-c", "i18n.logOutputEncoding=UTF-8", "show", "-s", "--format=%cI%x00%an%x00%ae%x00%B", head).Output()
 	if err != nil {
-		return Outcome{}, fmt.Errorf("read reviewed commit date: %w", err)
+		return Outcome{}, fmt.Errorf("read reviewed commit metadata: %w", err)
 	}
-	date := strings.TrimSpace(string(out))
-	cmd := git("-c", "i18n.commitEncoding=UTF-8", "commit-tree", tree, "-p", newBase, "-m", "Replay Frosty candidate "+head)
+	metadata := strings.SplitN(string(out), "\x00", 4)
+	if len(metadata) != 4 {
+		return Outcome{}, errors.New("invalid reviewed commit metadata")
+	}
+	date, name, email, message := metadata[0], metadata[1], metadata[2], strings.TrimRight(metadata[3], "\n")
+	cmd := git("-c", "i18n.commitEncoding=UTF-8", "commit-tree", tree, "-p", newBase, "-m", message)
 	cmd.Env = append(cmd.Env,
-		"GIT_AUTHOR_NAME=Frosty", "GIT_AUTHOR_EMAIL=frosty@localhost", "GIT_AUTHOR_DATE="+date,
-		"GIT_COMMITTER_NAME=Frosty", "GIT_COMMITTER_EMAIL=frosty@localhost", "GIT_COMMITTER_DATE="+date)
+		"GIT_AUTHOR_NAME="+name, "GIT_AUTHOR_EMAIL="+email, "GIT_AUTHOR_DATE="+date,
+		"GIT_COMMITTER_NAME="+name, "GIT_COMMITTER_EMAIL="+email, "GIT_COMMITTER_DATE="+date)
 	out, err = cmd.Output()
 	if err != nil {
 		return Outcome{}, fmt.Errorf("create replay commit: %w", err)

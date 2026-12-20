@@ -223,7 +223,7 @@ func TestRefreshResumesAfterRestart(t *testing.T) {
 	// The push succeeded, but its synchronize notice beats the restarted worker.
 	next := git(t, f.remote, "rev-parse", f.pr.Branch)
 	requireOK(t, f.Store.ApplyPRNotice(t.Context(), f.pr.Repo, f.pr.Number, "synchronize", next, false))
-	f.u = &Updater{Runner: &Runner{Store: f.Store, Mirrors: f.Mirrors, Helper: f.Helper, SF: f.SF, ProjectRoot: f.ProjectRoot}, Store: f.Store, Mirrors: f.Mirrors, Publisher: f.u.Publisher}
+	f.u = &Updater{Runner: &Runner{BotIdentity: testBot, Store: f.Store, Mirrors: f.Mirrors, Helper: f.Helper, SF: f.SF, ProjectRoot: f.ProjectRoot}, Store: f.Store, Mirrors: f.Mirrors, Publisher: f.u.Publisher}
 	f.refresh(t, "ci")
 	if len(f.host.Starts()) != 3 {
 		t.Fatal("repeated review after lost push reply")

@@ -5,7 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/bketelsen/frosty/internal/digest"
 	"github.com/bketelsen/frosty/internal/ghrepo"
@@ -19,6 +22,7 @@ type Plan struct {
 	BaseBranch      string `json:"base_branch"`
 	BaseSHA         string `json:"base_sha"`
 	Name            string `json:"name"`
+	Title           string `json:"title,omitempty"`
 	Spec            string `json:"spec"`
 	Check           string `json:"check"`
 	Coder           string `json:"coder"`
@@ -28,7 +32,17 @@ type Plan struct {
 }
 
 func (p Plan) Params(remaining int) pipelines.Params {
-	return pipelines.Params{Coder: p.Coder, Reviewer: p.Reviewer, Check: p.Check, BaseSHA: p.BaseSHA, MaxAttempts: remaining}
+	return pipelines.Params{Title: p.Title, Coder: p.Coder, Reviewer: p.Reviewer, Check: p.Check, BaseSHA: p.BaseSHA, MaxAttempts: remaining}
+}
+
+var titleHeader = regexp.MustCompile(`^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9][a-z0-9._/-]*\))?!?: \S`)
+
+func ValidateTitle(title string) error {
+	if !utf8.ValidString(title) || utf8.RuneCountInString(title) > 72 || !titleHeader.MatchString(title) ||
+		strings.IndexFunc(title, unicode.IsControl) >= 0 || strings.ContainsAny(title, "\u2028\u2029") || strings.HasSuffix(title, ".") {
+		return errors.New(`title must be a Conventional Commits header such as "feat(textutil): add Capitalize": type(scope): description, at most 72 characters`)
+	}
+	return nil
 }
 
 func ValidateDraft(d store.Draft) error {
@@ -42,6 +56,9 @@ func ValidateDraft(d store.Draft) error {
 		if redact.Scrub(v) != v {
 			return errors.New("remove credentials from the draft")
 		}
+	}
+	if redact.Scrub(d.Title) != d.Title {
+		return errors.New("remove credentials from the draft")
 	}
 	if strings.Contains(d.BaseBranch, "..") || strings.ContainsAny(d.BaseBranch, " ~^:?*[\\") || strings.HasPrefix(d.BaseBranch, "/") || strings.HasSuffix(d.BaseBranch, "/") || d.BaseBranch == "." {
 		return errors.New("invalid base branch")
@@ -71,7 +88,7 @@ func BuildPlan(ctx context.Context, d store.Draft, baseSHA string) (Plan, error)
 	if d.Budget == 0 {
 		d.Budget = 4
 	}
-	p := Plan{Repo: strings.ToLower(d.Repo), BaseBranch: d.BaseBranch, BaseSHA: baseSHA, Name: d.Name, Spec: d.Spec, Check: d.Check, Coder: d.Coder, Reviewer: d.Reviewer, Budget: d.Budget}
+	p := Plan{Repo: strings.ToLower(d.Repo), BaseBranch: d.BaseBranch, BaseSHA: baseSHA, Name: d.Name, Title: d.Title, Spec: d.Spec, Check: d.Check, Coder: d.Coder, Reviewer: d.Reviewer, Budget: d.Budget}
 	var err error
 	p.PipelinesDigest, err = pipelines.Digest(p.Params(p.Budget))
 	if err != nil {
@@ -99,13 +116,13 @@ func StoredPlan(ctx context.Context, t store.Task) (Plan, error) {
 	if err := json.Unmarshal([]byte(t.PlanJSON), &p); err != nil {
 		return Plan{}, errors.New("invalid stored plan")
 	}
-	rebuilt, err := BuildPlan(ctx, store.Draft{Repo: p.Repo, BaseBranch: p.BaseBranch, Name: p.Name, Spec: p.Spec, Check: p.Check, Coder: p.Coder, Reviewer: p.Reviewer, Budget: p.Budget}, p.BaseSHA)
+	rebuilt, err := BuildPlan(ctx, store.Draft{Repo: p.Repo, BaseBranch: p.BaseBranch, Name: p.Name, Title: p.Title, Spec: p.Spec, Check: p.Check, Coder: p.Coder, Reviewer: p.Reviewer, Budget: p.Budget}, p.BaseSHA)
 	if err != nil {
 		return Plan{}, err
 	}
 	hash, err := digest.Of(p)
 	raw, rawErr := digest.Of(json.RawMessage(t.PlanJSON))
-	if err != nil || rawErr != nil || p != rebuilt || hash != t.PlanDigest || raw != hash || t.Name != p.Name || t.Repo != p.Repo || t.Budget != p.Budget {
+	if err != nil || rawErr != nil || p != rebuilt || hash != t.PlanDigest || raw != hash || t.Name != p.Name || t.Title != p.Title || t.Repo != p.Repo || t.Budget != p.Budget {
 		return Plan{}, errors.New("stored plan does not match its fingerprint or pipelines")
 	}
 	return p, nil

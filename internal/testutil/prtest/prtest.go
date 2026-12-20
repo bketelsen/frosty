@@ -58,7 +58,7 @@ func NewWithStatus(t *testing.T, owner string, linked bool, status string) *Fixt
 	must(err)
 	t.Cleanup(func() { st.Close() })
 	repo := owner + "/sled"
-	b, err := st.CreateBatch(ctx, "digest", []store.Task{{Name: "work", Repo: repo, PlanJSON: `{"base_sha":"` + MergeBase + `"}`}})
+	b, err := st.CreateBatch(ctx, "digest", []store.Task{{Name: "work", Title: "feat: sled", Repo: repo, PlanJSON: `{"base_sha":"` + MergeBase + `"}`}})
 	must(err)
 	must(st.DecideBatch(ctx, b.ID, b.Digest, "approved", "owner"))
 	task, _, err := st.NextQueued(ctx, 1, 1)

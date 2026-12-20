@@ -557,6 +557,10 @@ func verify(ctx context.Context, step Step, command string) (object, bool) {
 	cmd := exec.CommandContext(ctx, "bash", "-c", strings.TrimSpace(command))
 	cmd.Dir = step.Checkout
 	cmd.Env = append(cmd.Environ(), "STAGEFLOW_RUN_WORKSPACE="+step.Workspace, "STAGEFLOW_STAGE_ARTIFACTS_DIR="+step.ArtifactDir)
+	if id := step.Request.Task.GitIdentity; id != nil {
+		cmd.Env = append(cmd.Env, "GIT_AUTHOR_NAME="+id.Name, "GIT_AUTHOR_EMAIL="+id.Email,
+			"GIT_COMMITTER_NAME="+id.Name, "GIT_COMMITTER_EMAIL="+id.Email)
+	}
 	var stdout, stderr output
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	cmd.WaitDelay = time.Second

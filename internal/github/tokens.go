@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -151,6 +152,38 @@ func (c *Client) lookupInstallation(ctx context.Context, app *App, repo string) 
 		return installation{}, errors.New("github: invalid installation ID in response")
 	}
 	return installation{app: app, id: response.ID, slug: response.Slug}, nil
+}
+
+// BotIdentity returns the Git author and committer for the installed App.
+// Bot user IDs are stable across installation and access token renewals.
+func (c *Client) BotIdentity(ctx context.Context, repo string) (name, email string, err error) {
+	inst, err := c.installationForRepo(ctx, repo)
+	if err != nil {
+		return "", "", err
+	}
+	if !validRepoSegment(inst.slug) {
+		return "", "", errors.New("github: invalid App slug in installation response")
+	}
+	name = inst.slug + "[bot]"
+	c.cache.mu.Lock()
+	id := c.cache.botIDs[inst.slug]
+	c.cache.mu.Unlock()
+	if id == 0 {
+		var user struct {
+			ID int64 `json:"id"`
+		}
+		if _, err := c.REST(ctx, "", http.MethodGet, "/users/"+url.PathEscape(name), nil, &user); err != nil {
+			return "", "", err
+		}
+		if user.ID <= 0 {
+			return "", "", errors.New("github: invalid App bot user ID in response")
+		}
+		id = user.ID
+		c.cache.mu.Lock()
+		c.cache.botIDs[inst.slug] = id
+		c.cache.mu.Unlock()
+	}
+	return name, fmt.Sprintf("%d+%s@users.noreply.github.com", id, name), nil
 }
 
 func (c *Client) RepoToken(ctx context.Context, repo string, perms Permissions) (Token, error) {

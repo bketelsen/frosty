@@ -63,6 +63,9 @@ func (a *API) SaveDraft(ctx context.Context, d store.Draft) error {
 	if err != nil {
 		return err
 	}
+	if err = delivery.ValidateTitle(d.Title); err != nil {
+		return err
+	}
 	if err = delivery.ValidateDraft(d); err != nil {
 		return err
 	}
@@ -131,6 +134,9 @@ func (a *API) SubmitBatch(ctx context.Context, names []string) (BatchPreview, er
 		if _, err = a.requiredTarget(ctx, d.Repo); err != nil {
 			return BatchPreview{}, err
 		}
+		if err = delivery.ValidateTitle(d.Title); err != nil {
+			return BatchPreview{}, fmt.Errorf("draft %q: %w", name, err)
+		}
 		if err = delivery.ValidateDraft(d); err != nil {
 			return BatchPreview{}, err
 		}
@@ -153,7 +159,7 @@ func (a *API) SubmitBatch(ctx context.Context, names []string) (BatchPreview, er
 		if err != nil {
 			return BatchPreview{}, err
 		}
-		tasks = append(tasks, store.Task{Name: name, Repo: p.Repo, PlanJSON: string(body), PlanDigest: hash, Budget: p.Budget})
+		tasks = append(tasks, store.Task{Name: name, Title: p.Title, Repo: p.Repo, PlanJSON: string(body), PlanDigest: hash, Budget: p.Budget})
 		preview.Plans = append(preview.Plans, p)
 	}
 	preview.Digest, err = delivery.BatchDigest(preview.Plans)

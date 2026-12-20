@@ -22,8 +22,9 @@ type targetInput struct {
 
 type draftInput struct {
 	targetInput
-	Name string `json:"name"`
-	Spec string `json:"spec" jsonschema:"Outcome, scope and acceptance criteria"`
+	Name  string `json:"name"`
+	Title string `json:"title" jsonschema:"Conventional Commits header, e.g. feat(textutil): add Capitalize. Becomes the PR title and commit message."`
+	Spec  string `json:"spec" jsonschema:"Outcome, scope and acceptance criteria"`
 }
 
 type taskInput struct {
@@ -61,7 +62,7 @@ func deliveryTools(s *mcp.Server, a *agentapi.API) {
 		return jsonResult(1)(map[string]int64{"id": id}, err)
 	})
 	add(s, "save_draft", "Save a named spec for a saved target. Branch, check, models and budget can default from the target.", func(ctx context.Context, in draftInput) (string, error) {
-		return "Saved.", a.SaveDraft(ctx, store.Draft{Name: in.Name, Spec: in.Spec, Repo: in.Repo, BaseBranch: in.BaseBranch, Check: in.Check, Coder: in.Coder, Reviewer: in.Reviewer, Budget: in.Budget})
+		return "Saved.", a.SaveDraft(ctx, store.Draft{Name: in.Name, Title: in.Title, Spec: in.Spec, Repo: in.Repo, BaseBranch: in.BaseBranch, Check: in.Check, Coder: in.Coder, Reviewer: in.Reviewer, Budget: in.Budget})
 	})
 	add(s, "delete_draft", "Delete a draft by name.", func(ctx context.Context, in struct {
 		Name string `json:"name"`

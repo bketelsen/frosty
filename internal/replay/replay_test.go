@@ -51,7 +51,10 @@ func fixture(t *testing.T, upstream map[string]string) (source, base, tip, head 
 	gitTest(t, source, "config", "user.email", "test@localhost")
 	base = commit(t, source, "base", map[string]string{"code": "original"})
 	gitTest(t, source, "checkout", "-qb", "candidate")
-	head = commit(t, source, "candidate", map[string]string{"code": "reviewed", "new\nfile ": "add"})
+	t.Setenv("GIT_AUTHOR_NAME", "snow[bot]")
+	t.Setenv("GIT_AUTHOR_EMAIL", "123+snow[bot]@users.noreply.github.com")
+	t.Setenv("GIT_COMMITTER_NAME", "Different")
+	head = commit(t, source, "feat: café\n\nKeep this body.\nAnd this line.", map[string]string{"code": "reviewed", "new\nfile ": "add"})
 	gitTest(t, source, "checkout", "-q", "main")
 	tip = commit(t, source, "upstream", upstream)
 	t.Setenv("GIT_COMMITTER_DATE", "2026-12-19T00:00:00Z")
@@ -90,8 +93,9 @@ func TestPreviewReplaysDeterministically(t *testing.T) {
 	}
 	t.Setenv("GIT_DIR", second)
 	date := gitTest(t, second, "show", "-s", "--format=%cI", head)
-	info := gitTest(t, second, "show", "-s", "--format=%P%n%an <%ae>%n%cn <%ce>%n%aI%n%cI%n%B", want)
-	if info != strings.Join([]string{tip, "Frosty <frosty@localhost>", "Frosty <frosty@localhost>", date, date, "Replay Frosty candidate " + head}, "\n") {
+	info := gitTest(t, second, "-c", "i18n.logOutputEncoding=UTF-8", "show", "-s", "--format=%P%n%an <%ae>%n%cn <%ce>%n%aI%n%cI%n%B", want)
+	const author = "snow[bot] <123+snow[bot]@users.noreply.github.com>"
+	if info != strings.Join([]string{tip, author, author, date, date, "feat: café\n\nKeep this body.\nAnd this line."}, "\n") {
 		t.Fatalf("unexpected replay metadata: %q", info)
 	}
 	for file, data := range map[string]string{"other": "upstream", "code": "reviewed", "new\nfile ": "add"} {
