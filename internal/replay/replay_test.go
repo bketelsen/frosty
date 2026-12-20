@@ -128,3 +128,35 @@ func TestPreviewRewrittenBase(t *testing.T) {
 		t.Fatalf("rewritten base error = %v", err)
 	}
 }
+
+func TestPreviewSamePatch(t *testing.T) {
+	// Upstream changes another file: the replayed patch is the reviewed one.
+	src, base, tip, head := fixture(t, map[string]string{"other": "upstream"})
+	got, err := Preview(t.Context(), clone(t, src), base, tip, head)
+	if err != nil || got.Kind != "needs_verification" || !got.SamePatch {
+		t.Fatalf("unrelated upstream change: %+v, %v", got, err)
+	}
+}
+
+func TestPreviewChangedContextIsNotSamePatch(t *testing.T) {
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	src := t.TempDir()
+	gitTest(t, src, "init", "-q", "-b", "main")
+	gitTest(t, src, "config", "user.name", "Tester")
+	gitTest(t, src, "config", "user.email", "test@localhost")
+	lines := func(first, last string) string {
+		return strings.Join([]string{first, "b", "c", "d", "e", "f", last}, "\n") + "\n"
+	}
+	base := commit(t, src, "base", map[string]string{"code": lines("a", "g")})
+	gitTest(t, src, "checkout", "-qb", "candidate")
+	head := commit(t, src, "feat: change the last line", map[string]string{"code": lines("a", "G")})
+	gitTest(t, src, "checkout", "-q", "main")
+	// The first line is outside the merge conflict but inside the patch's
+	// context, so the replay is clean and its patch differs.
+	tip := commit(t, src, "upstream", map[string]string{"code": strings.Replace(lines("a", "g"), "e", "E", 1)})
+	got, err := Preview(t.Context(), clone(t, src), base, tip, head)
+	if err != nil || got.Kind != "needs_verification" || got.SamePatch {
+		t.Fatalf("changed context: %+v, %v", got, err)
+	}
+}

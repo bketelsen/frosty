@@ -20,9 +20,16 @@ type Params struct {
 	Coder, Reviewer, Check, BaseSHA, Title string
 	MaxAttempts                            int
 	UpdatePR                               bool
+	// Version picks the templates. An approved plan keeps the version it
+	// was approved with, so its pipelines never change under it (ADR-0021).
+	Version int
 }
 
-//go:embed implement.yaml review.yaml replay-review.yaml pr-review.yaml
+// Version 0 is the original set. Version 1 makes reviews converge and scopes
+// replay reviews to the replay (ADR-0021). New plans use Current.
+const Current = 1
+
+//go:embed implement.yaml review.yaml replay-review.yaml pr-review.yaml implement.v1.yaml review.v1.yaml replay-review.v1.yaml
 var files embed.FS
 
 func shellEscape(s string) string { return strings.ReplaceAll(s, "'", `'\''`) }
@@ -46,8 +53,18 @@ func render(name, model string, p Params) (map[string]any, error) {
 	if strings.IndexFunc(model, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }) >= 0 {
 		return nil, errors.New("model must not contain whitespace or control characters")
 	}
+	file := name
+	switch p.Version {
+	case 0:
+	case 1:
+		if name != "pr-review.yaml" {
+			file = strings.TrimSuffix(name, ".yaml") + ".v1.yaml"
+		}
+	default:
+		return nil, errors.New("unknown pipelines version")
+	}
 	var buf bytes.Buffer
-	if err := templates.ExecuteTemplate(&buf, name, p); err != nil {
+	if err := templates.ExecuteTemplate(&buf, file, p); err != nil {
 		return nil, err
 	}
 	var body map[string]any

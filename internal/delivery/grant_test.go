@@ -82,6 +82,7 @@ func TestGrantRefusesReviewerNeedsScope(t *testing.T) {
 }
 
 func TestGrantedAttemptCorrectsConflict(t *testing.T) {
+	legacyPipelines(t) // version 1 has a conflict allowance: see converge_test.go
 	f := newUpdate(t, 1, successful)
 	ctx := t.Context()
 	base := f.move(t, "hello.txt", "conflict")

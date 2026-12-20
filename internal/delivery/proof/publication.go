@@ -37,7 +37,7 @@ func PublicationEvidence(ctx context.Context, sf *stageflow.Client, t store.Task
 			return "", ErrEvidence
 		}
 	}
-	sha, previous, feedback, checkout := p.BaseSHA, "", "", ""
+	sha, previous, feedback, checkout, reviewed := p.BaseSHA, "", "", "", ""
 	for round := 1; round <= t.Round; round++ {
 		remaining += Granted(steps, round)
 		for _, s := range steps {
@@ -68,6 +68,7 @@ func PublicationEvidence(ctx context.Context, sf *stageflow.Client, t store.Task
 			extra["previous_review"] = previous
 			extra["implementer_claims"] = work.Summary
 		}
+		ReviewInput(p, extra, reviewed, feedback, remaining)
 		review := FindStep(steps, round, "review")
 		decision, err := Recheck(ctx, sf, t, p, review, sha, remaining, extra)
 		if err != nil {
@@ -83,7 +84,7 @@ func PublicationEvidence(ctx context.Context, sf *stageflow.Client, t store.Task
 		} else if decision.Verdict != t.Verdict || decision.Summary != t.Summary || decision.PRSummary != t.PRSummary || sha != t.Candidate || budget-remaining != t.AttemptsUsed {
 			return "", ErrEvidence
 		}
-		previous, feedback, checkout = review.RunID, decision.Summary, review.Checkout
+		previous, feedback, checkout, reviewed = review.RunID, decision.Summary, review.Checkout, sha
 	}
 	return checkout, nil
 }

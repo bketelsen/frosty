@@ -2,6 +2,7 @@
 package replay
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -15,6 +16,9 @@ type Outcome struct {
 	Kind   string
 	Commit string
 	Paths  []string
+	// SamePatch says the replayed commit changes exactly what the reviewed
+	// head changed, with the same surrounding lines (equal git patch-id).
+	SamePatch bool
 }
 
 var ErrBaseRewritten = errors.New("base branch was rewritten")
@@ -96,7 +100,37 @@ func Preview(ctx context.Context, gitDir, oldBase, newBase, head string) (Outcom
 	if err != nil {
 		return Outcome{}, fmt.Errorf("create replay commit: %w", err)
 	}
-	return Outcome{Kind: "needs_verification", Commit: strings.TrimSpace(string(out))}, nil
+	replayed := strings.TrimSpace(string(out))
+	reviewedID, err := patchID(git, oldBase, head)
+	if err != nil {
+		return Outcome{}, err
+	}
+	replayedID, err := patchID(git, newBase, replayed)
+	if err != nil {
+		return Outcome{}, err
+	}
+	return Outcome{Kind: "needs_verification", Commit: replayed, SamePatch: reviewedID != "" && reviewedID == replayedID}, nil
+}
+
+// patchID hashes the change from one commit to another. --verbatim keeps
+// whitespace, and the default context lines are part of the hash, so only a
+// byte-identical change with the same surrounding lines matches.
+func patchID(git func(...string) *exec.Cmd, from, to string) (string, error) {
+	diff, err := git("diff-tree", "-p", "--no-color", "--full-index", "--no-renames", "--no-ext-diff", "--no-textconv", from, to).Output()
+	if err != nil {
+		return "", fmt.Errorf("diff replay patch: %w", err)
+	}
+	cmd := git("patch-id", "--verbatim")
+	cmd.Stdin = bytes.NewReader(diff)
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("hash replay patch: %w", err)
+	}
+	id, _, _ := strings.Cut(strings.TrimSpace(string(out)), " ")
+	if id != "" && !commitID.MatchString(id) {
+		return "", errors.New("invalid patch ID")
+	}
+	return id, nil
 }
 
 func exitOne(err error) bool {

@@ -29,10 +29,16 @@ type Plan struct {
 	Reviewer        string `json:"reviewer"`
 	Budget          int    `json:"budget"`
 	PipelinesDigest string `json:"pipelines_digest"`
+	// Pipelines is the template version the owner approved. Plans approved
+	// before versioning have none, which is version 0, so their canonical
+	// JSON and digests are unchanged (ADR-0021).
+	Pipelines int `json:"pipelines,omitempty"`
 }
 
+// Stageflow allows at most 10 repair attempts per run. Grants and a conflict
+// allowance can leave more than that in hand; a later run gets the rest.
 func (p Plan) Params(remaining int) pipelines.Params {
-	return pipelines.Params{Title: p.Title, Coder: p.Coder, Reviewer: p.Reviewer, Check: p.Check, BaseSHA: p.BaseSHA, MaxAttempts: remaining}
+	return pipelines.Params{Title: p.Title, Coder: p.Coder, Reviewer: p.Reviewer, Check: p.Check, BaseSHA: p.BaseSHA, MaxAttempts: min(remaining, 10), Version: p.Pipelines}
 }
 
 var titleHeader = regexp.MustCompile(`^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9][a-z0-9._/-]*\))?!?: \S`)
@@ -78,7 +84,14 @@ func ValidateDraft(d store.Draft) error {
 	return nil
 }
 
+// BuildPlan binds a draft to the current pipelines version.
 func BuildPlan(ctx context.Context, d store.Draft, baseSHA string) (Plan, error) {
+	return BuildPlanVersion(ctx, d, baseSHA, pipelines.Current)
+}
+
+// BuildPlanVersion binds a draft to a given pipelines version. StoredPlan
+// uses it to rebuild an approved plan with the version it was approved with.
+func BuildPlanVersion(ctx context.Context, d store.Draft, baseSHA string, version int) (Plan, error) {
 	if err := ctx.Err(); err != nil {
 		return Plan{}, err
 	}
@@ -88,7 +101,10 @@ func BuildPlan(ctx context.Context, d store.Draft, baseSHA string) (Plan, error)
 	if d.Budget == 0 {
 		d.Budget = 4
 	}
-	p := Plan{Repo: strings.ToLower(d.Repo), BaseBranch: d.BaseBranch, BaseSHA: baseSHA, Name: d.Name, Title: d.Title, Spec: d.Spec, Check: d.Check, Coder: d.Coder, Reviewer: d.Reviewer, Budget: d.Budget}
+	if version < 0 || version > pipelines.Current {
+		return Plan{}, errors.New("unknown pipelines version")
+	}
+	p := Plan{Repo: strings.ToLower(d.Repo), BaseBranch: d.BaseBranch, BaseSHA: baseSHA, Name: d.Name, Title: d.Title, Spec: d.Spec, Check: d.Check, Coder: d.Coder, Reviewer: d.Reviewer, Budget: d.Budget, Pipelines: version}
 	var err error
 	p.PipelinesDigest, err = pipelines.Digest(p.Params(p.Budget))
 	if err != nil {
@@ -116,7 +132,7 @@ func StoredPlan(ctx context.Context, t store.Task) (Plan, error) {
 	if err := json.Unmarshal([]byte(t.PlanJSON), &p); err != nil {
 		return Plan{}, errors.New("invalid stored plan")
 	}
-	rebuilt, err := BuildPlan(ctx, store.Draft{Repo: p.Repo, BaseBranch: p.BaseBranch, Name: p.Name, Title: p.Title, Spec: p.Spec, Check: p.Check, Coder: p.Coder, Reviewer: p.Reviewer, Budget: p.Budget}, p.BaseSHA)
+	rebuilt, err := BuildPlanVersion(ctx, store.Draft{Repo: p.Repo, BaseBranch: p.BaseBranch, Name: p.Name, Title: p.Title, Spec: p.Spec, Check: p.Check, Coder: p.Coder, Reviewer: p.Reviewer, Budget: p.Budget}, p.BaseSHA, p.Pipelines)
 	if err != nil {
 		return Plan{}, err
 	}

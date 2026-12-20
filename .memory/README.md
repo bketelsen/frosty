@@ -47,7 +47,8 @@ each add a record add 2 different files, so they do not conflict.
 - Never record credentials or non-public vulnerability details.
 - A blocking review point adds a record in the PR that fixes it (core
   [quality loop](https://github.com/frostyard/core/blob/main/docs/design/quality-loop.md),
-  Learn station).
+  Learn station). Frosty's own review rounds and conflict corrections are
+  not reviews for this rule ([ADR-0021](../docs/adr/0021-make-reviews-converge-and-scope-replay-reviews-to-the-replay.md)).
 
 This repository has 1 form: the folder. The old single file does not come
 back. The template ships with no records, so a new repository starts with an
