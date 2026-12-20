@@ -3,6 +3,7 @@ package ci
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
@@ -48,7 +49,7 @@ func (w *Watcher) checkMerge(ctx context.Context, t store.Task) (bool, error) {
 	if left > 0 {
 		poll, cancel := context.WithTimeout(ctx, left)
 		defer cancel()
-		done, err := w.pollMerge(poll, p, m, elapsed)
+		done, err := w.pollMerge(poll, p, m, elapsed, squashHeadline(t, p))
 		if done || ctx.Err() != nil || poll.Err() == nil && w.now().Before(m.StartedAt.Add(w.MergeTimeout())) {
 			return done, err
 		}
@@ -56,7 +57,16 @@ func (w *Watcher) checkMerge(ctx context.Context, t store.Task) (bool, error) {
 	return true, w.Store.EndMergeWait(ctx, p, m.ApprovalID, "Timed out waiting for required merge checks")
 }
 
-func (w *Watcher) pollMerge(ctx context.Context, p store.PR, m store.MergeWait, elapsed time.Duration) (bool, error) {
+// squashHeadline is the approved title with GitHub's " (#N)" suffix. Tasks
+// from before titles keep GitHub's default message.
+func squashHeadline(t store.Task, p store.PR) string {
+	if t.Title == "" {
+		return ""
+	}
+	return fmt.Sprintf("%s (#%d)", t.Title, p.Number)
+}
+
+func (w *Watcher) pollMerge(ctx context.Context, p store.PR, m store.MergeWait, elapsed time.Duration, headline string) (bool, error) {
 	tok, err := w.GitHub.RepoToken(ctx, p.Repo, github.ReadPermissions)
 	if err != nil {
 		return false, err
@@ -146,7 +156,7 @@ func (w *Watcher) pollMerge(ctx context.Context, p store.PR, m store.MergeWait, 
 	if ctx.Err() != nil || w.now().Sub(m.StartedAt) >= w.MergeTimeout() {
 		return false, context.DeadlineExceeded
 	}
-	merged, _, err := w.GitHub.MergePull(ctx, github.Token{Value: access}, node, m.Head, m.Method)
+	merged, _, err := w.GitHub.MergePull(ctx, github.Token{Value: access}, node, m.Head, m.Method, headline)
 	if err != nil || !merged {
 		return false, err
 	}

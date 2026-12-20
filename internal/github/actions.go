@@ -98,14 +98,25 @@ func mergeVars(nodeID, head, method string) map[string]any {
 	return map[string]any{"id": nodeID, "head": head, "method": strings.ToUpper(method)}
 }
 
-func (c *Client) MergePull(ctx context.Context, user Token, nodeID, head, method string) (merged, blocked bool, err error) {
-	const query = `mutation($id: ID!, $head: GitObjectID!, $method: PullRequestMergeMethod!) {
+// MergePull merges at exactly head. For a squash merge with a headline, it
+// sets the commit message to that headline and an empty body: GitHub's default
+// squash message adds a Co-authored-by trailer for every commit author other
+// than the merger.
+func (c *Client) MergePull(ctx context.Context, user Token, nodeID, head, method, headline string) (merged, blocked bool, err error) {
+	query := `mutation($id: ID!, $head: GitObjectID!, $method: PullRequestMergeMethod!) {
  mergePullRequest(input:{pullRequestId:$id, expectedHeadOid:$head, mergeMethod:$method}) { pullRequest { merged } }
  }`
+	vars := mergeVars(nodeID, head, method)
+	if headline != "" && strings.EqualFold(method, "squash") {
+		query = `mutation($id: ID!, $head: GitObjectID!, $method: PullRequestMergeMethod!, $headline: String!, $body: String!) {
+ mergePullRequest(input:{pullRequestId:$id, expectedHeadOid:$head, mergeMethod:$method, commitHeadline:$headline, commitBody:$body}) { pullRequest { merged } }
+ }`
+		vars["headline"], vars["body"] = headline, ""
+	}
 	var result struct {
 		MergePullRequest struct{ PullRequest struct{ Merged bool } }
 	}
-	err = c.GraphQL(ctx, user.Value, query, mergeVars(nodeID, head, method), &result)
+	err = c.GraphQL(ctx, user.Value, query, vars, &result)
 	if err != nil {
 		msg := strings.ToLower(err.Error())
 		if strings.Contains(msg, "required status check") || strings.Contains(msg, "is not mergeable") {

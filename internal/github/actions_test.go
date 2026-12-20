@@ -35,14 +35,40 @@ func TestMergePullSendsExpectedHeadOid(t *testing.T) {
 		fmt.Fprint(w, `{"data":{"mergePullRequest":{"pullRequest":{"merged":true}}}}`)
 	})
 	tok := Token{Value: "user"}
-	if merged, blocked, err := c.MergePull(t.Context(), tok, "node", "bound", "squash"); !merged || blocked || err != nil {
+	if merged, blocked, err := c.MergePull(t.Context(), tok, "node", "bound", "squash", ""); !merged || blocked || err != nil {
 		t.Fatal(merged, blocked, err)
+	}
+}
+func TestMergePullSendsSquashMessage(t *testing.T) {
+	for _, tc := range []struct {
+		method, headline string
+		message          bool
+	}{{"squash", "feat: sled (#42)", true}, {"squash", "", false}, {"merge", "feat: sled (#42)", false}, {"rebase", "feat: sled (#42)", false}} {
+		c := actionClient(t, func(w http.ResponseWriter, r *http.Request) {
+			var body struct {
+				Query     string
+				Variables map[string]any
+			}
+			if json.NewDecoder(r.Body).Decode(&body) != nil {
+				t.Error("invalid request")
+			}
+			headline, hasHeadline := body.Variables["headline"]
+			commitBody, hasBody := body.Variables["body"]
+			sent := strings.Contains(body.Query, "commitHeadline:$headline") && strings.Contains(body.Query, "commitBody:$body")
+			if sent != tc.message || hasHeadline != tc.message || hasBody != tc.message || tc.message && (headline != tc.headline || commitBody != "") {
+				t.Errorf("%s %q: query %q, variables %v", tc.method, tc.headline, body.Query, body.Variables)
+			}
+			fmt.Fprint(w, `{"data":{"mergePullRequest":{"pullRequest":{"merged":true}}}}`)
+		})
+		if merged, _, err := c.MergePull(t.Context(), Token{Value: "user"}, "node", "bound", tc.method, tc.headline); !merged || err != nil {
+			t.Fatal(merged, err)
+		}
 	}
 }
 func TestMergePullBlockedByChecks(t *testing.T) {
 	for _, msg := range []string{"Required status checks are expected", "Pull Request is not mergeable", "Head branch was modified"} {
 		c := actionClient(t, func(w http.ResponseWriter, r *http.Request) { fmt.Fprintf(w, `{"errors":[{"message":%q}]}`, msg) })
-		merged, blocked, err := c.MergePull(t.Context(), Token{}, "n", "sha", "merge")
+		merged, blocked, err := c.MergePull(t.Context(), Token{}, "n", "sha", "merge", "")
 		if merged || blocked == strings.HasPrefix(msg, "Head") || blocked != (err == nil) {
 			t.Fatal(msg, merged, blocked, err)
 		}

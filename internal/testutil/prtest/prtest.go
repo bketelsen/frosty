@@ -39,6 +39,9 @@ type Fixture struct {
 	Head, Review, Method                             string
 	Ready, Blocked, Auto, Green, Closed, MoveOnReady bool
 	Writes                                           []string
+	// MergeMessage holds commitHeadline and commitBody from the merge
+	// mutation, when it sent them.
+	MergeMessage map[string]string
 }
 
 func New(t *testing.T, owner string, linked bool) *Fixture {
@@ -175,6 +178,14 @@ func NewWithStatus(t *testing.T, owner string, linked bool, status string) *Fixt
 				return
 			}
 			f.Writes = append(f.Writes, "merge")
+			for _, key := range []string{"headline", "body"} {
+				if v, ok := b.Variables[key]; ok {
+					if f.MergeMessage == nil {
+						f.MergeMessage = map[string]string{}
+					}
+					f.MergeMessage[key] = v
+				}
+			}
 			fmt.Fprint(w, `{"data":{"mergePullRequest":{"pullRequest":{"merged":true}}}}`)
 		case root + "/actions/runs":
 			if r.URL.Query().Get("head_sha") != Head {
