@@ -82,9 +82,10 @@ func TestReconcilerSkipsPRsTheWatcherPolls(t *testing.T) {
 }
 
 // Tasks stopped for any other reason still leave Needs you once their PR is
-// merged or closed on GitHub.
+// merged or closed on GitHub. A finished task, such as a withdrawn one, keeps
+// its status, and the reconciler still records its PR's state.
 func TestReconcilerCoversEveryTaskStatus(t *testing.T) {
-	for _, status := range []string{"needs_scope", "stale_base", "budget_exhausted", "publish_refused", "error", "question", "withdrawn"} {
+	for _, status := range []string{"needs_scope", "stale_base", "budget_exhausted", "publish_refused", "error", "question"} {
 		t.Run(status+" merged", func(t *testing.T) {
 			f := prtest.NewWithStatus(t, "frostyard", false, status)
 			f.Closed, f.Merged = true, true
@@ -102,4 +103,20 @@ func TestReconcilerCoversEveryTaskStatus(t *testing.T) {
 			}
 		})
 	}
+	t.Run("withdrawn merged", func(t *testing.T) {
+		f := prtest.NewWithStatus(t, "frostyard", false, "withdrawn")
+		f.Closed, f.Merged = true, true
+		task, pr := reconcile(t, f)
+		if task.Status != "withdrawn" || pr.State != "merged" {
+			t.Fatalf("task %q, PR %q", task.Status, pr.State)
+		}
+	})
+	t.Run("withdrawn closed", func(t *testing.T) {
+		f := prtest.NewWithStatus(t, "frostyard", false, "withdrawn")
+		f.Closed = true
+		task, pr := reconcile(t, f)
+		if task.Status != "withdrawn" || pr.State != "closed" {
+			t.Fatalf("task %q, PR %q", task.Status, pr.State)
+		}
+	})
 }
