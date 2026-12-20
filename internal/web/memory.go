@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/starfederation/datastar-go/datastar"
@@ -202,4 +203,24 @@ func (s *Server) finishAction(w http.ResponseWriter, r *http.Request, err error,
 	default:
 		w.WriteHeader(http.StatusNoContent)
 	}
+}
+
+// refHref returns the dashboard path a link reference points at, or "" when
+// the reference has no page. Only task, batch and watch targets are linked.
+func refHref(ref string) string {
+	kind, key, _ := strings.Cut(ref, ":")
+	switch kind {
+	case "task", "batch":
+		if id, err := strconv.ParseInt(key, 10, 64); err == nil && id > 0 {
+			if kind == "batch" {
+				return "/batches/" + key
+			}
+			return "/tasks/" + key
+		}
+	case "watch":
+		if key != "" {
+			return "#watch-" + key
+		}
+	}
+	return ""
 }

@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-20",
+  "scope": "internal/agentapi link validation",
+  "correction": "A ref kind that names a row by number needs a positive integer naming an existing row, not a canonical spelling; accept zero-padded ids and store the canonical form so dashboard links resolve.",
+  "evidence": "Review of bketelsen/frosty link-refs: agentapi.go rejected task:01 although task 1 exists",
+  "promoted_to": "internal/agentapi/agentapi_test.go"
+}

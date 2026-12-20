@@ -19,7 +19,7 @@
       <thead><tr><th>Repo</th><th>Every</th><th>Last look</th><th>Attention</th><th></th></tr></thead>
       <tbody>
         {{range .Watches}}
-        <tr>
+        <tr id="watch-{{.Repo}}">
           <td class="repo">{{.Repo}}{{if not .Enabled}} <span class="badge b-ice">Paused</span>{{end}}</td>
           <td>{{.EveryHours}} h</td>
           <td>{{if .LastSuccess.IsZero}}Never{{else}}<time datetime="{{.LastSuccess.Format "2006-01-02T15:04:05Z07:00"}}">{{.LastSuccess.Local.Format "Jan 2 15:04"}}</time>{{end}}</td>
@@ -50,7 +50,7 @@
   <div class="row">
     <div class="main">
       <div class="title">{{.Title}}</div>
-      <div class="meta">{{.Repo}}{{with .SourceURL}} · <a href="{{.}}" rel="noreferrer">Source</a>{{end}}{{range .Refs}} · {{.}}{{end}}</div>
+      <div class="meta">{{.Repo}}{{with .SourceURL}} · <a href="{{.}}" rel="noreferrer">Source</a>{{end}}{{range .Refs}} · {{template "ref" .}}{{end}}</div>
       {{if eq .Status "deferred"}}<div class="meta">{{.DeferReason}} · Revisit when {{.RevisitWhen}}</div>{{end}}
     </div>
     <span class="badge {{if eq .Status "deferred"}}b-warn{{else}}b-ice{{end}}">{{.Status}}</span>
@@ -69,8 +69,10 @@
     <div class="links">{{.Done}}/{{len .Milestones}} milestones done</div>
     <div class="bar"><b style="width:{{.Percent}}%"></b></div>
     {{with .Next}}<div>Next · <b>{{.Title}}</b> · {{.Acceptance}}</div>{{end}}
-    {{range .Links}}<div class="links">{{.From}} → {{.To}} {{.Relation}}{{with .URL}} · <a href="{{.}}" rel="noreferrer">Evidence</a>{{end}}</div>{{end}}
+    {{range .Links}}<div class="links">{{template "ref" .From}} → {{template "ref" .To}} {{.Relation}}{{with .URL}} · <a href="{{.}}" rel="noreferrer">Evidence</a>{{end}}</div>{{end}}
   </article>
   {{else}}<div class="empty">No plans yet.</div>{{end}}
 </section>
 {{end}}
+
+{{define "ref"}}{{$h := refHref .}}{{if $h}}<a href="{{$h}}">{{.}}</a>{{else}}{{.}}{{end}}{{end}}

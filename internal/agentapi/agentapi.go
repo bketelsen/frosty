@@ -3,6 +3,7 @@ package agentapi
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/url"
 	"regexp"
@@ -115,8 +116,8 @@ func (a *API) SaveMilestone(ctx context.Context, in store.MilestoneInput) (store
 }
 
 func (a *API) Link(ctx context.Context, l store.Link) error {
-	for _, ref := range []string{l.From, l.To} {
-		kind, key, _ := strings.Cut(ref, ":")
+	for _, ref := range []*string{&l.From, &l.To} {
+		kind, key, _ := strings.Cut(*ref, ":")
 		if strings.TrimSpace(key) == "" {
 			return &store.ValidationError{Field: "ref", Message: "expected kind:value"}
 		}
@@ -130,6 +131,34 @@ func (a *API) Link(ctx context.Context, l store.Link) error {
 			if number, err := strconv.Atoi(n); err != nil || number < 1 {
 				return &store.ValidationError{Field: "ref", Message: "expected owner/repo#number"}
 			}
+		case "task", "batch":
+			id, err := strconv.ParseInt(key, 10, 64)
+			if err != nil || id < 1 || strings.Trim(key, "0123456789") != "" {
+				return &store.ValidationError{Field: "ref", Message: "expected " + kind + ":positive number"}
+			}
+			if kind == "task" {
+				_, err = a.st.Task(ctx, id)
+			} else {
+				_, _, err = a.st.Batch(ctx, id)
+			}
+			if errors.Is(err, store.ErrNotFound) {
+				return &store.ValidationError{Field: "ref", Message: kind + " not found"}
+			}
+			if err != nil {
+				return err
+			}
+			*ref = kind + ":" + strconv.FormatInt(id, 10)
+		case "watch":
+			repo, err := ghread.ValidRepo(key)
+			if err != nil {
+				return err
+			}
+			if _, err = a.st.GetMemory(ctx, "watch:"+repo); errors.Is(err, store.ErrNotFound) {
+				return &store.ValidationError{Field: "ref", Message: "watch not found"}
+			} else if err != nil {
+				return err
+			}
+			*ref = "watch:" + repo
 		default:
 			return &store.ValidationError{Field: "ref", Message: "unknown kind"}
 		}
