@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/net/html"
+
 	"github.com/bketelsen/frosty/internal/store"
 )
 
@@ -166,5 +168,67 @@ func TestLiveMemoryStreamsOnChange(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatal("subscriber leaked")
 		}
+	}
+}
+
+func watchBadges(t *testing.T, body string) []*html.Node {
+	t.Helper()
+	doc, err := html.Parse(strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var badges []*html.Node
+	walk(doc, func(n *html.Node) {
+		if n.Type == html.ElementNode && n.Data == "span" && strings.Contains(" "+attr(n, "class")+" ", " badge ") && (strings.Contains(attr(n, "class"), "b-ok") || strings.Contains(attr(n, "class"), "b-warn")) {
+			badges = append(badges, n)
+		}
+	})
+	return badges
+}
+
+func TestMemoryBadgeShowsWhatWasChecked(t *testing.T) {
+	st, h := testServer(t)
+	c := t.Context()
+	at := time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)
+	for _, repo := range []string{"a/quiet", "a/flagged"} {
+		if _, err := st.SaveWatch(c, store.WatchInput{Repo: repo}); err != nil {
+			t.Fatal(err)
+		}
+		snap := store.Snapshot{ID: "s-" + repo[2:], Repo: repo, DefaultBranch: "trunk", State: "active", ObservedAt: at, PullRequests: 3, Runs: 7, FailedWorkflows: 2}
+		if repo == "a/quiet" {
+			snap.PullRequests, snap.FailedWorkflows = 0, 0
+		}
+		if err := st.SaveSnapshot(c, snap, nil); err != nil {
+			t.Fatal(err)
+		}
+		attention := ""
+		if repo == "a/flagged" {
+			attention = "Open PRs: 3, Failing workflows: 2"
+		}
+		if err := st.UpdateWatchResult(c, repo, at, at.Add(time.Hour), attention, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	body := get(identified(h), "/memory").Body.String()
+	if strings.Contains(body, "Quiet") {
+		t.Fatal("Quiet still shown")
+	}
+	badges := watchBadges(t, body)
+	if len(badges) != 2 {
+		t.Fatalf("got %d badges", len(badges))
+	}
+	var ok, warn *html.Node
+	for _, b := range badges {
+		if strings.Contains(attr(b, "class"), "b-ok") {
+			ok = b
+		} else {
+			warn = b
+		}
+	}
+	if ok == nil || text(ok) != "0 open PRs · 0 failing workflows" || attr(ok, "title") != "Newest run of each workflow among the last 7 runs on trunk. Issues are not checked." {
+		t.Fatalf("ok badge wrong: %q", text(ok))
+	}
+	if warn == nil || text(warn) != "Open PRs: 3, Failing workflows: 2" {
+		t.Fatal("flag missing")
 	}
 }

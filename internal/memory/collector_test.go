@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/url"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -165,6 +166,57 @@ func TestRepeatedFailureAddsOneEvent(t *testing.T) {
 	ws, err := c.Store.Watches(t.Context())
 	want := "Collection failed: repository renamed or moved. Retrying at " + now.Local().Format("15:04") + "."
 	if err != nil || ws[0].Error != want || !ws[0].NextDue.Equal(now) {
+		t.Fatal(ws, err)
+	}
+}
+
+type conclusionReader struct {
+	*fakeReader
+	runs     string
+	archived bool
+}
+
+func (f conclusionReader) JSON(ctx context.Context, repo, path string, q url.Values, out any) (bool, error) {
+	switch path {
+	case "":
+		return false, json.Unmarshal([]byte(`{"full_name":"A/Good","default_branch":"main","html_url":"https://example.org","archived":`+strconv.FormatBool(f.archived)+`}`), out)
+	case "/actions/runs":
+		return false, json.Unmarshal([]byte(`{"workflow_runs":[`+f.runs+`]}`), out)
+	}
+	return f.fakeReader.JSON(ctx, repo, path, q, out)
+}
+
+func runOf(workflow, number int, conclusion string) string {
+	return `{"workflow_id":` + strconv.Itoa(workflow) + `,"run_number":` + strconv.Itoa(number) + `,"status":"completed","conclusion":"` + conclusion + `"}`
+}
+
+func TestFailingConclusions(t *testing.T) {
+	for conclusion, want := range map[string]int{"failure": 1, "startup_failure": 1, "timed_out": 1, "cancelled": 0, "success": 0, "skipped": 0, "neutral": 0} {
+		c := setup(t)
+		c.Reader = conclusionReader{fakeReader: &fakeReader{t: t}, runs: runOf(1, 1, conclusion)}
+		if got := refresh(t, c).FailedWorkflows; got != want {
+			t.Errorf("%s: got %d failing, want %d", conclusion, got, want)
+		}
+	}
+}
+
+func TestOlderFailureAfterNewerSuccessDoesNotCount(t *testing.T) {
+	c := setup(t)
+	c.Reader = conclusionReader{fakeReader: &fakeReader{t: t}, runs: runOf(1, 2, "success") + "," + runOf(1, 1, "startup_failure")}
+	if got := refresh(t, c).FailedWorkflows; got != 0 {
+		t.Fatal(got)
+	}
+}
+
+func TestArchivedRepositoryRaisesFlag(t *testing.T) {
+	c := setup(t)
+	if _, err := c.Store.SaveWatch(t.Context(), store.WatchInput{Repo: "a/good", MinPRs: new(0), MinFailures: new(0)}); err != nil {
+		t.Fatal(err)
+	}
+	c.Reader = conclusionReader{fakeReader: &fakeReader{t: t}, runs: runOf(1, 1, "success"), archived: true}
+	refresh(t, c)
+	ws, err := c.Store.Watches(t.Context())
+	if err != nil || ws[0].Attention != "Archived" {
 		t.Fatal(ws, err)
 	}
 }

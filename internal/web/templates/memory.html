@@ -25,7 +25,7 @@
           <td>{{if .LastSuccess.IsZero}}Never{{else}}<time datetime="{{.LastSuccess.Format "2006-01-02T15:04:05Z07:00"}}">{{.LastSuccess.Local.Format "Jan 2 15:04"}}</time>{{end}}</td>
           <td>
             {{with .Error}}<div class="badge b-bad">{{.}}</div>{{end}}
-            {{if .Attention}}<span class="badge b-warn">{{.Attention}}</span>{{else if and (not .LastSuccess.IsZero) (not .Error)}}<span class="badge b-ok">Quiet</span>{{end}}
+            {{if .Attention}}<span class="badge b-warn">{{.Attention}}</span>{{else if and (not .LastSuccess.IsZero) (not .Error) .Checked}}<span class="badge b-ok" title="{{.CheckedTitle}}">{{.Checked}}</span>{{end}}
           </td>
           <td>{{if $.CanCheck}}<button class="btn" data-memory-action="check" data-repo="{{.Repo}}">Check now</button> {{end}}<button class="btn" data-repo="{{.Repo}}" data-paused="{{.Enabled}}"
              data-on:click="@post('/memory/watches/pause', {payload: {repo: el.dataset.repo, paused: el.dataset.paused === 'true'}})">{{if .Enabled}}Pause{{else}}Resume{{end}}</button></td>

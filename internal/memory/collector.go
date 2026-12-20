@@ -84,6 +84,9 @@ func (c *Collector) observe(ctx context.Context, w store.Watch) (store.Snapshot,
 		if w.MinFailures > 0 && snap.FailedWorkflows >= w.MinFailures {
 			flags = append(flags, "Failing workflows: "+strconv.Itoa(snap.FailedWorkflows))
 		}
+		if snap.State == "archived" {
+			flags = append(flags, "Archived")
+		}
 		attention = strings.Join(flags, ", ")
 	}
 	if saveErr := c.Store.UpdateWatchResult(ctx, w.Repo, last, next, attention, errText); saveErr != nil {
@@ -192,7 +195,8 @@ func (c *Collector) fetch(ctx context.Context, repo string) (store.Snapshot, []s
 		}
 	}
 	for _, r := range latest {
-		if r.Conclusion == "failure" {
+		switch r.Conclusion {
+		case "failure", "startup_failure", "timed_out":
 			snap.FailedWorkflows++
 		}
 	}
