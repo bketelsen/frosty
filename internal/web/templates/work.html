@@ -66,6 +66,9 @@
         {{end}}
       {{else if eq .Status "publish_refused"}}
         <span class="badge b-bad">Publish refused</span>
+      {{else if eq .Status "approved"}}
+        <span class="badge b-you">Approved</span>
+        {{with $pr}}<a class="btn you" href="/prs/{{.Repo}}/{{.Number}}#merge">Merge on the PR page 🔑</a>{{end}}
       {{else}}<span class="badge b-warn">{{.Status}}</span>{{end}}
       {{with $pr}}{{template "pr-link" .}}{{end}}
       {{template "task-actions" (taskActions . $pr (index $.ActiveRuns .ID))}}
@@ -78,7 +81,7 @@
     {{range .Running}}
     <div class="row">
       <div class="main"><div class="title">{{.Name}}</div><div class="repo">{{.Repo}}{{with index $.PRs .ID}} · {{template "pr-link" .}}{{end}}</div>
-        <div class="meta">attempt {{.Attempt}} of {{.Budget}} · round {{.Round}} · {{.Elapsed}} elapsed</div>
+        <div class="meta">{{if .Attempt}}attempt {{.Attempt}} of {{.Budget}}{{else}}no attempt charged yet of {{.Budget}}{{end}} · round {{.Round}} · {{.Elapsed}} elapsed</div>
         {{with index $.PRs .ID}}{{with .CISummary}}<div class="meta">{{scrub .}}</div>{{end}}{{end}}
       </div>
       <div class="steps">{{range .Segments}}<div class="step {{.State}}"><i></i>{{.Label}}</div>{{end}}</div>
