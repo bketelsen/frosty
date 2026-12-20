@@ -51,3 +51,4 @@ methods, and tasks without a title, keep GitHub's message.
 
 - Shapes: [design: Frosty](../design/frosty.md), [spec: Stageflow integration](../specs/stageflow-integration.md)
 - Builds on: [ADR-0005](0005-drive-stageflow-as-a-black-box-delivery-engine.md), [ADR-0007](0007-require-a-passkey-for-every-owner-action.md), [ADR-0008](0008-use-one-github-app-per-account-and-the-owners-token-to-approve.md), [ADR-0011](0011-give-agents-drafting-memory-and-read-only-github-over-mcp.md), [ADR-0012](0012-merge-only-after-a-head-bound-approval-and-green-checks.md)
+- Extended by: [ADR-0019](0019-merge-other-pull-requests-after-an-approving-advisory-review.md)

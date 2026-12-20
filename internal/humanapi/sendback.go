@@ -14,7 +14,8 @@ import (
 func CanSendBack(task store.Task, pr store.PR, head string) bool {
 	switch task.Status {
 	case "your_review", "approved", "ci_failed":
-		return task.ID == pr.TaskID && task.Repo == pr.Repo && task.Candidate == head &&
+		// Frosty never pushes to a branch it did not create.
+		return !task.External && task.ID == pr.TaskID && task.Repo == pr.Repo && task.Candidate == head &&
 			head != "" && pr.HeadSHA == head && pr.State == "open" && strings.HasPrefix(pr.Branch, "frosty/")
 	}
 	return false

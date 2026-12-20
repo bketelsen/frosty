@@ -51,7 +51,7 @@ func (s *Server) prSummary(kind string, p store.PR) string {
 		return fmt.Sprintf("Send %s#%d at %.7s back to Frosty with these comments", p.Repo, p.Number, p.HeadSHA)
 	}
 	verb := "Approve"
-	if kind == "approve_merge" {
+	if kind == "approve_merge" || kind == humanapi.KindMergeReviewed {
 		verb += " and merge"
 	}
 	return fmt.Sprintf("%s %s#%d at %.7s as %s", verb, p.Repo, p.Number, p.HeadSHA, s.login)
@@ -160,7 +160,7 @@ func (s *Server) beginAction(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-	case "approve_pr", "approve_merge", "approve_batch", "send_back", "approve_rerun", "answer_question":
+	case "approve_pr", "approve_merge", humanapi.KindApproveReviewed, humanapi.KindMergeReviewed, "approve_batch", "send_back", "approve_rerun", "answer_question":
 		if len(in.Targets) != 1 {
 			break
 		}
@@ -200,6 +200,15 @@ func (s *Server) beginAction(w http.ResponseWriter, r *http.Request) {
 			}
 			a.Text = in.Comments
 			a.Binding = humanapi.SendBackBinding(p.HeadSHA, a.Text)
+			a.Summary = s.prSummary(in.Kind, p)
+		case humanapi.KindApproveReviewed, humanapi.KindMergeReviewed:
+			// The target is an advisory review, not a task.
+			p, err := s.human.ReviewPreview(ctx, in.Kind, id, in.Binding, approver(r, ""))
+			if err != nil {
+				decisionError(w, err)
+				return
+			}
+			a.Binding = p.HeadSHA
 			a.Summary = s.prSummary(in.Kind, p)
 		default:
 			p, err := s.human.PRPreview(ctx, in.Kind, id, in.Binding, approver(r, ""))
@@ -271,6 +280,10 @@ func (s *Server) finishPasskeyAction(w http.ResponseWriter, r *http.Request) {
 		err = s.human.ApprovePR(ctx, id, a.Binding, by)
 	case "approve_merge":
 		err = s.human.ApproveAndMerge(ctx, id, a.Binding, by)
+	case humanapi.KindApproveReviewed:
+		err = s.human.ApproveReviewed(ctx, id, a.Binding, by)
+	case humanapi.KindMergeReviewed:
+		err = s.human.ApproveAndMergeReviewed(ctx, id, a.Binding, by)
 	case "send_back":
 		head, _, _ := strings.Cut(a.Binding, ":")
 		// The browser sends only the assertion. If a client also supplies

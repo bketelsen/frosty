@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-20",
+  "scope": "internal/humanapi external PR review offer",
+  "correction": "A comparison's truncated flag also means patch text was omitted, so only a full page of files (300) shows the path list may be incomplete; and when checks are not green, still show the GitHub-only workflow explanation if a workflow change was already found on the reviewed head, with both actions withheld.",
+  "evidence": "Review of candidate 9380ec6 on bketelsen/frosty merge-reviewed-prs: points 1 and 2",
+  "promoted_to": "internal/humanapi/external_test.go"
+}

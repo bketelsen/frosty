@@ -31,7 +31,7 @@ func (s *Store) ReadyLabelWork(ctx context.Context) ([]ReadyLabel, error) {
 		return l, err
 	}, `SELECT p.task_id,p.repo,p.number,p.head_sha,(`+readyWanted+`) AS want
  FROM pull_requests p JOIN tasks t ON t.id=p.task_id
- WHERE p.state='open' AND (`+readyWanted+`) <> p.ready_label ORDER BY p.task_id`)
+ WHERE p.state='open' AND t.external=0 AND (`+readyWanted+`) <> p.ready_label ORDER BY p.task_id`)
 }
 
 // SetReadyLabel records that Frosty added or removed the label on the task's

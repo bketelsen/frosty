@@ -2,6 +2,7 @@
 package prtest
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/base64"
@@ -25,13 +26,24 @@ const Head = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 const Moved = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 
 type Fixture struct {
+	// HeadRepo, when set, is the repository the PR's head branch lives in (a
+	// fork). OnPull runs on every read of the PR with the number of reads so far.
+	HeadRepo                                   string
+	OnPull                                     func(reads int)
+	PullReads                                  int
 	OnApprove                                  func()
 	BaseComparison                             string
 	Base, BaseRef, Workflows, Checks, Statuses string
 	Merged                                     bool
 	MoveDuringChecks, MoveOnApprove            bool
 	Patch                                      string
-	Compared                                   bool
+	// Number and Branch describe the PR the fake serves; they default to
+	// Frosty's own PR #42 on frosty/test. Changed lists the files the
+	// comparison reports; it defaults to main.go.
+	Number   int
+	Branch   string
+	Changed  []string
+	Compared bool
 	*store.Store
 	Client                                           *github.Client
 	Users                                            *github.UserTokens
@@ -56,6 +68,37 @@ func New(t *testing.T, owner string, linked bool) *Fixture {
 
 func NewWithStatus(t *testing.T, owner string, linked bool, status string) *Fixture {
 	t.Helper()
+	return build(t, owner, linked, status, false)
+}
+
+// ExternalNumber is the PR number NewExternal serves.
+const ExternalNumber = 43
+
+// NewExternal is a saved target with an open PR that Frosty did not create
+// (a Dependabot bump) and no task or tracked PR. Use AddReview to give it an
+// advisory review. f.PR describes the PR, but has no TaskID until the PR is
+// approved.
+func NewExternal(t *testing.T, owner string, linked bool) *Fixture {
+	t.Helper()
+	return build(t, owner, linked, "", true)
+}
+
+// AddReview records a finished advisory review of the external PR.
+func (f *Fixture) AddReview(ctx context.Context, verdict, head string) (int64, error) {
+	id, err := f.QueuePRReview(ctx, store.PRReview{Repo: f.PR.Repo, Number: f.PR.Number, Title: "Bump x", Branch: f.PR.Branch, HeadSHA: head})
+	if err != nil {
+		return 0, err
+	}
+	r, ok, err := f.NextPRReview(ctx, 5, 5, nil)
+	if err != nil || !ok || r.ID != id {
+		return 0, fmt.Errorf("claim review %d: %v", id, err)
+	}
+	r.Verdict, r.Summary, r.Findings = verdict, "reviewed", "reviewed"
+	return id, f.FinishPRReview(ctx, r, "done")
+}
+
+func build(t *testing.T, owner string, linked bool, status string, external bool) *Fixture {
+	t.Helper()
 	ctx := t.Context()
 	must := func(err error) {
 		if err != nil {
@@ -66,15 +109,23 @@ func NewWithStatus(t *testing.T, owner string, linked bool, status string) *Fixt
 	must(err)
 	t.Cleanup(func() { st.Close() })
 	repo := owner + "/sled"
-	b, err := st.CreateBatch(ctx, "digest", []store.Task{{Name: "work", Title: "feat: sled", Repo: repo, PlanJSON: `{"base_sha":"` + MergeBase + `"}`}})
-	must(err)
-	must(st.DecideBatch(ctx, b.ID, b.Digest, "approved", "owner"))
-	task, _, err := st.NextQueued(ctx, 1, 1)
-	must(err)
-	task.Status, task.Candidate, task.Verdict, task.Summary = status, Head, "approve", "<script>notes()</script>"
-	must(st.UpdateTask(ctx, task))
-	f := &Fixture{BaseComparison: "ahead", Base: Moved, BaseRef: "main", Patch: "-old\n+<script>diff()</script>", Store: st, Head: Head, Method: "SQUASH", PR: store.PR{CreatedAt: time.Now().Add(-time.Hour), TaskID: task.ID, Repo: repo, Number: 42, URL: "https://github.com/" + repo + "/pull/42", Branch: "frosty/test", BaseBranch: "main", Draft: true, State: "open", HeadSHA: Head, CIState: "passed"}}
-	must(st.SavePR(ctx, f.PR))
+	f := &Fixture{BaseComparison: "ahead", Base: Moved, BaseRef: "main", Patch: "-old\n+<script>diff()</script>", Store: st, Head: Head, Method: "SQUASH", Number: 42, Branch: "frosty/test"}
+	f.PR = store.PR{CreatedAt: time.Now().Add(-time.Hour), Repo: repo, Number: 42, URL: "https://github.com/" + repo + "/pull/42", Branch: "frosty/test", BaseBranch: "main", Draft: true, State: "open", HeadSHA: Head, CIState: "passed"}
+	if external {
+		f.Number, f.Branch = ExternalNumber, "dependabot/go_modules/x"
+		f.PR.Number, f.PR.Branch, f.PR.URL = ExternalNumber, f.Branch, "https://github.com/"+repo+"/pull/43"
+		must(st.SaveTarget(ctx, store.Target{Repo: repo, BaseBranch: "main"}))
+	} else {
+		b, err := st.CreateBatch(ctx, "digest", []store.Task{{Name: "work", Title: "feat: sled", Repo: repo, PlanJSON: `{"base_sha":"` + MergeBase + `"}`}})
+		must(err)
+		must(st.DecideBatch(ctx, b.ID, b.Digest, "approved", "owner"))
+		task, _, err := st.NextQueued(ctx, 1, 1)
+		must(err)
+		task.Status, task.Candidate, task.Verdict, task.Summary = status, Head, "approve", "<script>notes()</script>"
+		must(st.UpdateTask(ctx, task))
+		f.PR.TaskID = task.ID
+		must(st.SavePR(ctx, f.PR))
+	}
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	must(err)
 	var apps []*github.App
@@ -85,11 +136,11 @@ func NewWithStatus(t *testing.T, owner string, linked bool, status string) *Fixt
 		}
 	}
 	root := "/repos/" + repo
-	pr := root + "/pulls/42"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.Mu.Lock()
 		defer f.Mu.Unlock()
 		path := r.URL.Path
+		pr := fmt.Sprintf("%s/pulls/%d", root, f.Number)
 		user := r.Header.Get("Authorization") == "Bearer user-"+owner
 		if r.Method == "GET" && path != root+"/installation" && r.Header.Get("Authorization") != "Bearer read-only" {
 			t.Error("expected read token")
@@ -120,11 +171,19 @@ func NewWithStatus(t *testing.T, owner string, linked bool, status string) *Fixt
 			}
 			fmt.Fprintf(w, `{"allow_squash_merge":true,"allow_merge_commit":true,"allow_rebase_merge":true,"allow_auto_merge":%t}`, f.Auto)
 		case pr:
+			f.PullReads++
+			if f.OnPull != nil {
+				f.OnPull(f.PullReads)
+			}
+			headRepo := repo
+			if f.HeadRepo != "" {
+				headRepo = f.HeadRepo
+			}
 			state := "open"
 			if f.Closed {
 				state = "closed"
 			}
-			fmt.Fprintf(w, `{"number":42,"title":"Sled","state":%q,"draft":%t,"merged":%t,"node_id":"node","head":{"sha":%q,"ref":"frosty/test"},"base":{"sha":%q,"ref":%q}}`, state, !f.Ready, f.Merged, f.Head, f.Base, f.BaseRef)
+			fmt.Fprintf(w, `{"number":%d,"title":"Sled","state":%q,"draft":%t,"merged":%t,"node_id":"node","head":{"sha":%q,"ref":%q,"repo":{"full_name":%q}},"base":{"sha":%q,"ref":%q,"repo":{"full_name":%q}}}`, f.Number, state, !f.Ready, f.Merged, f.Head, f.Branch, headRepo, f.Base, f.BaseRef, repo)
 		case pr + "/reviews":
 			if r.Method == "GET" {
 				fmt.Fprint(w, "["+f.Review+"]")
@@ -254,6 +313,12 @@ func NewWithStatus(t *testing.T, owner string, linked bool, status string) *Fixt
 		case root + "/compare/" + MergeBase + "..." + f.Head:
 			f.Compared = true
 			files := []github.PullFile{{Filename: "main.go", Status: "modified", Additions: 1, Deletions: 1, Patch: f.Patch}}
+			if len(f.Changed) > 0 {
+				files = nil
+				for _, name := range f.Changed {
+					files = append(files, github.PullFile{Filename: name, Status: "modified", Additions: 1, Deletions: 1, Patch: f.Patch})
+				}
+			}
 			if err := json.NewEncoder(w).Encode(map[string]any{"files": files}); err != nil {
 				t.Errorf("write comparison response: %v", err)
 			}

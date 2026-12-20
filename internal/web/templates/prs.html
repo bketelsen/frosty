@@ -56,6 +56,23 @@
   {{with .Summary}}<h2>Review</h2><pre>{{scrub .}}</pre>{{end}}
   {{if and .Findings (ne .Findings .Summary)}}<h2>Findings</h2><pre>{{scrub .Findings}}</pre>{{end}}
   {{end}}
+  {{if or .CanApprove .Notice}}
+  <div class="actionbar">
+    <div class="why">Actions apply only to head <code class="sha">{{printf "%.7s" .Review.HeadSHA}}</code>.
+      {{if .LinkMessage}}<p><a href="/settings/github">{{.LinkMessage}}</a></p>{{end}}
+      {{if .Notice}}<p class="row b-warn" role="status">{{.Notice}}</p>{{end}}
+      <div id="action-notice" role="status"></div>
+    </div>
+    {{if .CanApprove}}
+    <div class="decision"><span class="summary">{{.Approve}}</span>
+      <button id="approve" class="btn you" data-kind="approve_reviewed_pr" data-target="{{.Review.ID}}" data-binding="{{.Review.HeadSHA}}">Approve as {{.Login}} 🔑</button></div>
+    {{end}}
+    {{if .CanMerge}}
+    <div class="decision"><span class="summary">{{.Merge}}</span>
+      <button id="merge" class="btn you" data-kind="approve_reviewed_merge" data-target="{{.Review.ID}}" data-binding="{{.Review.HeadSHA}}">Approve and merge 🔑</button></div>
+    {{end}}
+  </div>
+  {{end}}
 </main>
 {{end}}
 

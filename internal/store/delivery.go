@@ -49,30 +49,33 @@ type Batch struct {
 }
 
 type Task struct {
-	ID           int64      `json:"id"`
-	BatchID      int64      `json:"batch_id"`
-	Position     int        `json:"position"`
-	Name         string     `json:"name"`
-	Title        string     `json:"title"`
-	Repo         string     `json:"repo"`
-	PlanJSON     string     `json:"plan_json"`
-	PlanDigest   string     `json:"plan_digest"`
-	Status       string     `json:"status"`
-	Step         string     `json:"step"`
-	AttemptsUsed int        `json:"attempts_used"`
-	Round        int        `json:"round"`
-	Budget       int        `json:"budget"`
-	UpdateBase   string     `json:"update_base,omitempty"`
-	Candidate    string     `json:"candidate"`
-	Verdict      string     `json:"verdict"`
-	Feedback     string     `json:"feedback"`
-	Summary      string     `json:"summary"`
-	PRSummary    string     `json:"pr_summary"`
-	Error        string     `json:"error"`
-	CreatedAt    time.Time  `json:"created_at"`
-	UpdatedAt    time.Time  `json:"updated_at"`
-	StartedAt    *time.Time `json:"started_at"`
-	FinishedAt   *time.Time `json:"finished_at"`
+	ID           int64  `json:"id"`
+	BatchID      int64  `json:"batch_id"`
+	Position     int    `json:"position"`
+	Name         string `json:"name"`
+	Title        string `json:"title"`
+	Repo         string `json:"repo"`
+	PlanJSON     string `json:"plan_json"`
+	PlanDigest   string `json:"plan_digest"`
+	Status       string `json:"status"`
+	Step         string `json:"step"`
+	AttemptsUsed int    `json:"attempts_used"`
+	Round        int    `json:"round"`
+	Budget       int    `json:"budget"`
+	UpdateBase   string `json:"update_base,omitempty"`
+	// External marks a task that only tracks a pull request Frosty did not
+	// create. Nothing runs for it and it is never replayed or sent back.
+	External   bool       `json:"external,omitempty"`
+	Candidate  string     `json:"candidate"`
+	Verdict    string     `json:"verdict"`
+	Feedback   string     `json:"feedback"`
+	Summary    string     `json:"summary"`
+	PRSummary  string     `json:"pr_summary"`
+	Error      string     `json:"error"`
+	CreatedAt  time.Time  `json:"created_at"`
+	UpdatedAt  time.Time  `json:"updated_at"`
+	StartedAt  *time.Time `json:"started_at"`
+	FinishedAt *time.Time `json:"finished_at"`
 }
 
 type Step struct {
@@ -291,13 +294,13 @@ func (s *Store) BatchesAwaiting(ctx context.Context) ([]Batch, error) {
 }
 
 const taskCols = `id,batch_id,position,name,title,repo,plan_json,plan_digest,status,step,attempts_used,round,budget,
- candidate,verdict,feedback,summary,pr_summary,error,created_at,updated_at,started_at,finished_at,update_base`
+ candidate,verdict,feedback,summary,pr_summary,error,created_at,updated_at,started_at,finished_at,update_base,external`
 
 func scanTask(row scanner) (Task, error) {
 	var t Task
 	var start, end timestamp
 	err := row.Scan(&t.ID, &t.BatchID, &t.Position, &t.Name, &t.Title, &t.Repo, &t.PlanJSON, &t.PlanDigest, &t.Status, &t.Step, &t.AttemptsUsed, &t.Round, &t.Budget,
-		&t.Candidate, &t.Verdict, &t.Feedback, &t.Summary, &t.PRSummary, &t.Error, (*timestamp)(&t.CreatedAt), (*timestamp)(&t.UpdatedAt), &start, &end, &t.UpdateBase)
+		&t.Candidate, &t.Verdict, &t.Feedback, &t.Summary, &t.PRSummary, &t.Error, (*timestamp)(&t.CreatedAt), (*timestamp)(&t.UpdatedAt), &start, &end, &t.UpdateBase, &t.External)
 	t.StartedAt, t.FinishedAt = optionalTime(start), optionalTime(end)
 	return t, err
 }

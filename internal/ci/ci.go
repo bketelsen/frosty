@@ -184,6 +184,32 @@ type decision struct {
 	failures               []store.CheckFailure
 }
 
+// headResult applies Evaluate to the required checks of the base branch and
+// the check runs and statuses reported for one head.
+func headResult(ctx context.Context, gh *github.Client, tok github.Token, repo, base, head string, elapsed time.Duration) (Result, []store.CheckFailure, github.Requirements, error) {
+	required, err := gh.RequiredChecks(ctx, tok, repo, base)
+	if err != nil {
+		return Result{}, nil, required, err
+	}
+	runs, err := gh.CIRuns(ctx, tok, repo, head)
+	if err != nil {
+		return Result{}, nil, required, err
+	}
+	statuses, err := gh.CombinedStatus(ctx, tok, repo, head)
+	if err != nil {
+		return Result{}, nil, required, err
+	}
+	result, failures := evaluate(required.Names, runs, statuses, elapsed, gh.Apps())
+	return result, failures, required, nil
+}
+
+// HeadResult reports whether the checks required for base are green at head,
+// by the same rules the watcher applies to Frosty's own pull requests.
+func HeadResult(ctx context.Context, gh *github.Client, tok github.Token, repo, base, head string, elapsed time.Duration) (Result, error) {
+	result, _, _, err := headResult(ctx, gh, tok, repo, base, head, elapsed)
+	return result, err
+}
+
 func (w *Watcher) checkHead(ctx context.Context, task store.Task, pr store.PR, elapsed time.Duration) (decision, error) {
 	tok, err := w.GitHub.RepoToken(ctx, pr.Repo, github.ReadPermissions)
 	if err != nil {
@@ -203,19 +229,10 @@ func (w *Watcher) checkHead(ctx context.Context, task store.Task, pr store.PR, e
 	case current.BaseRef != pr.BaseBranch:
 		return decision{state: "failed", status: "stale_base", summary: "The PR target differs from the approved base branch"}, nil
 	}
-	required, err := w.GitHub.RequiredChecks(ctx, tok, pr.Repo, pr.BaseBranch)
+	result, failures, required, err := headResult(ctx, w.GitHub, tok, pr.Repo, pr.BaseBranch, pr.HeadSHA, elapsed)
 	if err != nil {
 		return decision{}, err
 	}
-	runs, err := w.GitHub.CIRuns(ctx, tok, pr.Repo, pr.HeadSHA)
-	if err != nil {
-		return decision{}, err
-	}
-	statuses, err := w.GitHub.CombinedStatus(ctx, tok, pr.Repo, pr.HeadSHA)
-	if err != nil {
-		return decision{}, err
-	}
-	result, failures := evaluate(required.Names, runs, statuses, elapsed, w.GitHub.Apps())
 	status := "ci"
 	switch result.State {
 	case "failed":

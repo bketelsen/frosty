@@ -46,3 +46,4 @@ The App bot publishes the work and never approves it.
 
 - Shapes: [design: Frosty](../design/frosty.md), [spec: Stageflow integration](../specs/stageflow-integration.md)
 - Builds on: [ADR-0004](0004-run-frosty-as-one-go-binary-with-two-processes.md), [ADR-0007](0007-require-a-passkey-for-every-owner-action.md)
+- Extended by: [ADR-0019](0019-merge-other-pull-requests-after-an-approving-advisory-review.md)
