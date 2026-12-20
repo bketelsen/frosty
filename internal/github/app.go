@@ -61,8 +61,12 @@ func readPrivateKey(name string) (string, error) {
 	if err != nil {
 		return "", errors.New("could not stat private key")
 	}
-	if info.Mode()&0077 != 0 {
-		return "", fmt.Errorf("%q must have mode 0600", f.Name())
+	if config.IsCredential(name) {
+		if info.Mode()&0007 != 0 {
+			return "", fmt.Errorf("%q must not be readable by others", f.Name())
+		}
+	} else if info.Mode()&0077 != 0 {
+		return "", fmt.Errorf("%q must not be readable by group or others (use mode 0600 or 0400)", f.Name())
 	}
 	data, err := io.ReadAll(f)
 	if err != nil {
