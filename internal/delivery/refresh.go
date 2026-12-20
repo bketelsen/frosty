@@ -79,6 +79,12 @@ func (s *Scheduler) watchUpdates(ctx context.Context) {
 	s.refreshing = active
 	s.admission.Unlock()
 	retryAfter := map[int64]time.Time{}
+	// Refreshes that started on an update in progress. Only those back off
+	// when they end with the task still updating; a refresh that started on
+	// another status (for example from the startup sweep) can end after a
+	// send-back has moved the task to updating, and that update must start
+	// on the next pass.
+	startedUpdating := map[int64]bool{}
 	pending := map[int64]bool{}
 	stale := map[int64]time.Time{}
 	sweep := time.NewTicker(time.Hour)
@@ -169,6 +175,7 @@ func (s *Scheduler) watchUpdates(ctx context.Context) {
 				}
 				delete(pending, id)
 				active[id] = t.Repo
+				startedUpdating[id] = t.Status == "updating"
 				busy++
 				byRepo[t.Repo]++
 				workers.Go(func() {
@@ -204,7 +211,9 @@ func (s *Scheduler) watchUpdates(ctx context.Context) {
 			delete(active, id)
 			s.admission.Unlock()
 			// Back off only if dispatch failed to advance a persisted update.
-			if t, err := s.Store.Task(ctx, id); err == nil && t.Status == "updating" {
+			wasUpdating := startedUpdating[id]
+			delete(startedUpdating, id)
+			if t, err := s.Store.Task(ctx, id); err == nil && t.Status == "updating" && wasUpdating {
 				retryAfter[id] = time.Now().Add(15 * time.Second)
 			}
 			select {

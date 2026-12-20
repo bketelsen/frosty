@@ -268,3 +268,46 @@ func TestRefreshSweepsOpenPRsAtStart(t *testing.T) {
 	}
 	close(b.release)
 }
+
+type recordingRefresh struct {
+	calls   chan int64
+	release chan struct{}
+}
+
+func (r recordingRefresh) Refresh(ctx context.Context, id int64) error {
+	r.calls <- id
+	select {
+	case <-r.release:
+	case <-ctx.Done():
+	}
+	return nil
+}
+
+// A refresh that started on another status can end after a send-back moved
+// the task to updating. The update starts on the next pass, without the
+// back-off meant for an update whose own dispatch failed.
+func TestSendBackDuringRefreshStartsUpdatePromptly(t *testing.T) {
+	f := newUpdate(t, 3, successful)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	r := recordingRefresh{make(chan int64, 4), make(chan struct{})}
+	s := &Scheduler{Store: f.Store, Updater: r, Defaults: config.Limits{MaxTasks: 2, MaxTasksPerRepo: 1}, released: make(chan struct{}, 1)}
+	done := make(chan struct{})
+	go func() { defer close(done); s.watchUpdates(ctx) }()
+	defer func() { cancel(); <-done }()
+	select {
+	case <-r.calls:
+	case <-time.After(3 * time.Second):
+		t.Fatal("startup refresh did not run")
+	}
+	requireOK(t, f.Store.SendBack(ctx, f.pr.TaskID, f.pr.HeadSHA, "change it"))
+	r.release <- struct{}{}
+	select {
+	case id := <-r.calls:
+		if id != f.pr.TaskID {
+			t.Fatal("refreshed the wrong task", id)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("update waited out the back-off")
+	}
+}
