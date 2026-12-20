@@ -23,6 +23,7 @@ import (
 	"github.com/bketelsen/frosty/internal/ghread"
 	"github.com/bketelsen/frosty/internal/github"
 	"github.com/bketelsen/frosty/internal/store"
+	"github.com/bketelsen/frosty/internal/testutil/softauth"
 	"github.com/bketelsen/frosty/internal/tsauth"
 	"github.com/bketelsen/frosty/internal/webhook"
 )
@@ -447,5 +448,37 @@ func TestDeliverySchedulerConfiguration(t *testing.T) {
 	}
 	if token, err := sched.Runner.Mirrors.Tokens(t.Context(), "a/b"); err != nil || token != "" {
 		t.Fatal("expected anonymous fallback")
+	}
+}
+
+func TestServePrintsSetupCodeOnce(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	var stderr bytes.Buffer
+	keys, err := servePasskeys(ctx, st, "localhost", "http://localhost:8080", "owner", &stderr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(stderr.String(), "Passkey setup code: ") != 1 {
+		t.Fatal("expected one setup code")
+	}
+	code := strings.Fields(stderr.String())[3]
+	options, id, err := keys.BeginRegistration(ctx, code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := softauth.New(t)
+	key.Origin = "http://localhost:8080"
+	key.RP = "localhost"
+	if err = keys.FinishRegistration(ctx, id, "phone", httptest.NewRequest("POST", "/", bytes.NewReader(key.Response(t, options, true)))); err != nil {
+		t.Fatal(err)
+	}
+	stderr.Reset()
+	if _, err = servePasskeys(ctx, st, "localhost", key.Origin, "owner", &stderr); err != nil || stderr.Len() != 0 {
+		t.Fatal("unexpected setup on restart", err)
 	}
 }

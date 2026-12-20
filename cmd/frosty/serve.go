@@ -24,8 +24,10 @@ import (
 	"github.com/bketelsen/frosty/internal/ghread"
 	"github.com/bketelsen/frosty/internal/github"
 	"github.com/bketelsen/frosty/internal/gitops"
+	"github.com/bketelsen/frosty/internal/humanapi"
 	"github.com/bketelsen/frosty/internal/mcpserver"
 	"github.com/bketelsen/frosty/internal/memory"
+	"github.com/bketelsen/frosty/internal/passkey"
 	"github.com/bketelsen/frosty/internal/publish"
 	"github.com/bketelsen/frosty/internal/stageflow"
 	"github.com/bketelsen/frosty/internal/store"
@@ -131,9 +133,15 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	var baseURL string
+	var baseURL, rpID string
 	if ln != nil {
-		baseURL = "http://" + ln.Addr().String()
+		_, port, err := net.SplitHostPort(ln.Addr().String())
+		if err != nil {
+			ln.Close()
+			return err
+		}
+		rpID = "localhost"
+		baseURL = "http://localhost:" + port
 	} else {
 		node, err := startNode(ctx, cfg.Tailnet, log)
 		if err != nil {
@@ -149,28 +157,48 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 			return fmt.Errorf("tsnet local client unavailable: %w", err)
 		}
 		who = tsauth.LocalClient{C: client}
-		if len(apps) != 0 {
-			domains := node.CertDomains()
-			if len(domains) == 0 || domains[0] == "" {
-				return errors.New("tsnet certificate domain is unavailable")
-			}
-			baseURL = "https://" + domains[0]
+		domains := node.CertDomains()
+		if len(domains) == 0 || domains[0] == "" {
+			return errors.New("tsnet certificate domain is unavailable")
 		}
+		rpID = domains[0]
+		baseURL = "https://" + rpID
 	}
 	defer ln.Close()
 
+	keys, err := servePasskeys(ctx, st, rpID, baseURL, cfg.OwnerLogin, stderr)
+	if err != nil {
+		return err
+	}
+	human := humanapi.New(st, scheduler)
+	var users *github.UserTokens
+	if client != nil {
+		users = github.NewUserTokens(client, st, cfg.GitHub.UserLogin)
+		human.WithGitHub(client, users, cfg.GitHub.UserLogin)
+	}
+	dashboard.WithHuman(human, keys, cfg.GitHub.UserLogin)
 	collector, api := newMemoryAPI(st, client, cfg.GitHub.APIURL, log)
 	api.WithLimits(cfg.Limits)
+	api.WithGitHubLogin(cfg.GitHub.UserLogin)
 	mcp := mcpserver.Handler(mcpserver.New(api, version, log), log)
 	workerCtx, stopWorker := context.WithCancel(ctx)
 	var workers sync.WaitGroup
+	var watcher *ci.Watcher
+	if client != nil {
+		watcher = &ci.Watcher{Store: st, GitHub: client, Users: users, Timeout: cfg.Limits.CITimeout.Duration, Log: log}
+	}
 	if scheduler != nil {
 		if client != nil {
 			r := scheduler.Runner
 			scheduler.Publisher = &publish.Publisher{Store: st, GitHub: client, Mirrors: r.Mirrors, Helper: r.Helper, SF: r.SF, DashboardURL: baseURL, Log: log}
-			scheduler.CI = &ci.Watcher{Store: st, GitHub: client, Timeout: cfg.Limits.CITimeout.Duration, Log: log}
+			scheduler.CI = watcher
 		}
 		workers.Go(func() { scheduler.Loop(workerCtx) })
+	} else if watcher != nil {
+		// A prior deployment can have authorized merge waits even when this
+		// start has no Stageflow connection.
+		monitor := &delivery.Scheduler{Store: st, CI: watcher, Log: log}
+		workers.Go(func() { monitor.WatchCI(workerCtx) })
 	}
 	workers.Go(func() { collector.Loop(workerCtx, time.Minute) })
 	workers.Go(func() { pruneDeliveries(workerCtx, st, log) })
@@ -180,7 +208,6 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return serveHTTP(ctx, ln, newRootHandler(dashboard.Handler(), mcp, who, cfg, log))
 	}
 
-	users := github.NewUserTokens(client, st, cfg.GitHub.UserLogin)
 	dashboard.WithGitHub(web.GitHubDeps{
 		Client: client, Users: users, Store: st, BaseURL: baseURL,
 	})
@@ -190,9 +217,7 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 
 	syncRequests := make(installationSync, 1)
 	notices := &noticeHandler{syncRequests: syncRequests, st: st, refresh: collector.Refresh, log: log}
-	if scheduler != nil {
-		notices.ci = scheduler.CI
-	}
+	notices.ci = watcher
 	noticeListener := webhook.Listener{Path: cfg.Webhook.Socket, Store: st, Handler: notices, Revoke: users.Revoke, Log: log}
 	listenerDone := make(chan error, 1)
 	go func() {
@@ -210,6 +235,17 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	listenerErr := <-listenerDone
 	notices.wg.Wait()
 	return errors.Join(httpErr, listenerErr)
+}
+
+func servePasskeys(ctx context.Context, st *store.Store, rpID, origin, owner string, stderr io.Writer) (*passkey.Service, error) {
+	keys, err := passkey.New(st, rpID, origin, owner)
+	if err != nil {
+		return nil, err
+	}
+	if err = keys.SetupCode(ctx, stderr); err != nil {
+		return nil, err
+	}
+	return keys, nil
 }
 
 func newScheduler(cfg *config.Config, st *store.Store, client *github.Client, log *slog.Logger) (*delivery.Scheduler, error) {

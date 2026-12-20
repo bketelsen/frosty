@@ -1,0 +1,161 @@
+package github
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+)
+
+func (c *Client) ApprovePull(ctx context.Context, user Token, repo string, n int, head string) error {
+	repo, err := normalizeRepo(repo)
+	if err != nil {
+		return err
+	}
+	if head == "" {
+		return errors.New("github: approval needs a head")
+	}
+	_, err = c.REST(ctx, user.Value, http.MethodPost, fmt.Sprintf("/repos/%s/pulls/%d/reviews", repo, n), map[string]string{"event": "APPROVE", "commit_id": head}, nil)
+	return err
+}
+
+type Review struct{ Login, State, CommitID string }
+
+// GitHub returns reviews in chronological order, oldest first.
+func (c *Client) PullReviews(ctx context.Context, tok Token, repo string, n int) ([]Review, error) {
+	repo, err := normalizeRepo(repo)
+	if err != nil {
+		return nil, err
+	}
+	var reviews []Review
+	index := map[string]int{}
+	err = c.syncPages(ctx, tok.Value, fmt.Sprintf("/repos/%s/pulls/%d/reviews", repo, n), func(raw json.RawMessage) error {
+		var page []struct {
+			User     struct{ Login string }
+			State    string
+			CommitID string `json:"commit_id"`
+		}
+		if json.Unmarshal(raw, &page) != nil || page == nil {
+			return errors.New("github: invalid reviews")
+		}
+		for _, r := range page {
+			login := strings.ToLower(r.User.Login)
+			if login == "" {
+				continue
+			}
+			i, ok := index[login]
+			if !ok {
+				i = len(reviews)
+				index[login] = i
+				reviews = append(reviews, Review{})
+			}
+			reviews[i] = Review{r.User.Login, r.State, r.CommitID}
+		}
+		return nil
+	})
+	return reviews, err
+}
+
+func (c *Client) MarkReady(ctx context.Context, user Token, nodeID string) error {
+	const query = `mutation($id: ID!) { markPullRequestReadyForReview(input:{pullRequestId:$id}) { pullRequest { id isDraft } } }`
+	var result struct {
+		MarkPullRequestReadyForReview struct {
+			PullRequest struct {
+				ID      string
+				IsDraft bool
+			}
+		}
+	}
+	if err := c.GraphQL(ctx, user.Value, query, map[string]any{"id": nodeID}, &result); err != nil {
+		return err
+	}
+	p := result.MarkPullRequestReadyForReview.PullRequest
+	if p.ID != nodeID || p.IsDraft {
+		return errors.New("github: could not confirm ready status")
+	}
+	return nil
+}
+
+func mergeVars(nodeID, head, method string) map[string]any {
+	return map[string]any{"id": nodeID, "head": head, "method": strings.ToUpper(method)}
+}
+
+func (c *Client) MergePull(ctx context.Context, user Token, nodeID, head, method string) (merged, blocked bool, err error) {
+	const query = `mutation($id: ID!, $head: GitObjectID!, $method: PullRequestMergeMethod!) {
+ mergePullRequest(input:{pullRequestId:$id, expectedHeadOid:$head, mergeMethod:$method}) { pullRequest { merged } }
+ }`
+	var result struct {
+		MergePullRequest struct{ PullRequest struct{ Merged bool } }
+	}
+	err = c.GraphQL(ctx, user.Value, query, mergeVars(nodeID, head, method), &result)
+	if err != nil {
+		msg := strings.ToLower(err.Error())
+		if strings.Contains(msg, "required status check") || strings.Contains(msg, "is not mergeable") {
+			return false, true, nil
+		}
+		return false, false, err
+	}
+	if !result.MergePullRequest.PullRequest.Merged {
+		return false, false, errors.New("github: merge not confirmed")
+	}
+	return true, false, nil
+}
+
+func (c *Client) RepoMergeSettings(ctx context.Context, tok Token, repo string) (squash, merge, rebase bool, err error) {
+	repo, err = normalizeRepo(repo)
+	if err != nil {
+		return
+	}
+	var result struct {
+		Squash bool `json:"allow_squash_merge"`
+		Merge  bool `json:"allow_merge_commit"`
+		Rebase bool `json:"allow_rebase_merge"`
+	}
+	_, err = c.REST(ctx, tok.Value, http.MethodGet, "/repos/"+repo, nil, &result)
+	return result.Squash, result.Merge, result.Rebase, err
+}
+
+type PullFile struct {
+	Filename, Status     string
+	Additions, Deletions int
+	Patch                string
+}
+
+func (c *Client) CompareFiles(ctx context.Context, tok Token, repo, base, head string) ([]PullFile, bool, error) {
+	repo, err := normalizeRepo(repo)
+	if err != nil {
+		return nil, false, err
+	}
+	if !pullSHA.MatchString(base) || !pullSHA.MatchString(head) {
+		return nil, false, errors.New("github: missing or invalid comparison SHA")
+	}
+	var result struct {
+		Files []PullFile `json:"files"`
+	}
+	path := "/repos/" + repo + "/compare/" + base + "..." + head
+	if _, err = c.REST(ctx, tok.Value, http.MethodGet, path, nil, &result); err != nil {
+		return nil, false, err
+	}
+	if result.Files == nil {
+		return nil, false, errors.New("github: missing comparison files")
+	}
+	// GitHub may stop at exactly 300 without indicating that more files exist.
+	truncated := len(result.Files) >= 300
+	files := result.Files[:min(300, len(result.Files))]
+	remaining := 1 << 20
+	for i := range files {
+		f := &files[i]
+		if len(f.Patch) > remaining {
+			f.Patch = ""
+			remaining = 0
+			truncated = true
+		}
+		if f.Patch == "" && f.Additions+f.Deletions > 0 {
+			truncated = true
+		}
+		remaining -= len(f.Patch)
+	}
+	return files, truncated, nil
+}

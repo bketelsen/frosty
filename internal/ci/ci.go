@@ -94,9 +94,10 @@ const DefaultTimeout = 45 * time.Minute
 type Watcher struct {
 	Store   *store.Store
 	GitHub  *github.Client
+	Users   *github.UserTokens
 	Timeout time.Duration
 	Log     *slog.Logger
-	now     func() time.Time
+	Now     func() time.Time
 
 	mu          sync.Mutex
 	wake        chan struct{}
@@ -110,6 +111,9 @@ func (w *Watcher) Check(ctx context.Context, taskID int64) (bool, error) {
 	task, err := w.Store.Task(ctx, taskID)
 	if err != nil {
 		return false, err
+	}
+	if task.Status == "merging" {
+		return w.checkMerge(ctx, task)
 	}
 	if task.Status != "ci" {
 		return true, nil
@@ -129,9 +133,6 @@ func (w *Watcher) Check(ctx context.Context, taskID int64) (bool, error) {
 	}
 
 	now := w.now
-	if now == nil {
-		now = time.Now
-	}
 	timeout := w.Timeout
 	if timeout == 0 {
 		timeout = DefaultTimeout

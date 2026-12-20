@@ -13,8 +13,9 @@ import (
 
 type batchPage struct {
 	pageLayout
-	Batch store.Batch
-	Plans []planPreview
+	Batch   store.Batch
+	Plans   []planPreview
+	Summary string
 }
 
 type planPreview struct {
@@ -48,6 +49,9 @@ func (s *Server) batch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		p.Plans = append(p.Plans, planPreview{plan, task.PlanDigest})
+	}
+	if b.Status == "awaiting_approval" && s.keys != nil {
+		p.Summary = batchSummary(b.ID, len(tasks), b.Digest)
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := s.templates.ExecuteTemplate(w, "layout.html", p); err != nil {

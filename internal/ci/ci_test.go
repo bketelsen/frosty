@@ -112,7 +112,7 @@ func watchTask(t *testing.T, elapsed time.Duration) (*Watcher, store.PR) {
 	if err = s.SavePR(ctx, pr); err != nil {
 		t.Fatal(err)
 	}
-	return &Watcher{Store: s, now: func() time.Time { return now }}, pr
+	return &Watcher{Store: s, Now: func() time.Time { return now }}, pr
 }
 
 // Only read endpoints on the tracked head and base are served. Any attempt to
@@ -485,10 +485,10 @@ func TestCheckPersistentAPIErrors(t *testing.T) {
 		}
 		return 0
 	}, nil, `{"name":"lint","status":"in_progress"}`, nil, "")
-	start := w.now()
+	start := w.Now()
 	poll := func(elapsed time.Duration, visible bool) {
 		t.Helper()
-		w.now = func() time.Time { return start.Add(elapsed) }
+		w.Now = func() time.Time { return start.Add(elapsed) }
 		done, _ := w.Check(t.Context(), pr.TaskID)
 		got, ok, err := w.Store.PRByTask(t.Context(), pr.TaskID)
 		if err != nil || !ok || done || got.CIState != "pending" || strings.Contains(got.CISummary, "503") != visible || strings.Contains(got.CISummary, "private") {

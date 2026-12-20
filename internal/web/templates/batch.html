@@ -1,7 +1,7 @@
 {{define "batch"}}
 <main class="body batch">
   <a href="/">← Work</a>
-  <h1>Batch #{{.Batch.ID}} <span class="badge b-you">{{.Batch.Status}}</span></h1>
+  <h1>Batch #{{.Batch.ID}} <span id="batch-status" class="badge b-you">{{.Batch.Status}}</span></h1>
   <p>Batch fingerprint <code class="sha">{{.Batch.Digest}}</code></p>
   {{range .Plans}}
   <section class="panel">
@@ -14,5 +14,19 @@
     <p>Plan fingerprint <code class="sha">{{.Fingerprint}}</code></p>
   </section>
   {{end}}
+  {{if .Summary}}
+  <div class="actionbar decision">
+    <div class="why"><span class="summary">{{.Summary}}</span><div id="action-notice" role="status"></div></div>
+    <button class="btn danger" data-kind="deny" data-target="{{.Batch.ID}}">Deny</button>
+    <button class="btn you" data-kind="approve_batch" data-target="{{.Batch.ID}}" data-binding="{{.Batch.Digest}}">Approve {{len .Plans}} task{{if ne (len .Plans) 1}}s{{end}} 🔑</button>
+  </div>
+  {{end}}
 </main>
+{{end}}
+
+{{define "decision-result"}}
+  {{if eq .Kind "approve_pr"}}<span class="badge b-ok" role="status">Approved head {{printf "%.7s" .Binding}}</span>
+  {{else if eq .Kind "approve_merge"}}<span class="badge b-ice" role="status">Merge requested for head {{printf "%.7s" .Binding}}</span>
+  {{else if eq .Kind "approve_batch"}}<span class="badge b-ok" role="status">Batch approved</span>
+  {{else}}<span class="badge b-ice" role="status">Batch denied</span>{{end}}
 {{end}}

@@ -18,12 +18,13 @@ import (
 )
 
 type API struct {
-	defaults config.Limits
-	st       *store.Store
-	gh       ghread.Reader
-	col      *memory.Collector
-	version  string
-	log      *slog.Logger
+	githubLogin string
+	defaults    config.Limits
+	st          *store.Store
+	gh          ghread.Reader
+	col         *memory.Collector
+	version     string
+	log         *slog.Logger
 }
 
 func New(st *store.Store, gh ghread.Reader, col *memory.Collector, version string, log *slog.Logger) *API {

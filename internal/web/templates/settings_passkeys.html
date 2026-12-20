@@ -1,0 +1,26 @@
+{{define "settings_passkeys"}}
+<main class="body">
+  <h1>Passkeys</h1>
+  {{if .GitHubConfigured}}<a href="/settings/github">GitHub settings →</a>{{end}}
+  <p>Use a passkey to approve batches, review pull requests and manage your passkeys.</p>
+  {{range .Keys}}
+  <div class="row decision">
+    <div class="main"><div class="title">{{.Label}}</div><div class="meta">Added {{.CreatedAt.Format "2006-01-02"}} · Last used {{if .LastUsedAt}}{{.LastUsedAt.Format "2006-01-02 15:04 MST"}}{{else}}never{{end}}</div></div>
+    <span class="summary">Remove passkey {{.Label}}</span>
+    <button class="btn danger" data-kind="remove_passkey" data-target="{{.ID}}">Remove 🔑</button>
+  </div>
+  {{end}}
+  {{if eq (len .Keys) 1}}<p>Removing your last passkey requires restarting Frosty to get a new setup code.</p>{{end}}
+  <div class="panel decision">
+    <label>Passkey name <input id="key-label" placeholder="Phone or security key" maxlength="100"></label>
+    {{if .Keys}}
+    <span class="summary">Add another passkey</span>
+    <button class="btn you" data-kind="add_passkey">Add passkey 🔑</button>
+    {{else}}
+    <label>Setup code <input type="password" id="setup-code" autocomplete="off" placeholder="XXXX-XXXX-XXXX"></label>
+    <button class="btn you" data-kind="register">Register first passkey</button>
+    {{end}}
+  </div>
+  <p id="action-notice" role="status"></p>
+</main>
+{{end}}

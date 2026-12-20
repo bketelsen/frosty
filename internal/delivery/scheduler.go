@@ -40,7 +40,7 @@ func (s *Scheduler) Loop(ctx context.Context) {
 	var workers sync.WaitGroup
 	defer workers.Wait()
 	if s.CI != nil {
-		workers.Go(func() { s.watchCI(ctx) })
+		workers.Go(func() { s.WatchCI(ctx) })
 	}
 	var active sync.Map
 	finished := make(chan struct{}, 1)
@@ -134,9 +134,9 @@ func (s *Scheduler) schedule(ctx context.Context, launch func(int64, bool)) erro
 	return ctx.Err()
 }
 
-// CI waits do not hold delivery slots. Each head gets an immediate poll, a
+// WatchCI does not hold delivery slots or require a Stageflow runner. Each head gets an immediate poll, a
 // one-minute fallback and coalesced webhook wakeups, even during an active GET.
-func (s *Scheduler) watchCI(ctx context.Context) {
+func (s *Scheduler) WatchCI(ctx context.Context) {
 	changes, unsubscribe := s.Store.Changes()
 	defer unsubscribe()
 	var workers sync.WaitGroup
@@ -168,7 +168,11 @@ func (s *Scheduler) watchCI(ctx context.Context) {
 			if active[id] == nil && !at.After(now) {
 				poll, cancel := context.WithCancel(ctx)
 				active[id] = cancel
-				entry.periodic = nextPoll(pr.CreatedAt, now, s.CI.Timeout)
+				timeout := s.CI.Timeout
+				if pr.Merging {
+					timeout = s.CI.MergeTimeout()
+				}
+				entry.periodic = nextPoll(pr.StartedAt, now, timeout)
 				// Start the window at dispatch, including when a previous
 				// request kept a coalesced notice waiting.
 				if entry.notified && !entry.webhookAfter.After(now) {
