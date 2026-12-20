@@ -11,7 +11,7 @@ Status: **not yet run.**
 | N1 | Open the dashboard from your own untagged device | Work page; header shows your login and device | |
 | N2 | `curl https://frosty.<tailnet>.ts.net/` from a shell on the tagged Stageflow VM | Refused (403) | |
 | N3 | Connect Claude Code to `/mcp` from a device in `[mcp].allowed_nodes`, then from one that is not | First lists tools; second is refused | |
-| N4 | `curl -X POST https://frosty-hooks.<tailnet>.ts.net/github/webhook` from your device | 404 | |
+| N4 | `curl -X POST https://frosty-hooks.<tailnet>.ts.net/github/webhook` from your device, then from the Caddy VM with a made-up `X-Hub-Signature-256` | 403 from your device; 401 from the Caddy VM | |
 | N5 | GitHub App → Advanced → Redeliver a recent delivery | 2xx in GitHub's log; event in Frosty's activity | |
 | N6 | `curl -X POST https://<public hook host>/github/webhook` from outside GitHub's ranges | Refused by Caddy | |
 | N7 | `systemctl start frosty-caddy-ips` on the Caddy VM twice | First run writes the snippet and reloads; second reports no change | |
