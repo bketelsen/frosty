@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/bketelsen/frosty/internal/humanapi"
+	"github.com/bketelsen/frosty/internal/passkey"
 	"github.com/bketelsen/frosty/internal/redact"
 	"github.com/bketelsen/frosty/internal/store"
 	"github.com/bketelsen/frosty/internal/tsauth"
@@ -26,6 +28,9 @@ type Server struct {
 	templates *template.Template
 	github    *githubSettings
 	stageflow bool
+	human     *humanapi.API
+	keys      *passkey.Service
+	login     string
 }
 
 func New(st *store.Store, log *slog.Logger) (*Server, error) {
@@ -38,12 +43,27 @@ func New(st *store.Store, log *slog.Logger) (*Server, error) {
 
 func (s *Server) WithStageflow() { s.stageflow = true }
 
+func (s *Server) WithHuman(h *humanapi.API, keys *passkey.Service, login string) {
+	s.human, s.keys, s.login = h, keys, login
+}
+
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.work)
 	mux.HandleFunc("GET /live/work", s.liveWork)
 	mux.HandleFunc("GET /batches/{id}", s.batch)
 	mux.HandleFunc("GET /tasks/{id}", s.task)
+	mux.HandleFunc("GET /prs", s.prs)
+	mux.HandleFunc("GET /prs/{owner}/{repo}/{n}", s.pr)
+	mux.HandleFunc("GET /live/prs/{owner}/{repo}/{n}", s.livePR)
+	if s.keys != nil {
+		mux.HandleFunc("GET /settings/passkeys", s.settingsPasskeys)
+		mux.Handle("/passkey/begin", protect(http.HandlerFunc(s.beginAction)))
+		mux.Handle("/passkey/finish", protect(http.HandlerFunc(s.finishPasskeyAction)))
+		mux.Handle("/settings/passkeys/register/begin", protect(http.HandlerFunc(s.beginRegistration)))
+		mux.Handle("/settings/passkeys/register/finish", protect(http.HandlerFunc(s.finishRegistration)))
+		mux.Handle("/batches/{id}/deny", protect(http.HandlerFunc(s.denyBatch)))
+	}
 	mux.Handle("/work/{id}/{action}", protect(http.HandlerFunc(s.workAction)))
 	mux.HandleFunc("GET /memory", s.memory)
 	mux.HandleFunc("GET /live/memory", s.liveMemory)

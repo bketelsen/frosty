@@ -1,0 +1,180 @@
+package ci
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"time"
+
+	"github.com/bketelsen/frosty/internal/github"
+	"github.com/bketelsen/frosty/internal/store"
+)
+
+func (w *Watcher) now() time.Time {
+	if w.Now != nil {
+		return w.Now()
+	}
+	return time.Now()
+}
+
+func (w *Watcher) MergeTimeout() time.Duration {
+	if w.Timeout > 0 && w.Timeout < DefaultTimeout {
+		return w.Timeout
+	}
+	return DefaultTimeout
+}
+
+// Only a durable wait created after a head-bound human approval authorizes
+// the watcher to merge. Never infer permission from task status or green CI.
+func (w *Watcher) checkMerge(ctx context.Context, t store.Task) (bool, error) {
+	m, authorized, err := w.Store.MergeWait(ctx, t.ID)
+	if err != nil {
+		return false, err
+	}
+	p, ok, err := w.Store.PRByTask(ctx, t.ID)
+	if err != nil || !ok || p.State != "open" || p.Repo != t.Repo {
+		return true, err
+	}
+	if !authorized {
+		// An interrupted or legacy merge can still receive a close notification.
+		// Poll for it, but never synthesize an authorization.
+		m.StartedAt = t.UpdatedAt
+		m.Head = p.HeadSHA
+	} else if p.HeadSHA != m.Head {
+		return true, w.Store.ApplyPRNotice(ctx, p.Repo, p.Number, "synchronize", p.HeadSHA, false)
+	}
+	elapsed := w.now().Sub(m.StartedAt)
+	left := w.MergeTimeout() - elapsed
+	if left > 0 {
+		poll, cancel := context.WithTimeout(ctx, left)
+		defer cancel()
+		done, err := w.pollMerge(poll, p, m, elapsed)
+		if done || ctx.Err() != nil || poll.Err() == nil && w.now().Before(m.StartedAt.Add(w.MergeTimeout())) {
+			return done, err
+		}
+	}
+	return true, w.Store.EndMergeWait(ctx, p, m.ApprovalID, "Timed out waiting for required merge checks")
+}
+
+func (w *Watcher) pollMerge(ctx context.Context, p store.PR, m store.MergeWait, elapsed time.Duration) (bool, error) {
+	tok, err := w.GitHub.RepoToken(ctx, p.Repo, github.ReadPermissions)
+	if err != nil {
+		return false, err
+	}
+	// Reconcile even during the registration window. Repeat immediately before
+	// merging, since a push or close can arrive during checks or OAuth.
+	var node string
+	reconcile := func() (bool, error) {
+		live, err := w.GitHub.GetPull(ctx, tok, p.Repo, p.Number)
+		if err != nil {
+			return false, err
+		}
+		switch {
+		case live.State == "closed" || live.Merged:
+			return true, w.Store.ApplyPRNotice(ctx, p.Repo, p.Number, "closed", live.HeadSHA, live.Merged)
+		case live.HeadSHA != m.Head:
+			return true, w.Store.ApplyPRNotice(ctx, p.Repo, p.Number, "synchronize", live.HeadSHA, false)
+		case live.BaseRef != p.BaseBranch || m.BaseSHA != "" && live.BaseSHA != m.BaseSHA || live.BaseRepo != "" && live.BaseRepo != p.Repo:
+			return true, w.Store.ApplyPRNotice(ctx, p.Repo, p.Number, "base_changed", live.HeadSHA, false)
+		case m.ApprovalID == 0:
+			return false, nil
+		case live.Draft || live.HeadRef != p.Branch || live.HeadRepo != "" && live.HeadRepo != p.Repo || live.NodeID == "" || node != "" && node != live.NodeID:
+			return true, w.Store.EndMergeWait(ctx, p, m.ApprovalID, "PR changed while waiting to merge")
+		}
+		node = live.NodeID
+		return false, nil
+	}
+	if done, err := reconcile(); done || err != nil {
+		return done, err
+	}
+	if m.ApprovalID == 0 || elapsed < time.Minute {
+		return false, nil
+	}
+	workflows, err := w.GitHub.WorkflowRuns(ctx, tok, p.Repo, m.Head)
+	if err != nil {
+		return false, err
+	}
+	for _, run := range workflows {
+		if run.CreatedAt.IsZero() {
+			return false, errors.New("ci: workflow missing creation time")
+		}
+		if run.CreatedAt.Before(m.WorkflowSince) {
+			continue
+		}
+		if run.Status != "completed" {
+			return false, nil
+		}
+		switch run.Conclusion {
+		case "success", "skipped", "neutral":
+		default:
+			return false, nil
+		}
+	}
+	required, err := w.GitHub.RequiredChecks(ctx, tok, p.Repo, p.BaseBranch)
+	if err != nil || len(required.Warnings) > 0 {
+		return false, err
+	}
+	runs, err := w.GitHub.CheckRuns(ctx, tok, p.Repo, m.Head)
+	if err != nil {
+		return false, err
+	}
+	statuses, err := w.GitHub.CombinedStatus(ctx, tok, p.Repo, m.Head)
+	if err != nil {
+		return false, err
+	}
+	apps := w.GitHub.Apps()
+	if Evaluate(required.Names, latestChecks(runs, apps), statuses, elapsed, apps).State != "passed" {
+		return false, nil
+	}
+	if w.Users == nil {
+		return false, errors.New("ci: missing user authorization")
+	}
+	app, _, err := w.GitHub.InstallationForRepo(ctx, p.Repo)
+	if err != nil {
+		return false, err
+	}
+	access, err := w.Users.Access(ctx, app)
+	if err != nil {
+		return false, err
+	}
+	if done, err := reconcile(); done || err != nil {
+		return done, err
+	}
+	if active, ok, err := w.Store.MergeWait(ctx, p.TaskID); err != nil || !ok || active != m {
+		return !ok, err
+	}
+	if ctx.Err() != nil || w.now().Sub(m.StartedAt) >= w.MergeTimeout() {
+		return false, context.DeadlineExceeded
+	}
+	merged, _, err := w.GitHub.MergePull(ctx, github.Token{Value: access}, node, m.Head, m.Method)
+	if err != nil || !merged {
+		return false, err
+	}
+	return true, w.Store.EndMergeWait(ctx, p, m.ApprovalID, "")
+}
+
+// A re-run supersedes its draft job. Exclude Frosty before grouping, even
+// when a required context has the same name as one of our checks.
+func latestChecks(runs []github.CheckRunState, apps []*github.App) []github.CheckRunState {
+	latest := make(map[string]github.CheckRunState)
+	for _, r := range runs {
+		if slices.ContainsFunc(apps, r.FromApp) {
+			continue
+		}
+		prev, ok := latest[r.Name]
+		if !ok || newer(r, prev) {
+			latest[r.Name] = r
+		}
+	}
+	// If the response cannot establish an order, keep both reports so that
+	// an ambiguous success cannot mask a pending or failed run.
+	return slices.DeleteFunc(runs, func(r github.CheckRunState) bool {
+		return slices.ContainsFunc(apps, r.FromApp) || newer(latest[r.Name], r)
+	})
+}
+func newer(a, b github.CheckRunState) bool {
+	if !a.StartedAt.IsZero() && !b.StartedAt.IsZero() && !a.StartedAt.Equal(b.StartedAt) {
+		return a.StartedAt.After(b.StartedAt)
+	}
+	return a.ID > b.ID
+}

@@ -8,9 +8,12 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"time"
 )
 
 type CheckRunState struct {
+	ID                                                        int64
+	StartedAt                                                 time.Time
 	Name, Status, Conclusion, App, HTMLURL, Event, DetailsURL string
 	AppID, CheckSuiteID                                       int64
 }
@@ -106,9 +109,11 @@ func (c *Client) CheckRuns(ctx context.Context, tok Token, repo, sha string) ([]
 	err = c.syncPages(ctx, tok.Value, path, func(raw json.RawMessage) error {
 		var page struct {
 			Runs []struct {
-				Name       string `json:"name"`
-				Status     string `json:"status"`
-				Conclusion string `json:"conclusion"`
+				ID         int64     `json:"id"`
+				StartedAt  time.Time `json:"started_at"`
+				Name       string    `json:"name"`
+				Status     string    `json:"status"`
+				Conclusion string    `json:"conclusion"`
 				App        struct {
 					Slug string `json:"slug"`
 					ID   int64  `json:"id"`
@@ -125,7 +130,7 @@ func (c *Client) CheckRuns(ctx context.Context, tok Token, repo, sha string) ([]
 		}
 		for _, r := range page.Runs {
 			runs = append(runs, CheckRunState{
-				Name: r.Name, Status: r.Status, Conclusion: r.Conclusion, App: r.App.Slug, AppID: r.App.ID,
+				ID: r.ID, StartedAt: r.StartedAt, Name: r.Name, Status: r.Status, Conclusion: r.Conclusion, App: r.App.Slug, AppID: r.App.ID,
 				HTMLURL: r.HTMLURL, DetailsURL: r.DetailsURL, CheckSuiteID: r.Suite.ID,
 			})
 		}
@@ -148,32 +153,54 @@ func (c *Client) CIRuns(ctx context.Context, tok Token, repo, sha string) ([]Che
 	if err != nil {
 		return nil, err
 	}
-	events := make(map[int64]string)
-	path := "/repos/" + repo + "/actions/runs?head_sha=" + url.QueryEscape(sha)
-	err = c.syncPages(ctx, tok.Value, path, func(raw json.RawMessage) error {
-		var page struct {
-			Runs []struct {
-				Event   string `json:"event"`
-				SuiteID int64  `json:"check_suite_id"`
-			} `json:"workflow_runs"`
-		}
-		if json.Unmarshal(raw, &page) != nil || page.Runs == nil {
-			return errors.New("github: invalid workflow runs response")
-		}
-		for _, r := range page.Runs {
-			if r.SuiteID > 0 {
-				events[r.SuiteID] = r.Event
-			}
-		}
-		return nil
-	})
+	workflows, err := c.WorkflowRuns(ctx, tok, repo, sha)
 	if err != nil {
 		return nil, err
+	}
+	events := make(map[int64]string)
+	for _, r := range workflows {
+		if r.SuiteID > 0 {
+			events[r.SuiteID] = r.Event
+		}
 	}
 	for i := range runs {
 		runs[i].Event = events[runs[i].CheckSuiteID]
 	}
 	return runs, nil
+}
+
+type WorkflowRun struct {
+	Event      string    `json:"event"`
+	SuiteID    int64     `json:"check_suite_id"`
+	CreatedAt  time.Time `json:"created_at"`
+	Status     string    `json:"status"`
+	Conclusion string    `json:"conclusion"`
+}
+
+func (c *Client) WorkflowRuns(ctx context.Context, tok Token, repo, sha string) ([]WorkflowRun, error) {
+	repo, err := normalizeRepo(repo)
+	if err != nil {
+		return nil, err
+	}
+	var runs []WorkflowRun
+	var total int
+	path := "/repos/" + repo + "/actions/runs?head_sha=" + url.QueryEscape(sha)
+	err = c.syncPages(ctx, tok.Value, path, func(raw json.RawMessage) error {
+		var page struct {
+			Runs  []WorkflowRun `json:"workflow_runs"`
+			Total int           `json:"total_count"`
+		}
+		if json.Unmarshal(raw, &page) != nil || page.Runs == nil {
+			return errors.New("github: invalid workflow runs response")
+		}
+		total = max(total, page.Total)
+		runs = append(runs, page.Runs...)
+		return nil
+	})
+	if err == nil && len(runs) < total {
+		return nil, errors.New("github: incomplete workflow runs response")
+	}
+	return runs, err
 }
 
 func (c *Client) CombinedStatus(ctx context.Context, tok Token, repo, sha string) ([]StatusState, error) {
@@ -200,21 +227,28 @@ func (c *Client) CombinedStatus(ctx context.Context, tok Token, repo, sha string
 }
 
 func (c *Client) Compare(ctx context.Context, tok Token, repo, base, head string) (string, error) {
+	status, _, err := c.CompareBase(ctx, tok, repo, base, head)
+	return status, err
+}
+
+// CompareBase returns the relationship and the common ancestor reported by GitHub.
+func (c *Client) CompareBase(ctx context.Context, tok Token, repo, base, head string) (string, string, error) {
 	repo, err := normalizeRepo(repo)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	path := "/repos/" + repo + "/compare/" + url.PathEscape(base) + "..." + url.PathEscape(head)
 	var response struct {
-		Status string `json:"status"`
+		Status    string               `json:"status"`
+		MergeBase struct{ SHA string } `json:"merge_base_commit"`
 	}
 	if _, err := c.REST(ctx, tok.Value, http.MethodGet, path, nil, &response); err != nil {
-		return "", err
+		return "", "", err
 	}
 	switch response.Status {
 	case "identical", "ahead", "behind", "diverged":
-		return response.Status, nil
+		return response.Status, response.MergeBase.SHA, nil
 	default:
-		return "", errors.New("github: invalid compare status")
+		return "", "", errors.New("github: invalid compare status")
 	}
 }

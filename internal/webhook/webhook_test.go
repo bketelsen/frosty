@@ -62,6 +62,7 @@ func TestParseNotice(t *testing.T) {
 		event, body string
 		want        Notice
 	}{
+		{"pull_request", `"action":"edited","number":12,"changes":{"base":{"ref":{"from":"main"}}},"pull_request":{"head":{"sha":"abc123"}}`, Notice{Action: "base_changed", Number: 12, HeadSHA: "abc123"}},
 		{"pull_request", `"action":"synchronize","number":12,"pull_request":{"head":{"sha":"abc123"}}`, Notice{Action: "synchronize", Number: 12, HeadSHA: "abc123"}},
 		{"pull_request_review", `"action":"submitted","pull_request":{"number":12,"head":{"sha":"abc123"}}`, Notice{Action: "submitted", Number: 12, HeadSHA: "abc123"}},
 		{"push", `"ref":"refs/heads/main","after":"abc123"`, Notice{Ref: "refs/heads/main", HeadSHA: "abc123"}},

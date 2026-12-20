@@ -1,0 +1,324 @@
+package web
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/starfederation/datastar-go/datastar"
+
+	"github.com/bketelsen/frosty/internal/github"
+	"github.com/bketelsen/frosty/internal/humanapi"
+	"github.com/bketelsen/frosty/internal/redact"
+	"github.com/bketelsen/frosty/internal/store"
+	"github.com/bketelsen/frosty/internal/tsauth"
+)
+
+type prRow struct {
+	store.PR
+	Task                                         store.Task
+	Name, BaseSHA, MergeBase, BaseStatus, Review string
+}
+
+type prsPage struct {
+	pageLayout
+	Rows  []prRow
+	Login string
+}
+
+func (prsPage) Title() string { return "Pull requests" }
+
+func (s *Server) prs(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	owner, _ := tsauth.FromContext(ctx)
+	page := prsPage{pageLayout: pageLayout{owner, s.github != nil, false}, Login: s.login}
+	prs, err := s.st.PRs(ctx)
+	if err != nil {
+		http.Error(w, "Could not read pull requests", 500)
+		return
+	}
+	slices.SortStableFunc(prs, func(a, b store.PRDetails) int {
+		if (a.State == "open") != (b.State == "open") {
+			if a.State == "open" {
+				return -1
+			}
+			return 1
+		}
+		return b.UpdatedAt.Compare(a.UpdatedAt)
+	})
+	for _, pr := range prs {
+		row, _, err := s.prRow(ctx, pr.PR)
+		if err != nil {
+			row.BaseStatus = "Unavailable"
+		}
+		page.Rows = append(page.Rows, row)
+	}
+	if err = s.templates.ExecuteTemplate(w, "layout.html", page); err != nil {
+		s.log.Error("render PR list")
+	}
+}
+
+func (s *Server) prRow(ctx context.Context, p store.PR) (prRow, github.Token, error) {
+	row := prRow{PR: p, Review: "Unknown", BaseStatus: "Unknown"}
+	var tok github.Token
+	task, err := s.st.Task(ctx, p.TaskID)
+	if err != nil {
+		return row, tok, err
+	}
+	row.Task, row.Name = task, task.Name
+	if s.github == nil {
+		return row, tok, errors.New("GitHub unavailable")
+	}
+	gh := s.github.Client
+	tok, err = gh.RepoToken(ctx, p.Repo, github.ReadPermissions)
+	if err != nil {
+		return row, tok, err
+	}
+	live, err := gh.GetPull(ctx, tok, p.Repo, p.Number)
+	if err != nil {
+		return row, tok, err
+	}
+	if live.HeadSHA == "" {
+		return row, tok, errors.New("missing PR head")
+	}
+	if live.HeadSHA != p.HeadSHA {
+		row.CIState = "pending"
+	}
+	row.HeadSHA, row.BaseSHA, row.BaseBranch, row.Draft, row.State = live.HeadSHA, live.BaseSHA, external(tok, live.BaseRef), live.Draft, live.State
+	if live.Merged {
+		row.State = "merged"
+	}
+	if live.Title != "" {
+		row.Name = external(tok, live.Title)
+	}
+	if live.BaseSHA != "" && live.HeadSHA != "" {
+		comparison, mergeBase, err := gh.CompareBase(ctx, tok, p.Repo, live.BaseSHA, live.HeadSHA)
+		if err == nil {
+			row.MergeBase = mergeBase
+			row.BaseStatus = "Up to date with " + external(tok, live.BaseRef)
+			if comparison == "behind" || comparison == "diverged" {
+				row.BaseStatus = "Behind " + external(tok, live.BaseRef)
+			}
+		}
+	}
+	reviews, err := gh.PullReviews(ctx, tok, p.Repo, p.Number)
+	if err == nil {
+		row.Review = "No review"
+		for _, review := range reviews {
+			if strings.EqualFold(review.Login, s.login) && review.CommitID == live.HeadSHA {
+				row.Review = external(tok, review.State)
+			}
+		}
+	}
+	return row, tok, nil
+}
+func external(tok github.Token, text string) string {
+	return redact.Scrub(strings.ReplaceAll(text, tok.Value, "[redacted]"))
+}
+
+type check struct{ Name, State string }
+type diffLine struct{ Class, Text string }
+type fileView struct {
+	Name, Status, Hash   string
+	Additions, Deletions int
+	Lines                []diffLine
+}
+type prPage struct {
+	pageLayout
+	prRow
+	Checks                             []check
+	Files                              []fileView
+	Changed, Truncated, CanAct         bool
+	Login, Approve, Merge, LinkMessage string
+}
+
+func (prPage) Title() string { return "Pull request" }
+
+func (s *Server) tracked(r *http.Request) (store.PR, bool) {
+	n, err := strconv.Atoi(r.PathValue("n"))
+	if err != nil || n < 1 {
+		return store.PR{}, false
+	}
+	p, ok, err := s.st.PRByNumber(r.Context(), r.PathValue("owner")+"/"+r.PathValue("repo"), n)
+	return p, err == nil && ok
+}
+
+func (s *Server) pr(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.tracked(r)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	ctx := r.Context()
+	owner, _ := tsauth.FromContext(ctx)
+	row, tok, err := s.prRow(ctx, p)
+	if err != nil {
+		http.Error(w, "Could not read pull request", 502)
+		return
+	}
+	page := prPage{pageLayout: pageLayout{owner, true, false}, prRow: row, Login: s.login, Changed: r.URL.Query().Has("changed") || row.HeadSHA != p.HeadSHA}
+	page.CanAct = s.keys != nil && row.State == "open" && row.BaseBranch == p.BaseBranch && humanapi.CanApprove(row.Task, p, row.HeadSHA)
+	if page.CanAct {
+		page.Approve = s.prSummary("approve_pr", row.PR)
+		page.Merge = s.prSummary("approve_merge", row.PR)
+		app, _, err := s.github.Client.InstallationForRepo(ctx, p.Repo)
+		if err == nil {
+			_, linked, err := s.st.GitHubUserToken(ctx, app.Name)
+			if err == nil && !linked {
+				page.LinkMessage = "Link your GitHub account for " + app.Name + " in Settings"
+			}
+		}
+	}
+	if err = s.loadDiff(ctx, &page, tok); err != nil {
+		if errors.Is(err, errChanged) {
+			http.Redirect(w, r, r.URL.Path+"?changed=1", http.StatusSeeOther)
+			return
+		}
+		http.Error(w, "Could not read checks or diff for this head", 502)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	if err = s.templates.ExecuteTemplate(w, "layout.html", page); err != nil {
+		s.log.Error("render PR")
+	}
+}
+
+var errChanged = errors.New("PR changed during diff")
+
+func (s *Server) loadDiff(ctx context.Context, page *prPage, tok github.Token) error {
+	gh := s.github.Client
+	runs, err := gh.CheckRuns(ctx, tok, page.Repo, page.HeadSHA)
+	if err != nil {
+		return err
+	}
+	statuses, err := gh.CombinedStatus(ctx, tok, page.Repo, page.HeadSHA)
+	if err != nil {
+		return err
+	}
+	for _, run := range runs {
+		state := run.Status
+		if state == "completed" {
+			state = run.Conclusion
+		}
+		page.Checks = append(page.Checks, check{external(tok, run.Name), external(tok, state)})
+	}
+	slices.SortStableFunc(page.Checks, func(a, b check) int {
+		rank := func(name string) int {
+			switch name {
+			case "Frosty acceptance":
+				return 0
+			case "Frosty review":
+				return 1
+			}
+			return 2
+		}
+		return rank(a.Name) - rank(b.Name)
+	})
+	for _, status := range statuses {
+		page.Checks = append(page.Checks, check{external(tok, status.Context), external(tok, status.State)})
+	}
+	files, truncated, err := gh.CompareFiles(ctx, tok, page.Repo, page.MergeBase, page.HeadSHA)
+	if err != nil {
+		return err
+	}
+	// Refresh a stale page even though the comparison itself is immutable.
+	after, err := gh.GetPull(ctx, tok, page.Repo, page.Number)
+	if err != nil {
+		return err
+	}
+	if after.HeadSHA != page.HeadSHA || after.BaseSHA != page.BaseSHA {
+		return errChanged
+	}
+	page.Truncated = truncated
+	for _, file := range files {
+		view := fileView{Name: file.Filename, Hash: fmt.Sprintf("%x", sha256.Sum256([]byte(file.Filename))), Status: file.Status, Additions: file.Additions, Deletions: file.Deletions}
+		if file.Patch != "" {
+			for line := range strings.SplitSeq(file.Patch, "\n") {
+				var class string
+				switch {
+				case strings.HasPrefix(line, "+"):
+					class = "p"
+				case strings.HasPrefix(line, "-"):
+					class = "m"
+				case strings.HasPrefix(line, "@@"):
+					class = "h"
+				}
+				view.Lines = append(view.Lines, diffLine{class, line})
+			}
+		}
+		page.Files = append(page.Files, view)
+	}
+	return nil
+}
+
+func (s *Server) livePR(w http.ResponseWriter, r *http.Request) {
+	changes, cancel := s.st.Changes()
+	defer cancel()
+	p, ok := s.tracked(r)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	ctx := r.Context()
+	sse := datastar.NewSSE(w, r)
+	head := r.URL.Query().Get("head")
+	if head == "" {
+		head = p.HeadSHA
+	}
+	path := fmt.Sprintf("/prs/%s/%d", p.Repo, p.Number)
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	if sse.PatchElements(`<span id="live" class="live" role="status">Live</span>`) != nil {
+		return
+	}
+	for {
+		if p.HeadSHA != head {
+			// A missed webhook can leave the stored head behind the live page.
+			if s.github == nil || s.headChanged(ctx, p, head) {
+				sse.Redirect(path + "?changed=1")
+				return
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-changes:
+			next, ok := s.tracked(r)
+			if !ok {
+				return
+			}
+			if next.State != p.State {
+				sse.Redirect(path)
+				return
+			}
+			if next.HeadSHA != p.HeadSHA && next.HeadSHA != head {
+				sse.Redirect(path + "?changed=1")
+				return
+			}
+			p = next
+		case <-ticker.C:
+			if s.github != nil && s.headChanged(ctx, p, head) {
+				sse.Redirect(path + "?changed=1")
+				return
+			}
+			if sse.PatchElements(`<span id="live" class="live" role="status">Live</span>`) != nil {
+				return
+			}
+		}
+	}
+}
+func (s *Server) headChanged(ctx context.Context, p store.PR, head string) bool {
+	gh := s.github.Client
+	tok, err := gh.RepoToken(ctx, p.Repo, github.ReadPermissions)
+	if err != nil {
+		return false
+	}
+	live, err := gh.GetPull(ctx, tok, p.Repo, p.Number)
+	return err == nil && live.HeadSHA != head
+}

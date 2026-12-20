@@ -1,0 +1,51 @@
+{{define "pr"}}
+<main class="body pull" data-init="@get('/live/prs/{{.Repo}}/{{.Number}}?head={{.HeadSHA}}')">
+  {{if .Changed}}<p class="row b-warn" role="alert">New commits; review the new head</p>{{end}}
+  <header class="pr-head">
+    <div class="main">
+      <div class="repo">{{.Repo}} · <a href="{{.URL}}">#{{.Number}} on GitHub ↗</a> · {{if and .Draft (eq .State "open")}}Draft{{else}}{{.State}}{{end}}</div>
+      <h2>{{.Name}}</h2>
+      <div>Base <code class="sha">{{.BaseBranch}} @ {{.BaseSHA}}</code><br>Head <code class="sha">{{.HeadSHA}}</code></div>
+    </div>
+    <span class="badge b-ice">{{.BaseStatus}}</span>
+  </header>
+  <div class="grid2">
+    <aside class="side">
+      <h5>Checks on {{printf "%.7s" .HeadSHA}}</h5>
+      {{range .Checks}}<div class="check"><span>{{.Name}}</span><span class="badge {{if eq .State "success"}}b-ok{{else if eq .State "failure"}}b-bad{{else}}b-warn{{end}}">{{.State}}</span></div>
+      {{else}}No checks yet.{{end}}
+      <h5>How Frosty got here</h5>
+      <a href="/tasks/{{.TaskID}}">Read the spec</a> · <a href="/batches/{{.Task.BatchID}}">Batch #{{.Task.BatchID}}</a>
+      <p>{{.Task.AttemptsUsed}} of {{.Task.Budget}} attempts used · {{.Task.Round}} review rounds</p>
+      <div>Frosty review · {{.Task.Verdict}}</div>
+      <div>{{.Login}} · {{.Review}}</div>
+      <details><summary>Reviewer notes</summary><pre>{{scrub .Task.Summary}}
+{{scrub .Task.Feedback}}
+{{scrub .Task.PRSummary}}</pre></details>
+      <h5>Files</h5>
+      <div class="files">{{range $i,$f := .Files}}<div><a href="#file-{{$i}}">{{$f.Name}}</a> <span><span class="add">+{{$f.Additions}}</span> <span class="del">−{{$f.Deletions}}</span></span></div>{{end}}</div>
+    </aside>
+    <div class="patches">
+      {{if .Truncated}}<p class="row b-warn">Diff truncated. <a href="{{.URL}}/files">Review all files on GitHub ↗</a></p>{{end}}
+      {{range $i,$f := .Files}}
+      <section class="diff" id="file-{{$i}}">
+        <div class="fh">{{$f.Name}} · {{$f.Status}} · +{{$f.Additions}} −{{$f.Deletions}}</div>
+        {{range $f.Lines}}<div class="l {{.Class}}">{{.Text}}</div>{{else}}<p><a href="{{$.URL}}/files#diff-{{$f.Hash}}">Patch too large; view on GitHub ↗</a></p>{{end}}
+      </section>
+      {{else}}<p>No changed files.</p>{{end}}
+    </div>
+  </div>
+  {{if .CanAct}}
+  <div class="actionbar">
+    <div class="why">Actions apply only to head <code class="sha">{{printf "%.7s" .HeadSHA}}</code>.
+      {{if .LinkMessage}}<p><a href="/settings/github">{{.LinkMessage}}</a></p>{{end}}
+      <div id="action-notice" role="status"></div>
+    </div>
+    <div class="decision"><span class="summary">{{.Approve}}</span>
+      <button id="approve" class="btn you" data-kind="approve_pr" data-target="{{.TaskID}}" data-binding="{{.HeadSHA}}">Approve as {{.Login}} 🔑</button></div>
+    <div class="decision"><span class="summary">{{.Merge}}</span>
+      <button id="merge" class="btn you" data-kind="approve_merge" data-target="{{.TaskID}}" data-binding="{{.HeadSHA}}">Approve and merge 🔑</button></div>
+  </div>
+  {{else}}<p class="row">Task status · {{.Task.Status}}</p>{{end}}
+</main>
+{{end}}

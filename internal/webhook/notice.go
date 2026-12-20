@@ -26,6 +26,11 @@ func ParseNotice(appID int64, event, deliveryID string, body []byte) (Notice, er
 		SHA string `json:"head_sha"`
 	}
 	var payload *struct {
+		Changes struct {
+			Base *struct {
+				Ref json.RawMessage `json:"ref"`
+			} `json:"base"`
+		} `json:"changes"`
 		Action string `json:"action"`
 		Number int    `json:"number"`
 		Ref    string `json:"ref"`
@@ -65,6 +70,9 @@ func ParseNotice(appID int64, event, deliveryID string, body []byte) (Notice, er
 	}
 	switch event {
 	case "pull_request", "pull_request_review":
+		if event == "pull_request" && n.Action == "edited" && payload.Changes.Base != nil && len(payload.Changes.Base.Ref) > 0 {
+			n.Action = "base_changed"
+		}
 		n.Merged = payload.PullRequest.Merged
 		n.Number = payload.Number
 		if n.Number == 0 {

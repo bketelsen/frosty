@@ -14,13 +14,14 @@ import (
 )
 
 type Target struct {
-	Repo       string    `json:"repo"`
-	BaseBranch string    `json:"base_branch"`
-	Check      string    `json:"check"`
-	Coder      string    `json:"coder"`
-	Reviewer   string    `json:"reviewer"`
-	Budget     int       `json:"budget"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	MergeMethod string    `json:"merge_method,omitempty"`
+	Repo        string    `json:"repo"`
+	BaseBranch  string    `json:"base_branch"`
+	Check       string    `json:"check"`
+	Coder       string    `json:"coder"`
+	Reviewer    string    `json:"reviewer"`
+	Budget      int       `json:"budget"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 type Draft struct {
@@ -125,11 +126,11 @@ func defaultBudget(n int) int {
 	return n
 }
 
-const targetCols = "repo,base_branch,check_command,coder,reviewer,budget,updated_at"
+const targetCols = "repo,base_branch,check_command,coder,reviewer,budget,updated_at,merge_method"
 
 func scanTarget(row scanner) (Target, error) {
 	var t Target
-	err := row.Scan(&t.Repo, &t.BaseBranch, &t.Check, &t.Coder, &t.Reviewer, &t.Budget, (*timestamp)(&t.UpdatedAt))
+	err := row.Scan(&t.Repo, &t.BaseBranch, &t.Check, &t.Coder, &t.Reviewer, &t.Budget, (*timestamp)(&t.UpdatedAt), &t.MergeMethod)
 	return t, err
 }
 
@@ -139,10 +140,10 @@ func (s *Store) SaveTarget(ctx context.Context, t Target) error {
 		return err
 	}
 	return s.deliveryWrite(ctx, "saved target", func(tx *sql.Tx) (string, error) {
-		_, err := tx.ExecContext(ctx, `INSERT INTO targets (`+targetCols+`) VALUES(?,?,?,?,?,?,?)
+		_, err := tx.ExecContext(ctx, `INSERT INTO targets (`+targetCols+`) VALUES(?,?,?,?,?,?,?,?)
  ON CONFLICT(repo) DO UPDATE SET base_branch=excluded.base_branch,check_command=excluded.check_command,
- coder=excluded.coder,reviewer=excluded.reviewer,budget=excluded.budget,updated_at=excluded.updated_at`,
-			repo, t.BaseBranch, t.Check, t.Coder, t.Reviewer, defaultBudget(t.Budget), stamp(time.Now()))
+ coder=excluded.coder,reviewer=excluded.reviewer,budget=excluded.budget,updated_at=excluded.updated_at,merge_method=excluded.merge_method`,
+			repo, t.BaseBranch, t.Check, t.Coder, t.Reviewer, defaultBudget(t.Budget), stamp(time.Now()), t.MergeMethod)
 		return repo, err
 	})
 }

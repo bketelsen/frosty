@@ -1,0 +1,20 @@
+{{define "prs"}}
+<main class="body">
+  <h1>Pull requests</h1>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Pull request</th><th>State</th><th>CI</th><th>Frosty review</th><th>{{.Login}} review</th><th>Base</th></tr></thead>
+      <tbody>
+      {{range .Rows}}
+        <tr>
+          <td><a href="/prs/{{.Repo}}/{{.Number}}">{{.Name}}</a><br><span class="repo">{{.Repo}}#{{.Number}} · {{printf "%.7s" .HeadSHA}}</span></td>
+          <td>{{if and .Draft (eq .State "open")}}Draft{{else}}{{.State}}{{end}}</td>
+          <td><span class="badge {{if eq .CIState "passed"}}b-ok{{else if eq .CIState "failed"}}b-bad{{else}}b-warn{{end}}">{{.CIState}}</span></td>
+          <td>{{.Task.Verdict}}</td><td>{{.Review}}</td><td>{{.BaseStatus}}</td>
+        </tr>
+      {{else}}<tr><td colspan="6" class="empty">No Frosty pull requests yet.</td></tr>{{end}}
+      </tbody>
+    </table>
+  </div>
+</main>
+{{end}}

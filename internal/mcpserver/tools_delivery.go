@@ -61,8 +61,11 @@ func deliveryTools(s *mcp.Server, a *agentapi.API) {
 		return "Deleted.", a.DeleteDraft(ctx, in.Name)
 	})
 	add(s, "list_drafts", "List saved drafts.", func(ctx context.Context, in paging) (string, error) { return jsonResult(in.Page)(a.Drafts(ctx)) })
-	add(s, "save_target", "Set delivery defaults for an installed repository. Supply a check and distinct models.", func(ctx context.Context, in targetInput) (string, error) {
-		return "Saved.", a.SaveTarget(ctx, store.Target{Repo: in.Repo, BaseBranch: in.BaseBranch, Check: in.Check, Coder: in.Coder, Reviewer: in.Reviewer, Budget: in.Budget})
+	add(s, "save_target", "Set delivery defaults for an installed repository. Supply a check and distinct models.", func(ctx context.Context, in struct {
+		targetInput
+		MergeMethod string `json:"merge_method,omitempty" jsonschema:"squash, merge or rebase"`
+	}) (string, error) {
+		return "Saved.", a.SaveTarget(ctx, store.Target{MergeMethod: in.MergeMethod, Repo: in.Repo, BaseBranch: in.BaseBranch, Check: in.Check, Coder: in.Coder, Reviewer: in.Reviewer, Budget: in.Budget})
 	})
 	add(s, "list_targets", "List delivery defaults.", func(ctx context.Context, in paging) (string, error) { return jsonResult(in.Page)(a.Targets(ctx)) })
 	add(s, "submit_batch", "Ask Brian to review drafts in the supplied order. Returns a fingerprint and dashboard link.", func(ctx context.Context, in struct {

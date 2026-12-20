@@ -13,6 +13,7 @@ import (
 type NewPull struct{ Title, Body, Head, Base string }
 
 type Pull struct {
+	Title, NodeID, BaseSHA                                    string
 	Number                                                    int
 	URL, HeadSHA, HeadRef, BaseRef, HeadRepo, BaseRepo, State string
 	Draft, Merged                                             bool
@@ -27,6 +28,8 @@ type pullRef struct {
 }
 
 type pullResponse struct {
+	Title  string  `json:"title"`
+	NodeID string  `json:"node_id"`
 	Number int     `json:"number"`
 	URL    string  `json:"html_url"`
 	Head   pullRef `json:"head"`
@@ -38,7 +41,7 @@ type pullResponse struct {
 
 func (p pullResponse) pull() Pull {
 	return Pull{
-		Number: p.Number, URL: p.URL, State: p.State, Draft: p.Draft, Merged: p.Merged,
+		Title: p.Title, NodeID: p.NodeID, BaseSHA: p.Base.SHA, Number: p.Number, URL: p.URL, State: p.State, Draft: p.Draft, Merged: p.Merged,
 		HeadSHA: p.Head.SHA, HeadRef: p.Head.Ref, BaseRef: p.Base.Ref,
 		HeadRepo: strings.ToLower(p.Head.Repo.FullName), BaseRepo: strings.ToLower(p.Base.Repo.FullName),
 	}
@@ -89,7 +92,9 @@ func (c *Client) GetPull(ctx context.Context, tok Token, repo string, number int
 		return Pull{}, err
 	}
 	p := response.pull()
-	if p.Number != number || p.State != "closed" && (p.State != "open" || !pullSHA.MatchString(p.HeadSHA) || p.HeadSHA == tok.Value) {
+	if p.Number != number || (p.State != "closed" && p.State != "open") ||
+		(p.State == "open" || p.HeadSHA != "") && (!pullSHA.MatchString(p.HeadSHA) || p.HeadSHA == tok.Value) ||
+		p.BaseSHA != "" && (!pullSHA.MatchString(p.BaseSHA) || p.BaseSHA == tok.Value) {
 		return Pull{}, errors.New("github: invalid PR response")
 	}
 	return p, nil

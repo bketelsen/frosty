@@ -34,7 +34,11 @@
       {{if eq .Status "your_review"}}
         <span class="badge b-you">Your review</span>
         {{with $pr}}
-          {{if eq .CIState "passed"}}<span class="badge b-ok">CI passed on {{printf "%.7s" .HeadSHA}}</span>{{end}}
+          <a class="btn" href="/prs/{{.Repo}}/{{.Number}}">Review diff</a>
+          {{if and (eq .State "open") (eq .CIState "passed") .HeadSHA}}
+          <a class="btn you" href="/prs/{{.Repo}}/{{.Number}}#approve">Approve 🔑</a>
+          <a class="btn you" href="/prs/{{.Repo}}/{{.Number}}#merge">Approve and merge 🔑</a>
+          <span class="badge b-ok">CI passed on {{printf "%.7s" .HeadSHA}}</span>{{end}}
           {{if and .CISummary (ne .CISummary "CI passed")}}<span>{{scrub .CISummary}}</span>{{end}}
         {{end}}
       {{else if eq .Status "ci_failed"}}
