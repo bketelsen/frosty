@@ -1,0 +1,21 @@
+[Unit]
+Description=Install the newest verified build of Frosty
+Documentation=https://github.com/bketelsen/frosty/blob/main/docs/deploy.md
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# The source repository whose rolling `dev` prerelease to install (ADR-0017).
+Environment=FROSTY_UPDATE_REPO=bketelsen/frosty
+ExecStart=/usr/local/libexec/frosty-update
+# Root, to replace /usr/local/bin/frosty and restart frosty-serve and
+# frosty-webhook. Besides the binary it writes only its state directory, which
+# records a commit that failed to start so that it is not tried again.
+StateDirectory=frosty-update
+ProtectSystem=strict
+ReadWritePaths=/usr/local/bin
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+UMask=0022

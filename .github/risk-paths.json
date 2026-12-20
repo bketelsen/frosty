@@ -138,6 +138,11 @@
       "why": "rulesets and settings: the only command Frosty may run as the Stageflow account"
     },
     {
+      "glob": "deploy/update/**",
+      "level": "L1",
+      "why": "supply chain: the root script that verifies and installs new builds on the server"
+    },
+    {
       "glob": "deploy/tailscale/**",
       "level": "L2",
       "why": "auth: the example tailnet policy that decides who reaches the dashboard and the receiver"

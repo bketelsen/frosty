@@ -66,6 +66,15 @@ Status: **partly run, 2026-12-20**, on the first deployment (Debian 13, systemd 
 | R5 | Ask Claude to review a PR from a fork | Review appears under Advisory reviews; nothing is written to GitHub; Stop cancels it | |
 | R6 | A stage asks a free-text question | It appears under Needs you; answering with a passkey resumes the run; Claude can read but not answer it | |
 
+## Updates
+
+`deploy/update/frosty_update_test.go` runs the update script against fakes: it refuses unverified builds, never moves to an older commit, and restores a build that does not start. These checks cover the parts only the server has: the release job, GitHub's attestation service and the unit's sandbox.
+
+| # | Check | Expected | Result |
+|---|---|---|---|
+| U1 | Merge a change to `main` | The `release` job publishes `dev`; within five minutes `journalctl -u frosty-update` shows "installed <commit>" and `frosty version` reports it | |
+| U2 | `systemctl start frosty-update` right after U1 | Exits without output and without restarting either service: the release is already installed | |
+
 ## Backups
 
 | # | Check | Expected | Result |

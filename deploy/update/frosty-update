@@ -1,0 +1,91 @@
+#!/bin/bash
+# frosty-update (ADR-0017): installs the newest build of main from the source
+# repository's rolling `dev` prerelease. frosty-update.timer runs it as root.
+#
+# It installs a build only when GitHub's build-provenance attestation shows
+# that the repository's CI workflow built it on refs/heads/main, and only when
+# the attested commit is newer than the installed one. It needs no GitHub
+# credentials: the repository is public, and the attestation is verified
+# offline with `gh attestation verify --bundle`. If either service is not
+# active after the restart, it puts the previous binary back and never tries
+# that commit again.
+set -euo pipefail
+
+repo=${FROSTY_UPDATE_REPO:?set FROSTY_UPDATE_REPO to the source repository, owner/name}
+bin=${FROSTY_UPDATE_BIN:-/usr/local/bin/frosty}
+# systemd's StateDirectory= sets STATE_DIRECTORY.
+failed_file=${STATE_DIRECTORY:-/var/lib/frosty-update}/failed
+services=(frosty-serve frosty-webhook)
+asset=frosty-linux-amd64
+workflow=.github/workflows/ci.yml
+
+log() { echo "frosty-update: $*"; }
+api() {
+	curl -fsSL --max-time 60 -H "Accept: application/vnd.github+json" \
+		-H "X-GitHub-Api-Version: 2022-11-28" "https://api.github.com$1"
+}
+
+[[ $repo =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { log "invalid repository: $repo"; exit 1; }
+installed=$("$bin" version | awk '{print $2}')
+[[ $installed =~ ^[0-9a-f]{7,40}$ ]] || { log "the installed binary reports no commit ($installed)"; exit 1; }
+
+release=$(api "/repos/$repo/releases/tags/dev")
+# The release's target is only a hint, to skip the download when nothing
+# changed. The attestation decides what gets installed.
+hint=$(jq -r '.target_commitish' <<<"$release")
+if [[ $hint == "$installed"* ]]; then
+	exit 0
+fi
+# A build that did not start stays skipped until main moves on.
+if [[ -f $failed_file && $hint == "$(<"$failed_file")" ]]; then
+	exit 0
+fi
+url=$(jq -r --arg name "$asset" '.assets[] | select(.name == $name) | .browser_download_url' <<<"$release")
+[[ $url == https://github.com/* ]] || { log "the dev release has no $asset"; exit 1; }
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+curl -fsSL --max-time 300 -o "$work/frosty" "$url"
+digest=$(sha256sum "$work/frosty" | cut -d' ' -f1)
+if ! api "/repos/$repo/attestations/sha256:$digest" | jq -c '.attestations[].bundle' >"$work/bundle.jsonl" ||
+	[[ ! -s $work/bundle.jsonl ]]; then
+	log "refused sha256:$digest: it has no attestation"
+	exit 1
+fi
+# gh refuses to start without a token; verifying a local bundle never uses it.
+if ! HOME=$work GH_TOKEN=unused gh attestation verify "$work/frosty" --bundle "$work/bundle.jsonl" \
+	--repo "$repo" --signer-workflow "$repo/$workflow" --source-ref refs/heads/main \
+	--deny-self-hosted-runners --format json >"$work/verified.json" 2>"$work/verify.err"; then
+	log "refused sha256:$digest: its build provenance did not verify"
+	sed 's/^/frosty-update:   /' "$work/verify.err"
+	exit 1
+fi
+commit=$(jq -r '.[0].verificationResult.statement.predicate.buildDefinition.resolvedDependencies[0].digest.gitCommit' "$work/verified.json")
+[[ $commit =~ ^[0-9a-f]{40}$ ]] || { log "the attestation names no commit"; exit 1; }
+[[ $commit == "$hint"* ]] || { log "the attested commit $commit is not the release target $hint"; exit 1; }
+
+# Never install an older or unrelated build.
+if ! status=$(api "/repos/$repo/compare/$installed...$commit" | jq -r '.status'); then
+	log "could not compare the installed $installed with $commit"
+	exit 1
+fi
+if [[ $status != ahead ]]; then
+	log "skipped $commit: it is $status of the installed $installed"
+	exit 0
+fi
+
+log "installing $commit over $installed"
+install -o root -g root -m 0755 "$bin" "$bin.prev"
+install -o root -g root -m 0755 "$work/frosty" "$bin.new"
+mv -f "$bin.new" "$bin"
+systemctl restart "${services[@]}"
+sleep 20
+if systemctl is-active --quiet "${services[@]}"; then
+	log "installed $commit"
+	exit 0
+fi
+log "a service is not active after installing $commit; restoring $installed and skipping $commit from now on"
+mv -f "$bin.prev" "$bin"
+echo "$commit" >"$failed_file"
+systemctl restart "${services[@]}"
+exit 1
