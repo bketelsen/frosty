@@ -172,3 +172,6 @@ button:disabled { cursor: wait; opacity: .65; }
 }
 footer.build { margin-top: 24px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 12px; opacity: .7; }
 footer.build a { color: inherit; }
+#memory-notice:empty { display: none; }
+#memory-notice.bad { color: var(--bad); }
+.snapshot-items .btn { margin-left: 8px; }

@@ -267,7 +267,7 @@ Port `previewRebase`, `replay.mjs` and the update path in `publish.mjs`:
 Claude reaches Frosty from Brian's workstation as Brian, so it can call dashboard endpoints too. The rule **(my call)**: the dashboard performs an action without a passkey only if the MCP surface also allows it, or if it can only reduce what runs. Everything else needs a passkey.
 
 - Passkey required: approve a batch; approve a CI rerun; approve a PR; approve and merge; send back to Frosty (it feeds new instructions into an approved task); answer a stage question (same reason).
-- No passkey: deny, stop, withdraw, retry, pause a watch, un-defer a finding.
+- No passkey: deny, stop, withdraw, retry, pause a watch, un-defer a finding, check a watch now, request an advisory review of a PR (agents queue the same review over MCP). Requesting a CI rerun needs no passkey either; approving it does.
 
 A passkey prompt does not show what is being approved. The dashboard shows a plain summary of the action next to the prompt, and the challenge is bound to that action. A bug that let an attacker control the dashboard could still mislead Brian into one wrong touch; nothing can act without one.
 
@@ -309,7 +309,7 @@ Every task's spec (expandable), repo and base SHA, check command, coder and revi
 
 ### 11.4 Memory
 
-- **Watches**: repo, cadence, last look, attention flags, Pause.
+- **Watches**: repo, cadence, last look, attention flags, Pause, and **Check now**, which collects a fresh snapshot through the memory collector's `Refresh` (the function the webhook handler calls). The latest snapshot's items carry actions that reach existing code, with no second implementation: a `pull_request` item for a PR Frosty tracks links to `/prs/{owner}/{repo}/{n}` (the same lookup that page uses, so it never 404s), and any other keeps its GitHub link and offers **Request review** (`delivery.RequestPRReview`, with an optional focus; the page then links to `/pr-reviews/{id}`); a `run` item whose conclusion is `failure` offers **Request rerun** (asks for a reason, posts to `/reruns/request`, which calls `delivery.RequestRerun`; approving the rerun still needs a passkey). PR numbers and run IDs come from each item's `Ref` and are validated first. Check now and Request review appear only with GitHub configured, Request rerun only with passkeys configured too. The buttons are handled by one delegated listener in `static/memory.js`, so they keep working after a live update; results and errors show in a notice at the top of the page.
 - **Findings**: title, repo, source link, linked PR or milestone, status; un-defer.
 - **Plans**: each initiative shows its **summary sentence and "done when" line** above milestone progress, then the next milestone, its acceptance, and linked work. (Owner requirement.)
 - Memory is mostly for looking; Claude writes it.

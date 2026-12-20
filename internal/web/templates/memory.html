@@ -1,5 +1,6 @@
 {{define "memory"}}
 <main class="body mem" data-init="@get('/live/memory')" aria-label="Memory">
+  <p id="memory-notice" role="status"></p>
   {{template "memory-panels" .}}
 </main>
 {{end}}
@@ -26,13 +27,15 @@
             {{with .Error}}<div class="badge b-bad">{{.}}</div>{{end}}
             {{if .Attention}}<span class="badge b-warn">{{.Attention}}</span>{{else if and (not .LastSuccess.IsZero) (not .Error)}}<span class="badge b-ok">Quiet</span>{{end}}
           </td>
-          <td><button class="btn" data-repo="{{.Repo}}" data-paused="{{.Enabled}}"
+          <td>{{if $.CanCheck}}<button class="btn" data-memory-action="check" data-repo="{{.Repo}}">Check now</button> {{end}}<button class="btn" data-repo="{{.Repo}}" data-paused="{{.Enabled}}"
              data-on:click="@post('/memory/watches/pause', {payload: {repo: el.dataset.repo, paused: el.dataset.paused === 'true'}})">{{if .Enabled}}Pause{{else}}Resume{{end}}</button></td>
         </tr>
         {{with .Items}}
         <tr><td colspan="5"><details>
           <summary>Latest snapshot · {{len .}} items</summary>
-          <ul>{{range .}}<li>{{.Kind}} · {{if .URL}}<a href="{{.URL}}" rel="noreferrer">{{.Title}}</a>{{else}}{{.Title}}{{end}} {{.Conclusion}}</li>{{end}}</ul>
+          <ul class="snapshot-items">{{range .}}<li>{{.Kind}} · {{if .PRPath}}<a href="{{.PRPath}}">{{scrub .Title}}</a>{{else if .URL}}<a href="{{.URL}}" rel="noreferrer">{{scrub .Title}}</a>{{else}}{{scrub .Title}}{{end}} {{.Conclusion}}
+            {{if .CanReview}}<button class="btn" data-memory-action="review" data-repo="{{.Repo}}" data-number="{{.Number}}">Request review</button>{{end}}
+            {{if .CanRerun}}<button class="btn" data-memory-action="rerun" data-repo="{{.Repo}}" data-run="{{.RunID}}">Request rerun</button>{{end}}</li>{{end}}</ul>
         </details></td></tr>
         {{end}}
         {{end}}

@@ -12,6 +12,9 @@
   {{if or (eq .Title "Advisory review") (eq .Title "Stage question") (eq .Title "Work") (eq .Title "Pull requests") (eq .Title "Pull request") (eq .Title "Batch") (eq .Title "Passkeys")}}
   <script type="module" src="/static/passkey.js"></script>
   {{end}}
+  {{if eq .Title "Memory"}}
+  <script type="module" src="/static/memory.js"></script>
+  {{end}}
 </head>
 <body>
   <div class="dashboard">

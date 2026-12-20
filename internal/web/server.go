@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"embed"
 	"html/template"
 	"log/slog"
@@ -34,6 +35,7 @@ type Server struct {
 	keys      *passkey.Service
 	login     string
 	version   string
+	refresh   func(context.Context, string) (store.Snapshot, error)
 }
 
 func New(st *store.Store, log *slog.Logger) (*Server, error) {
@@ -99,6 +101,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /memory", s.memory)
 	mux.HandleFunc("GET /live/memory", s.liveMemory)
 	mux.Handle("/memory/watches/pause", protect(http.HandlerFunc(s.pauseWatch)))
+	if s.canCheck() {
+		mux.Handle("/memory/watches/check", protect(http.HandlerFunc(s.checkWatch)))
+	}
+	if s.canReview() {
+		mux.Handle("/memory/reviews/request", protect(http.HandlerFunc(s.requestItemReview)))
+	}
 	mux.Handle("/memory/findings/undefer", protect(http.HandlerFunc(s.undeferFinding)))
 	mux.Handle("GET /static/", http.FileServerFS(assets))
 	if s.github != nil {
