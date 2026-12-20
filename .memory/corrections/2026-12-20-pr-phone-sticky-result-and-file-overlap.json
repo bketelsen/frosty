@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-20",
+  "scope": "internal/web PR page layout",
+  "correction": "passkey.js replaces the whole .actionbar after a merge or send-back, so stickiness must live on a wrapper (.actionslot) that survives the replacement; and a file name that must not break mid-word must not be allowed to shrink under its +/- counts (no min-width: 0 on the link, let the row scroll instead).",
+  "evidence": "Review of candidate 10ebe2a on bketelsen/frosty pr-phone-layout: at 390x740 the acknowledgment landed 4754px below the viewport; at 1440px an unbroken file name overlapped the counts (x 627 vs 410-446)",
+  "promoted_to": "internal/web/pr_phone_test.go"
+}
