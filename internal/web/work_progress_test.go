@@ -122,7 +122,7 @@ func TestBatchPageShowsFingerprint(t *testing.T) {
 	batchFixture(t, st)
 	w := get(identified(h), "/batches/1")
 	body := w.Body.String()
-	if w.Code != 200 || strings.Contains(body, "<button") || strings.Contains(body, "<script>hello") {
+	if w.Code != 200 || strings.Contains(body, "data-kind=") || strings.Contains(body, "<script>hello") {
 		t.Fatal(w.Code, body)
 	}
 	for _, text := range []string{"batch-fingerprint", "plan-fingerprint", "abc123", "go test ./...", "&lt;script&gt;", "a/coder", "b/reviewer", "main", "Hello", "<h2>feat: greet</h2>", "a/b"} {

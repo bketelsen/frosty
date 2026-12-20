@@ -19,7 +19,7 @@ type workPage struct {
 	Configured                         bool
 	NeedCount, OpenPRs, MergedThisWeek int
 	PRs                                map[int64]*store.PRDetails
-	Batches                            []store.Batch
+	Batches                            []pendingBatch
 	Reruns                             []store.Rerun
 	Needs, Queued, Finished            []store.Task
 	Running                            []runningRow
@@ -80,7 +80,11 @@ func (s *Server) readWork(ctx context.Context) (workPage, error) {
 	if p.Events, err = s.st.RecentEvents(ctx, activityLimit); err != nil {
 		return p, err
 	}
-	if p.Batches, err = s.st.BatchesAwaiting(ctx); err != nil {
+	awaiting, err := s.st.BatchesAwaiting(ctx)
+	if err != nil {
+		return p, err
+	}
+	if p.Batches, err = s.pendingBatches(ctx, awaiting); err != nil {
 		return p, err
 	}
 	if p.Questions, err = s.st.OpenQuestions(ctx); err != nil {

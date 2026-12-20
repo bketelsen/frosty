@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-20",
+  "scope": "internal/web templates",
+  "correction": "A page that uses Datastar data-on directives must load datastar.js: layout.html loads it per page title, and the batch page's Expand all and Collapse all were inert because Batch was not in the list. Test the wiring (script tag and directive), not only the label.",
+  "evidence": "Review of candidate 10b4f18 on bketelsen/frosty batch-summaries: Expand all and Collapse all inert on /batches/{id}",
+  "promoted_to": "internal/web/batch_summary_test.go"
+}
