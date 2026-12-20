@@ -156,6 +156,8 @@ func (s *Server) workAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case errors.Is(err, store.ErrUpdatingPR):
+		http.Error(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, store.ErrNotFound):
 		http.Error(w, "task unavailable for this action", 409)
 	case err != nil:

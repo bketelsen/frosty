@@ -17,6 +17,8 @@ type Outcome struct {
 	Paths  []string
 }
 
+var ErrBaseRewritten = errors.New("base branch was rewritten")
+
 var commitID = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 // Preview writes objects only. The caller pins a new commit for verification.
@@ -45,7 +47,7 @@ func Preview(ctx context.Context, gitDir, oldBase, newBase, head string) (Outcom
 	if ok, err := ancestor(oldBase, newBase); err != nil {
 		return Outcome{}, err
 	} else if !ok {
-		return Outcome{}, errors.New("base branch was rewritten")
+		return Outcome{}, ErrBaseRewritten
 	}
 	current, err := ancestor(newBase, head)
 	if err != nil {

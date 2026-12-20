@@ -35,15 +35,17 @@ func Request(p Plan, approval, root string, step store.Step, sha string, remaini
 		input[k] = v
 	}
 	req = stageflow.StartRequest{ProjectRoot: root, Checkout: step.Checkout, GitSHA: sha, Task: stageflow.Task{ID: step.StageflowTaskID, Input: input}}
+	params := p.Params(remaining)
+	params.UpdatePR = input["mode"] == "update-pr"
 	if step.Name == "implement" {
 		req.Task.Goal = "Implement the approved specification."
-		req.Pipeline, err = pipelines.Implement(p.Params(remaining))
+		req.Pipeline, err = pipelines.Implement(params)
 	} else {
 		req.Task.Goal = "Review the candidate against the approved spec."
 		if step.Name == "replay_review" {
-			req.Pipeline, err = pipelines.ReplayReview(p.Params(remaining))
+			req.Pipeline, err = pipelines.ReplayReview(params)
 		} else {
-			req.Pipeline, err = pipelines.Review(p.Params(remaining))
+			req.Pipeline, err = pipelines.Review(params)
 		}
 	}
 	return req, err

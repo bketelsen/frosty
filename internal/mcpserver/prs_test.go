@@ -137,3 +137,21 @@ func TestRequestToolsProposeOnly(t *testing.T) {
 		t.Fatal("request acted without a worker")
 	}
 }
+
+func TestWithdrawReportsUpdateInProgress(t *testing.T) {
+	f := prtest.NewWithStatus(t, "frostyard", false, "updating")
+	ctx := t.Context()
+	task, err := f.Task(ctx, f.PR.TaskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task.Step = "publish"
+	if err := f.UpdateTask(ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	cs := connectTo(t, New(agentapi.New(f.Store, prReader{}, nil, "test", nil), "test", nil))
+	got := call(t, cs, "withdraw", map[string]any{"task_id": task.ID}, true)
+	if !strings.Contains(got, "the PR is being updated; try again in a moment") {
+		t.Fatal(got)
+	}
+}

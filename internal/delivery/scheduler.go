@@ -57,7 +57,7 @@ func (s *Scheduler) Loop(ctx context.Context) {
 	}
 	var active sync.Map
 	finished := make(chan struct{}, 1)
-	launch := func(id int64, withdrawn bool) {
+	launch := func(id int64, stop bool) {
 		if _, busy := active.LoadOrStore(id, true); busy {
 			return
 		}
@@ -67,7 +67,7 @@ func (s *Scheduler) Loop(ctx context.Context) {
 			defer func() {
 				active.Delete(id)
 				// Retry unconfirmed starts on the periodic pass.
-				if withdrawn || err != nil {
+				if stop || err != nil {
 					return
 				}
 				// The final store change can arrive while the old worker still owns the slot.
@@ -76,7 +76,7 @@ func (s *Scheduler) Loop(ctx context.Context) {
 				default:
 				}
 			}()
-			if withdrawn {
+			if stop {
 				err = s.Runner.cancelOpen(ctx, id)
 			} else {
 				task, readErr := s.Store.Task(ctx, id)
@@ -177,7 +177,7 @@ func (s *Scheduler) schedule(ctx context.Context, launch func(int64, bool)) erro
 		if err != nil {
 			return err
 		}
-		if t.Status == "withdrawn" {
+		if needsCancellation(t) {
 			launch(t.ID, true)
 		}
 	}

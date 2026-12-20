@@ -152,7 +152,7 @@ func (m *Mirrors) fetch(ctx context.Context, repo, pullRef string, shas ...strin
 	return nil
 }
 
-func (m *Mirrors) Bundle(ctx context.Context, repo, sha string) (io.ReadCloser, error) {
+func (m *Mirrors) Bundle(ctx context.Context, repo, sha string, additional ...string) (io.ReadCloser, error) {
 	dir, err := m.Path(repo)
 	if err != nil {
 		return nil, err
@@ -160,7 +160,12 @@ func (m *Mirrors) Bundle(ctx context.Context, repo, sha string) (io.ReadCloser, 
 	if !commitID.MatchString(sha) {
 		return nil, errors.New("invalid bundle SHA")
 	}
-	return bundle(ctx, dir, "", sha)
+	for _, id := range additional {
+		if !commitID.MatchString(id) {
+			return nil, errors.New("invalid bundle SHA")
+		}
+	}
+	return bundle(ctx, dir, "", sha, additional...)
 }
 
 func git(ctx context.Context, dir string, args ...string) *exec.Cmd {
@@ -184,23 +189,32 @@ func git(ctx context.Context, dir string, args ...string) *exec.Cmd {
 
 // git bundle only advertises named refs. Use HEAD for a checked-out candidate
 // and a private temporary ref for arbitrary commits, including bare mirror SHAs.
-func bundle(ctx context.Context, dir, base, head string) (io.ReadCloser, error) {
-	ref := "HEAD"
-	var cleanup func()
+func bundle(ctx context.Context, dir, base, head string, additional ...string) (io.ReadCloser, error) {
 	if base != "" && head != "HEAD" {
 		id, err := git(ctx, dir, "rev-parse", "--verify", "HEAD").Output()
 		if err == nil && strings.TrimSpace(string(id)) == head {
 			head = "HEAD"
 		}
 	}
-	if head != "HEAD" {
-		ref = "refs/frosty/bundles/" + rand.Text()
-		if err := runWithStderr(git(ctx, dir, "update-ref", ref, head)); err != nil {
-			return nil, fmt.Errorf("pin bundle commit: %w", err)
+	args := []string{"bundle", "create", "-"}
+	pins := make(map[string]string)
+	cleanup := func() {
+		for ref, sha := range pins {
+			git(context.WithoutCancel(ctx), dir, "update-ref", "-d", ref, sha).Run()
 		}
-		cleanup = func() { git(context.WithoutCancel(ctx), dir, "update-ref", "-d", ref, head).Run() }
 	}
-	args := []string{"bundle", "create", "-", ref}
+	for _, sha := range append([]string{head}, additional...) {
+		ref := "HEAD"
+		if sha != "HEAD" {
+			ref = "refs/frosty/bundles/" + rand.Text()
+			if err := runWithStderr(git(ctx, dir, "update-ref", ref, sha)); err != nil {
+				cleanup()
+				return nil, fmt.Errorf("pin bundle commit: %w", err)
+			}
+			pins[ref] = sha
+		}
+		args = append(args, ref)
+	}
 	if base != "" {
 		args = append(args, "^"+base)
 	}
@@ -318,26 +332,36 @@ func (m *Mirrors) VerifyCandidate(ctx context.Context, repo, base, sha string) e
 
 type PushResult struct{ Workflow string }
 
+type WorkflowRefusal struct{ File string }
+
+func (*WorkflowRefusal) Error() string { return "workflow push refused" }
+
 var publishBranch = regexp.MustCompile(`^frosty/[0-9a-f]{16}$`)
 var workflowRefusal = regexp.MustCompile("refusing to allow a GitHub App to create or update workflow `(\\.github/workflows/[^`\\r\\n]+)` without `workflows` permission")
 
 var ErrBranchChanged = errors.New("PR branch changed outside Frosty")
 
 func (m *Mirrors) Push(ctx context.Context, repo, sha, branch, token string) (PushResult, error) {
-	return m.push(ctx, repo, "", sha, branch, token)
+	return m.push(ctx, repo, "", sha, branch, token, nil)
 }
 
 // UpdateWithLease permits replacement of only the exact reviewed head. A
 // previous successful push whose reply was lost is safe to resume.
 func (m *Mirrors) UpdateWithLease(ctx context.Context, repo, old, next, branch, token string) error {
+	return m.UpdateWithLeaseChecked(ctx, repo, old, next, branch, token, nil)
+}
+
+// UpdateWithLeaseChecked runs beforePush only after confirming the lease,
+// and skips it when reconciling a push that has already succeeded.
+func (m *Mirrors) UpdateWithLeaseChecked(ctx context.Context, repo, old, next, branch, token string, beforePush func() error) error {
 	if !commitID.MatchString(old) || old == strings.Repeat("0", 40) {
 		return errors.New("invalid update lease")
 	}
-	_, err := m.push(ctx, repo, old, next, branch, token)
+	_, err := m.push(ctx, repo, old, next, branch, token, beforePush)
 	return err
 }
 
-func (m *Mirrors) push(ctx context.Context, repo, old, sha, branch, token string) (PushResult, error) {
+func (m *Mirrors) push(ctx context.Context, repo, old, sha, branch, token string, beforePush func() error) (PushResult, error) {
 	repo = strings.ToLower(repo)
 	dir, err := m.Path(repo)
 	if err != nil {
@@ -351,7 +375,7 @@ func (m *Mirrors) push(ctx context.Context, repo, old, sha, branch, token string
 		return PushResult{}, err
 	}
 	ref, remote := "refs/heads/"+branch, m.remote(repo)
-	tip := func() (string, error) {
+	tip := func(ctx context.Context) (string, error) {
 		out, err := networkGit(ctx, dir, auth, nil, "ls-remote", "--refs", remote, ref)
 		if err != nil {
 			return "", errors.New("could not verify remote branch")
@@ -365,7 +389,7 @@ func (m *Mirrors) push(ctx context.Context, repo, old, sha, branch, token string
 		}
 		return fields[0], nil
 	}
-	current, err := tip()
+	current, err := tip(ctx)
 	if err != nil || current == sha {
 		return PushResult{}, err
 	}
@@ -375,12 +399,25 @@ func (m *Mirrors) push(ctx context.Context, repo, old, sha, branch, token string
 		}
 		return PushResult{}, errors.New("publish branch already has a different tip")
 	}
+	if beforePush != nil {
+		if err := beforePush(); err != nil {
+			return PushResult{}, err
+		}
+	}
 	var stderr diagnostic
-	if _, err := networkGit(ctx, dir, auth, &stderr, "push", "--force-with-lease="+ref+":"+old, remote, sha+":"+ref); err != nil {
+	_, pushErr := networkGit(ctx, dir, auth, &stderr, "push", "--force-with-lease="+ref+":"+old, remote, sha+":"+ref)
+	if old != "" {
+		// A cancelled push can still have updated the remote. Reconcile its
+		// tip so the publisher can finish the post-push review cleanup.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+		defer cancel()
+	}
+	if pushErr != nil {
 		// The branch can change after our first read. Check again to
 		// distinguish lease loss from transport or permission failures.
 		if old != "" {
-			if after, readErr := tip(); readErr == nil && after != old {
+			if after, readErr := tip(ctx); readErr == nil && after != old {
 				if after == sha {
 					return PushResult{}, nil
 				}
@@ -391,12 +428,12 @@ func (m *Mirrors) push(ctx context.Context, repo, old, sha, branch, token string
 		if match := workflowRefusal.FindSubmatch(stderr); match != nil {
 			file := string(match[1])
 			if !strings.Contains(file, token) && !strings.Contains(file, strings.TrimPrefix(auth[2], "GIT_CONFIG_VALUE_0=Authorization: Basic ")) {
-				return PushResult{Workflow: file}, errors.New("workflow push refused")
+				return PushResult{Workflow: file}, &WorkflowRefusal{File: file}
 			}
 		}
 		return PushResult{}, errors.New("git push failed")
 	}
-	if current, err = tip(); err != nil {
+	if current, err = tip(ctx); err != nil {
 		return PushResult{}, err
 	}
 	if current != sha {

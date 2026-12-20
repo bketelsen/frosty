@@ -143,8 +143,9 @@ func (h *API) ApproveAndMerge(ctx context.Context, id int64, head string, by App
 
 type pull struct {
 	store.PR
-	live github.Pull
-	read github.Token
+	builtBase string
+	live      github.Pull
+	read      github.Token
 }
 
 // PRPreview never authorizes an action. Audit a refused begin even though no
@@ -183,6 +184,7 @@ func (h *API) readPR(ctx context.Context, id int64, head string, allowed func(st
 	if h.gh == nil {
 		return p, errGitHub
 	}
+	p.builtBase = task.BuiltBase()
 	p.PR = pr
 	p.read, err = h.gh.RepoToken(ctx, pr.Repo, github.ReadPermissions)
 	if err != nil {
@@ -209,7 +211,15 @@ func (h *API) refresh(ctx context.Context, p *pull) error {
 		}
 		return ErrHeadMoved
 	}
-	if live.BaseRef != p.BaseBranch || live.HeadRef != p.Branch || live.HeadRepo != "" && live.HeadRepo != p.Repo || live.BaseRepo != "" && live.BaseRepo != p.Repo || p.live.NodeID != "" && (p.live.NodeID != live.NodeID || p.live.BaseSHA != live.BaseSHA) {
+	if live.BaseRef != p.BaseBranch || live.HeadRef != p.Branch || live.HeadRepo != "" && live.HeadRepo != p.Repo || live.BaseRepo != "" && live.BaseRepo != p.Repo || p.live.NodeID != "" && p.live.NodeID != live.NodeID {
+		return refusal("PR target changed")
+	}
+	// Only approval actions refresh a previously read pull. A changed tip
+	// invalidates the binding even if it was a normal fast-forward.
+	if p.live.HeadSHA != "" && p.live.BaseSHA != live.BaseSHA {
+		if err := h.checkBase(ctx, *p, live.BaseSHA); err != nil {
+			return err
+		}
 		return refusal("PR target changed")
 	}
 	p.live, p.Draft = live, live.Draft
@@ -254,6 +264,23 @@ func (h *API) mergeSettings(ctx context.Context, p pull) (string, error) {
 	return "", refusal("no allowed merge method")
 }
 
+func (h *API) checkBase(ctx context.Context, p pull, tip string) error {
+	if p.builtBase == "" || tip == "" {
+		return errGitHub
+	}
+	contains, err := h.gh.ContainsBase(ctx, p.read, p.Repo, p.builtBase, tip)
+	if err != nil {
+		return errGitHub
+	}
+	if !contains {
+		if err := h.st.MarkBaseRewritten(ctx, p.PR, p.builtBase); err != nil {
+			return errStore
+		}
+		return refusal("base rewritten")
+	}
+	return nil
+}
+
 func (h *API) actPR(ctx context.Context, id int64, head string, merge bool, approvalID int64) (result error) {
 	var posted string
 	defer func() {
@@ -292,6 +319,9 @@ func (h *API) actPR(ctx context.Context, id int64, head string, merge bool, appr
 		}
 	}
 	if err = h.refresh(ctx, &p); err != nil {
+		return err
+	}
+	if err = h.checkBase(ctx, p, p.live.BaseSHA); err != nil {
 		return err
 	}
 	if !approved {

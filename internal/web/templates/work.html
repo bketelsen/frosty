@@ -91,7 +91,8 @@
       </div>
       <div class="steps">{{range .Segments}}<div class="step {{.State}}"><i></i>{{.Label}}</div>{{end}}</div>
       <a class="btn" href="/tasks/{{.ID}}">Details</a>
-      {{if or (eq .Status "running") (eq .Status "updating")}}<button class="btn danger" data-on:click="@post('/work/{{.ID}}/stop')">Stop</button>{{end}}
+      {{if and (eq .Status "updating") (eq .Step "publish")}}<span>the PR is being updated; try again in a moment</span>
+      {{else if or (eq .Status "running") (eq .Status "updating")}}<button class="btn danger" data-on:click="@post('/work/{{.ID}}/stop')">Stop</button>{{end}}
     </div>
     {{else}}<div class="row empty">Nothing running.</div>{{end}}
   </section>

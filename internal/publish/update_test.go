@@ -1,28 +1,38 @@
 package publish_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/bketelsen/frosty/internal/publish"
 	"github.com/bketelsen/frosty/internal/store"
 )
 
 type updateAPI struct {
-	old, next, branch, base string
-	reviewedBase            string
-	reads, dismissals       int
-	comments                []string
-	closed, loseReply, lag  bool
+	comparison, spoof         string
+	old, next, branch, base   string
+	reviewedBase              string
+	reads, dismissals         int
+	failDismiss, lateApproval bool
+	interrupt                 context.CancelFunc
+	comments                  []string
+	closed, loseReply, lag    bool
 }
 
 func (a *updateAPI) handle(w http.ResponseWriter, r *http.Request) bool {
 	switch r.Method + " " + r.URL.Path {
 	case "GET /repos/o/r/pulls/7":
 		a.reads++
+		if a.reads == 2 && a.interrupt != nil {
+			a.interrupt()
+		}
 		head := a.next
 		if a.reads == 1 || a.lag && a.reads == 2 {
 			head = a.old
@@ -32,17 +42,23 @@ func (a *updateAPI) handle(w http.ResponseWriter, r *http.Request) bool {
 			"base":{"sha":%q,"ref":"main","repo":{"full_name":"o/r"}}}`, head, a.branch, a.base)
 	case "GET /repos/o/r/compare/" + a.reviewedBase + "...main":
 		fmt.Fprint(w, `{"status":"diverged"}`)
+	case "GET /repos/o/r/compare/" + a.reviewedBase + "..." + a.base:
+		if a.comparison == "missing" {
+			http.NotFound(w, r)
+			break
+		}
+		fmt.Fprintf(w, `{"status":%q}`, a.comparison)
 	case "GET /repos/o/r/issues/7/comments":
 		if r.URL.Query().Get("page") == "2" {
-			comments := []map[string]string{}
+			comments := []map[string]any{}
 			for _, body := range a.comments {
-				comments = append(comments, map[string]string{"body": body})
+				comments = append(comments, map[string]any{"body": body, "user": map[string]string{"type": "Bot", "login": "frosty-app[bot]"}})
 			}
 			json.NewEncoder(w).Encode(comments)
 			break
 		}
 		w.Header().Set("Link", `<?per_page=100&page=2>; rel="next"`)
-		fmt.Fprint(w, `[{"body":"unrelated"}]`)
+		fmt.Fprintf(w, `[{"body":%q,"user":{"type":"User","login":"other"}},{"body":%q,"user":{"type":"Bot","login":"frosty[bot]"},"performed_via_github_app":{"id":99}}]`, a.spoof, a.spoof)
 	case "POST /repos/o/r/issues/7/comments":
 		var comment struct{ Body string }
 		if json.NewDecoder(r.Body).Decode(&comment) != nil || comment.Body == "" {
@@ -57,14 +73,26 @@ func (a *updateAPI) handle(w http.ResponseWriter, r *http.Request) bool {
 		}
 		w.WriteHeader(201)
 	case "GET /repos/o/r/pulls/7/reviews":
+		if a.dismissals > 0 {
+			if a.lateApproval && a.dismissals == 1 {
+				fmt.Fprintf(w, `[{"id":16,"user":{"login":"Owner"},"state":"APPROVED","commit_id":%q}]`, a.old)
+			} else {
+				fmt.Fprint(w, "[]")
+			}
+			break
+		}
 		fmt.Fprintf(w, `[{"id":12,"user":{"login":"Owner"},"state":"APPROVED","commit_id":%q},
 			{"id":13,"user":{"login":"other"},"state":"APPROVED","commit_id":%q},
 			{"id":14,"user":{"login":"owner"},"state":"APPROVED","commit_id":%q},
 			{"id":15,"user":{"login":"owner"},"state":"COMMENTED","commit_id":%q}]`, a.old, a.old, a.next, a.old)
-	case "PUT /repos/o/r/pulls/7/reviews/12/dismissals":
+	case "PUT /repos/o/r/pulls/7/reviews/12/dismissals", "PUT /repos/o/r/pulls/7/reviews/16/dismissals":
 		var b struct{ Message string }
 		if json.NewDecoder(r.Body).Decode(&b) != nil || b.Message != "Frosty updated the PR; review the new head" {
 			w.WriteHeader(400)
+			break
+		}
+		if a.failDismiss {
+			w.WriteHeader(403)
 			break
 		}
 		a.dismissals++
@@ -185,6 +213,88 @@ func TestUpdateRefusesChangedTarget(t *testing.T) {
 			}
 			if err := f.Update(t.Context(), f.task.ID, f.update.old, f.update.next); err == nil || f.tip(t) != f.update.old {
 				t.Fatal("published despite a changed target")
+			}
+		})
+	}
+}
+
+func TestUpdateDismissalFailurePreventsPush(t *testing.T) {
+	f := setupUpdate(t, "updating")
+	f.update.failDismiss = true
+	err := f.Update(t.Context(), f.task.ID, f.update.old, f.update.next)
+	if err == nil || f.tip(t) != f.update.old {
+		t.Fatal("pushed despite failed dismissal", err)
+	}
+	if got := f.status(t, "error").Error; got != "could not dismiss your approval of the old head; nothing was pushed" {
+		t.Fatal(got)
+	}
+}
+
+func TestUpdateDismissesDespiteCancellation(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		t.Run(fmt.Sprint(fail), func(t *testing.T) {
+			f := setupUpdate(t, "updating")
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			f.update.interrupt, f.update.lateApproval, f.update.loseReply = cancel, true, fail
+			err := f.Update(ctx, f.task.ID, f.update.old, f.update.next)
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if (err != nil) != fail || f.update.dismissals != 2 || len(f.update.comments) != 1 {
+				t.Fatal(err, f.update.dismissals, f.update.comments)
+			}
+			if !fail {
+				f.status(t, "ci")
+			}
+		})
+	}
+}
+
+func TestUpdateWorkflowRefusal(t *testing.T) {
+	f := setupUpdate(t, "updating")
+	hook := "#!/bin/sh\necho 'refusing to allow a GitHub App to create or update workflow `.github/workflows/ci.yml` without `workflows` permission' >&2\nexit 1\n"
+	must(t, os.WriteFile(filepath.Join(f.remote, "hooks/pre-receive"), []byte(hook), 0700))
+	err := f.Update(t.Context(), f.task.ID, f.update.old, f.update.next)
+	if !errors.Is(err, publish.ErrPushRefused) || f.tip(t) != f.update.old {
+		t.Fatal(err)
+	}
+	task := f.status(t, "publish_refused")
+	if !strings.Contains(task.Error, workflow) || f.Store.RetryTask(t.Context(), task.ID) == nil {
+		t.Fatal(task)
+	}
+}
+
+func TestCloseIncludedMovedBase(t *testing.T) {
+	for _, comparison := range []string{"ahead", "identical", "diverged", "behind", "missing"} {
+		t.Run(comparison, func(t *testing.T) {
+			f := setupUpdate(t, "updating")
+			f.update.base, f.update.comparison = strings.Repeat("b", 40), comparison
+			must(t, f.CloseIncluded(t.Context(), f.task.ID, f.update.old, f.base))
+			if comparison == "ahead" || comparison == "identical" {
+				f.status(t, "closed")
+				return
+			}
+			f.status(t, "stale_base")
+			if f.update.closed || len(f.update.comments) != 0 {
+				t.Fatal("closed after rewrite")
+			}
+		})
+	}
+}
+
+func TestSpoofedUpdateMarkers(t *testing.T) {
+	for _, closePR := range []bool{true, false} {
+		t.Run(fmt.Sprint(closePR), func(t *testing.T) {
+			f := setupUpdate(t, "updating")
+			if closePR {
+				f.update.spoof = "Already included in main at " + f.base
+				must(t, f.CloseIncluded(t.Context(), f.task.ID, f.update.old, f.base))
+			} else {
+				f.update.spoof = "<!-- frosty-update " + f.update.old + " " + f.update.next + " -->"
+				must(t, f.Update(t.Context(), f.task.ID, f.update.old, f.update.next))
+			}
+			if len(f.update.comments) != 1 {
+				t.Fatal("accepted a spoofed marker")
 			}
 		})
 	}

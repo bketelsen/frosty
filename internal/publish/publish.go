@@ -81,12 +81,8 @@ func (p *Publisher) Publish(ctx context.Context, id int64) error {
 		}
 		err = errors.New("could not record published PR and start CI")
 	}
-	now := time.Now().UTC()
-	t.Status, t.Error, t.FinishedAt = "error", redact.Scrub(err.Error()), &now
-	if errors.Is(err, ErrPushRefused) {
-		t.Status = "publish_refused"
-	}
-	step.Status, step.Outcome, step.FinishedAt = "failed", t.Error, &now
+	recordPublishFailure(&t, err)
+	step.Status, step.Outcome, step.FinishedAt = "failed", t.Error, t.FinishedAt
 	if _, saveErr := p.Store.SaveStep(ctx, step); saveErr != nil {
 		return saveErr
 	}
@@ -94,6 +90,14 @@ func (p *Publisher) Publish(ctx context.Context, id int64) error {
 		return saveErr
 	}
 	return err
+}
+
+func recordPublishFailure(t *store.Task, err error) {
+	now := time.Now().UTC()
+	t.Status, t.Error, t.FinishedAt = "error", redact.Scrub(err.Error()), &now
+	if errors.Is(err, ErrPushRefused) {
+		t.Status = "publish_refused"
+	}
 }
 
 func (p *Publisher) publish(ctx context.Context, t store.Task, steps []store.Step, step *store.Step, resume bool) (store.PR, error) {

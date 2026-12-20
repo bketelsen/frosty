@@ -6,7 +6,6 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
-	"strings"
 
 	"github.com/bketelsen/frosty/internal/delivery/proof"
 	"github.com/bketelsen/frosty/internal/gitops"
@@ -70,8 +69,17 @@ func (u *Updater) Refresh(ctx context.Context, taskID int64) error {
 			oldBase = plan.BaseSHA
 		}
 		result, err := replay.Preview(ctx, dir, oldBase, base, pr.HeadSHA)
-		if err != nil || result.Kind == "current" {
+		if errors.Is(err, replay.ErrBaseRewritten) {
+			return u.Store.MarkBaseRewritten(ctx, pr, oldBase)
+		}
+		if err != nil {
 			return err
+		}
+		if result.Kind == "current" {
+			if t.Status == "stale_base" && t.Step == "replay" {
+				return u.Store.ResumeIncludedCI(ctx, pr)
+			}
+			return nil
 		}
 		rec := store.Replay{Kind: result.Kind, Old: pr.HeadSHA, Base: base, Commit: result.Commit, Paths: result.Paths}
 		if result.Kind == "needs_verification" {
@@ -80,10 +88,7 @@ func (u *Updater) Refresh(ctx context.Context, taskID int64) error {
 			}
 		}
 		if result.Kind == "conflict" {
-			for i, path := range rec.Paths {
-				rec.Paths[i] = redact.Scrub(path)
-			}
-			rec.Feedback = "Replay conflicts in these paths:\n" + strings.Join(rec.Paths, "\n")
+			boundConflicts(&rec)
 		}
 		if err = u.Store.BeginUpdate(ctx, t.ID, rec); errors.Is(err, store.ErrNotFound) {
 			return nil
@@ -112,11 +117,14 @@ func (u *Updater) resume(ctx context.Context, t store.Task, pr store.PR, p Plan)
 		}
 	}
 	var rec store.Replay
-	if start.FinishedAt == nil || json.Unmarshal([]byte(start.Outcome), &rec) != nil || rec.Old != pr.HeadSHA || rec.Base != t.UpdateBase || len(rec.Base) != 40 || rec.Used < 0 || rec.Used > p.Budget {
+	if start.FinishedAt == nil || json.Unmarshal([]byte(start.Outcome), &rec) != nil || rec.Old != pr.HeadSHA || !gitSHA.MatchString(rec.Base) || rec.Used < 0 || rec.Used > p.Budget {
 		return proof.ErrEvidence
 	}
 	if rec.Kind == "already_included" {
 		return u.Publisher.CloseIncluded(ctx, t.ID, rec.Old, rec.Base)
+	}
+	if rec.Base != t.UpdateBase {
+		return proof.ErrEvidence
 	}
 	p.BaseSHA = rec.Base
 	p.PipelinesDigest, err = pipelines.ReplayDigest(p.Params(p.Budget))
@@ -162,8 +170,13 @@ func (u *Updater) resume(ctx context.Context, t store.Task, pr store.PR, p Plan)
 			return proof.ErrEvidence
 		}
 	case "conflict":
-		from = rec.Base
+		// Reapply the limits to replays saved by earlier versions.
+		boundConflicts(&rec)
+		from, feedback = rec.Base, rec.Feedback
+		update["conflict_paths"] = rec.Paths
+		update["conflict_paths_omitted"] = rec.PathsOmitted
 	case "send_back":
+		update["owner_feedback"] = rec.Feedback
 		if from != rec.Old {
 			return proof.ErrEvidence
 		}
@@ -213,4 +226,31 @@ func (u *Updater) update(ctx context.Context, t store.Task, old string) error {
 		return err
 	}
 	return u.Publisher.Update(ctx, t.ID, old, t.Candidate)
+}
+
+// Bound the encoded JSON array, including escaping, separators and brackets.
+// Never split a filename or interpolate it into instructions.
+func boundConflicts(rec *store.Replay) {
+	const maxPaths = 200
+	const maxBytes = 16 << 10
+	paths := make([]string, 0, min(maxPaths, len(rec.Paths)))
+	size := 2
+	for _, path := range rec.Paths {
+		if len(paths) == maxPaths {
+			break
+		}
+		path = redact.Scrub(path)
+		encoded, _ := json.Marshal(path)
+		if len(paths) > 0 {
+			size++
+		}
+		size += len(encoded)
+		if size > maxBytes {
+			break
+		}
+		paths = append(paths, path)
+	}
+	rec.PathsOmitted += len(rec.Paths) - len(paths)
+	rec.Paths = paths
+	rec.Feedback = "The replay conflicted; see conflict_paths."
 }

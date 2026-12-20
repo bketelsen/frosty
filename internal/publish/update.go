@@ -10,8 +10,11 @@ import (
 	"github.com/bketelsen/frosty/internal/delivery/proof"
 	"github.com/bketelsen/frosty/internal/github"
 	"github.com/bketelsen/frosty/internal/gitops"
+	"github.com/bketelsen/frosty/internal/redact"
 	"github.com/bketelsen/frosty/internal/store"
 )
+
+var errDismissBeforePush = errors.New("could not dismiss your approval of the old head; nothing was pushed")
 
 type updateTarget struct {
 	task store.Task
@@ -52,12 +55,22 @@ func (p *Publisher) withUpdatingPR(ctx context.Context, id int64, old string, ch
 		return err
 	}
 	err = change(updateTarget{task: t, plan: plan, pr: pr, tok: tok, live: live})
-	if errors.Is(err, gitops.ErrBranchChanged) {
-		now := time.Now().UTC()
-		t.Status, t.Error, t.FinishedAt = "error", store.BranchChanged, &now
-		if saveErr := p.Store.UpdateTask(ctx, t); saveErr != nil {
-			return saveErr
-		}
+	var refusal *gitops.WorkflowRefusal
+	switch {
+	case errors.As(err, &refusal):
+		err = fmt.Errorf("%w: the base branch changed %s; Frosty's App cannot push workflow changes. Update this PR by hand or close it.", ErrPushRefused, redact.Scrub(refusal.File))
+	case errors.Is(err, gitops.ErrBranchChanged):
+		// Preserve the exact non-retryable reason even if cleanup also failed.
+		err = gitops.ErrBranchChanged
+	case errors.Is(err, errDismissBeforePush):
+	default:
+		return err
+	}
+	recordPublishFailure(&t, err)
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if saveErr := p.Store.UpdateTask(saveCtx, t); saveErr != nil {
+		return saveErr
 	}
 	return err
 }
@@ -99,28 +112,29 @@ func (p *Publisher) Update(ctx context.Context, id int64, old, next string) erro
 				return errors.New("could not confirm the target branch still contains the reviewed base")
 			}
 		}
-		if err := p.Mirrors.UpdateWithLease(ctx, u.pr.Repo, old, next, u.pr.Branch, u.tok.Value); err != nil {
+		err := p.Mirrors.UpdateWithLeaseChecked(ctx, u.pr.Repo, old, next, u.pr.Branch, u.tok.Value, func() error {
+			if err := p.dismissOldApprovals(ctx, u); err != nil {
+				return errDismissBeforePush
+			}
+			return nil
+		})
+		if err != nil {
 			return err
 		}
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+		defer cancel()
 		live, err := p.waitForHead(ctx, u, next)
+		if err == nil && live.State != "closed" {
+			marker := fmt.Sprintf("<!-- frosty-update %s %s -->", old, next)
+			body := fmt.Sprintf("Frosty updated this PR from %s to %s. Please review the new head.\n\n%s", old, next, marker)
+			err = p.commentOnce(ctx, u, marker, body)
+		}
+		// Catch approvals posted during the push even if polling or commenting failed.
+		if dismissErr := p.dismissOldApprovals(ctx, u); dismissErr != nil {
+			return errors.Join(err, dismissErr)
+		}
 		if err != nil || live.State == "closed" {
 			return err
-		}
-		marker := fmt.Sprintf("<!-- frosty-update %s %s -->", old, next)
-		body := fmt.Sprintf("Frosty updated this PR from %s to %s. Please review the new head.\n\n%s", old, next, marker)
-		if err := p.commentOnce(ctx, u, marker, body); err != nil {
-			return err
-		}
-		reviews, err := p.GitHub.ReviewHistory(ctx, u.tok, u.pr.Repo, u.pr.Number)
-		if err != nil {
-			return errors.New("could not check approvals of the previous head")
-		}
-		for _, r := range reviews {
-			if r.CommitID == old && r.State == "APPROVED" && strings.EqualFold(r.Login, p.UserLogin) {
-				if err := p.GitHub.DismissReview(ctx, u.tok, u.pr.Repo, u.pr.Number, r.ID); err != nil {
-					return errors.New("could not dismiss approval of the previous head")
-				}
-			}
 		}
 		link := fmt.Sprintf("%s/tasks/%d", strings.TrimRight(p.DashboardURL, "/"), id)
 		if err := p.postChecks(ctx, u.tok, u.task, u.plan, link, true, nil); err != nil {
@@ -129,6 +143,21 @@ func (p *Publisher) Update(ctx context.Context, id int64, old, next string) erro
 		u.pr.HeadSHA, u.pr.Draft = next, live.Draft
 		return p.Store.CompleteUpdate(ctx, u.pr, old)
 	})
+}
+
+func (p *Publisher) dismissOldApprovals(ctx context.Context, u updateTarget) error {
+	reviews, err := p.GitHub.ReviewHistory(ctx, u.tok, u.pr.Repo, u.pr.Number)
+	if err != nil {
+		return errors.New("could not check approvals of the previous head")
+	}
+	for _, r := range reviews {
+		if r.CommitID == u.pr.HeadSHA && r.State == "APPROVED" && strings.EqualFold(r.Login, p.UserLogin) {
+			if err := p.GitHub.DismissReview(ctx, u.tok, u.pr.Repo, u.pr.Number, r.ID); err != nil {
+				return errors.New("could not dismiss approval of the previous head")
+			}
+		}
+	}
+	return nil
 }
 
 func (p *Publisher) waitForHead(ctx context.Context, u updateTarget, next string) (github.Pull, error) {
@@ -152,7 +181,7 @@ func (p *Publisher) waitForHead(ctx context.Context, u updateTarget, next string
 }
 
 func (p *Publisher) commentOnce(ctx context.Context, u updateTarget, marker, body string) error {
-	comments, err := p.GitHub.ListComments(ctx, u.tok, u.pr.Repo, u.pr.Number)
+	comments, err := p.GitHub.ListAppComments(ctx, u.tok, u.pr.Repo, u.pr.Number)
 	if err != nil {
 		return errors.New("could not check existing PR comments")
 	}
@@ -172,8 +201,17 @@ func (p *Publisher) CloseIncluded(ctx context.Context, id int64, head, baseSHA s
 		if u.live.HeadSHA != head {
 			return gitops.ErrBranchChanged
 		}
-		if baseSHA == "" || u.live.BaseSHA != baseSHA {
-			return errors.New("base changed before closing already included PR")
+		if baseSHA == "" || u.live.BaseSHA == "" {
+			return errors.New("missing base before closing already included PR")
+		}
+		if u.live.BaseSHA != baseSHA {
+			contains, err := p.GitHub.ContainsBase(ctx, u.tok, u.pr.Repo, baseSHA, u.live.BaseSHA)
+			if err != nil {
+				return errors.New("could not verify inclusion on the current base")
+			}
+			if !contains {
+				return p.Store.RepreviewIncluded(ctx, u.pr)
+			}
 		}
 		body := fmt.Sprintf("Already included in %s at %s", u.pr.BaseBranch, baseSHA)
 		if err := p.commentOnce(ctx, u, body, body); err != nil {

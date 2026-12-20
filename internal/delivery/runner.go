@@ -63,8 +63,8 @@ func (r *Runner) runWorker(ctx context.Context, t store.Task, run func(context.C
 	if err != nil || current.Status != t.Status {
 		return err
 	}
-	// A worker shutdown leaves the remote run alone. Only persisted withdrawals
-	// interrupt a long poll and request remote cancellation.
+	// Interrupt the long poll as soon as the task leaves this worker's
+	// starting state. Shutdown alone leaves the remote run resumable.
 	work, cancel := context.WithCancel(ctx)
 	stopped := make(chan struct{})
 	go func() {
@@ -75,7 +75,7 @@ func (r *Runner) runWorker(ctx context.Context, t store.Task, run func(context.C
 				return
 			case <-changes:
 				current, err := r.Store.Task(work, taskID)
-				if err == nil && current.Status == "withdrawn" {
+				if err == nil && current.Status != t.Status {
 					cancel()
 					return
 				}
@@ -97,13 +97,23 @@ func (r *Runner) runWorker(ctx context.Context, t store.Task, run func(context.C
 	if readErr != nil {
 		return readErr
 	}
-	if current.Status == "withdrawn" {
-		return r.cancelOpen(ctx, taskID)
-	}
-	if errors.Is(err, errQuestion) {
+	if errors.Is(err, errQuestion) && !needsCancellation(current) {
+		// The worker itself parked this run for an answer.
 		return nil
 	}
-	if err != nil && (current.Status == "running" || current.Status == "updating") {
+	if current.Status != t.Status {
+		if err == nil && !needsCancellation(current) {
+			return nil
+		}
+		if cancelErr := r.cancelOpen(ctx, taskID); cancelErr != nil {
+			return cancelErr
+		}
+		if errors.Is(err, context.Canceled) || errors.Is(err, store.ErrNotFound) || errors.Is(err, errQuestion) {
+			return nil
+		}
+		return err
+	}
+	if err != nil {
 		current.Status = "error"
 		current.Error = redact.Scrub(err.Error())
 		if saveErr := r.Store.UpdateTask(ctx, current); saveErr != nil {
@@ -127,13 +137,28 @@ func (r *Runner) findRun(ctx context.Context, step store.Step) (string, bool, er
 	return r.SF.FindRunByTaskID(ctx, step.StageflowTaskID, since, pipeline)
 }
 
+// Recover cancellations even if the worker stopped during dispatch.
+// Retryable infrastructure failures still own their interrupted runs.
+func needsCancellation(t store.Task) bool {
+	return t.Status == "withdrawn" || t.Status == "closed" || t.Status == "merged" ||
+		t.Status == "error" && (t.Error == store.BranchChanged || t.Error == store.HeadChanged)
+}
+
 func (r *Runner) cancelOpen(ctx context.Context, id int64) error {
+	task, err := r.Store.Task(ctx, id)
+	if err != nil {
+		return err
+	}
+	status, reason := "cancelled", "task is no longer active"
+	if task.Status == "withdrawn" {
+		status, reason = "withdrawn", "withdrawn by Brian"
+	}
 	steps, err := r.Store.Steps(ctx, id)
 	if err != nil {
 		return err
 	}
 	for _, step := range steps {
-		if step.FinishedAt != nil {
+		if step.FinishedAt != nil || step.StageflowTaskID == "" && step.RunID == "" {
 			continue
 		}
 		if step.RunID == "" {
@@ -150,7 +175,7 @@ func (r *Runner) cancelOpen(ctx context.Context, id int64) error {
 			}
 			step.Outcome = "no run found after 2 minutes"
 		} else {
-			err = r.SF.CancelRun(ctx, step.RunID, "withdrawn by Brian")
+			err = r.SF.CancelRun(ctx, step.RunID, reason)
 			var rejected *stageflow.Rejection
 			switch {
 			case err == nil:
@@ -164,7 +189,7 @@ func (r *Runner) cancelOpen(ctx context.Context, id int64) error {
 			}
 		}
 		now := time.Now().UTC()
-		step.Status = "withdrawn"
+		step.Status = status
 		step.FinishedAt = &now
 		if _, err = r.Store.SaveStep(ctx, step); err != nil {
 			return err
@@ -203,6 +228,7 @@ func (r *Runner) rounds(ctx context.Context, t *store.Task, p Plan, steps []stor
 		}
 		extra := map[string]any{}
 		maps.Copy(extra, update)
+		delete(extra, "owner_feedback")
 		if previous != "" || feedback != "" {
 			extra["feedback"] = feedback
 		}
@@ -233,6 +259,8 @@ func (r *Runner) rounds(ctx context.Context, t *store.Task, p Plan, steps []stor
 		t.Candidate, t.Verdict = sha, ""
 		extra = map[string]any{"candidate": sha, "implementation_run": impl.RunID, "attempt": work.Attempt}
 		maps.Copy(extra, update)
+		delete(extra, "conflict_paths")
+		delete(extra, "conflict_paths_omitted")
 		if previous != "" {
 			extra["previous_review"] = previous
 		}
@@ -567,7 +595,12 @@ func (r *Runner) prepare(ctx context.Context, p Plan, req stageflow.StartRequest
 			return errors.New("could not fetch approved base")
 		}
 	}
-	bundle, err := r.Mirrors.Bundle(ctx, p.Repo, req.GitSHA)
+	var additional []string
+	if _, conflict := req.Task.Input["conflict_paths"]; conflict {
+		old, _ := req.Task.Input["original_candidate"].(string)
+		additional = append(additional, old)
+	}
+	bundle, err := r.Mirrors.Bundle(ctx, p.Repo, req.GitSHA, additional...)
 	if err != nil {
 		return errors.New("could not bundle approved base")
 	}

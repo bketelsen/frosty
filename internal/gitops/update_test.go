@@ -1,6 +1,7 @@
 package gitops
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const updateBranch = "frosty/0123456789abcdef"
@@ -138,5 +140,36 @@ func TestUpdateErrorDoesNotExposeCredential(t *testing.T) {
 	err := m.UpdateWithLease(t.Context(), repo, old, candidate, updateBranch, "fixture-credential")
 	if err == nil || err.Error() != "git push failed" {
 		t.Fatal("expected a sanitized transport error")
+	}
+}
+
+func TestLeaseConfirmsPushAfterCancellation(t *testing.T) {
+	m, _, old, candidate := updateFixture(t)
+	// Simulate shutdown after the remote accepted the push but before
+	// the git client received its reply.
+	signal := filepath.Join(t.TempDir(), "pushed")
+	t.Setenv("PUSHED", signal)
+	wrapGit(t, `if [[ "$1" == push ]]; then
+  "$REAL_GIT" "$@"
+  touch "$PUSHED"
+  exec sleep 10
+fi`)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- m.UpdateWithLease(ctx, repo, old, candidate, updateBranch, "token") }()
+	for {
+		if _, err := os.Stat(signal); err == nil {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatal("push did not reach remote", err)
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal("failed to confirm accepted update", err)
 	}
 }

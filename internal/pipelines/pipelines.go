@@ -19,6 +19,7 @@ import (
 type Params struct {
 	Coder, Reviewer, Check, BaseSHA string
 	MaxAttempts                     int
+	UpdatePR                        bool
 }
 
 //go:embed implement.yaml review.yaml replay-review.yaml pr-review.yaml
@@ -139,7 +140,10 @@ var modelID = regexp.MustCompile(`^[^/[:space:]]+/[^[:space:]]+$`)
 
 func Digest(p Params) (string, error) { return pipelineDigest(p, false) }
 
-func ReplayDigest(p Params) (string, error) { return pipelineDigest(p, true) }
+func ReplayDigest(p Params) (string, error) {
+	p.UpdatePR = true
+	return pipelineDigest(p, true)
+}
 
 func pipelineDigest(p Params, replay bool) (string, error) {
 	if !modelID.MatchString(p.Coder) || !modelID.MatchString(p.Reviewer) || strings.EqualFold(p.Coder, p.Reviewer) {

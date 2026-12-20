@@ -350,7 +350,7 @@ func (s *Store) UpdateTask(ctx context.Context, t Task) error {
 	return s.deliveryWrite(ctx, t.Status+" task", func(tx *sql.Tx) (string, error) {
 		return fmt.Sprint(t.ID), changed(tx.ExecContext(ctx, `UPDATE tasks SET status=?,step=?,attempts_used=?,round=?,candidate=?,verdict=?,feedback=?,
  summary=?,pr_summary=?,error=?,updated_at=?,started_at=?,finished_at=?
- WHERE id=? AND (status='running' OR (status='updating' AND ? IN ('updating','needs_scope','error')) OR (status='reviewed' AND ?='publishing')
+ WHERE id=? AND (status='running' OR (status='updating' AND ? IN ('updating','needs_scope','error','publish_refused')) OR (status='reviewed' AND ?='publishing')
  OR (status='publishing' AND ? IN ('error','publish_refused','ci')) OR (status='queued' AND ? IN ('withdrawn','running')) OR (status='error' AND ? IN ('queued','withdrawn')))`,
 			t.Status, t.Step, t.AttemptsUsed, t.Round, t.Candidate, t.Verdict, t.Feedback, t.Summary, t.PRSummary, t.Error, stamp(time.Now()), optionalStamp(t.StartedAt), optionalStamp(t.FinishedAt), t.ID, t.Status, t.Status, t.Status, t.Status, t.Status))
 	})
@@ -414,11 +414,24 @@ func (s *Store) Limits(ctx context.Context, defaults config.Limits) (config.Limi
 	return defaults, nil
 }
 
+var ErrUpdatingPR = errors.New("the PR is being updated; try again in a moment")
+
 // Narrow transitions keep a concurrent worker's last evidence intact.
 func (s *Store) WithdrawTask(ctx context.Context, id int64) error {
 	return s.deliveryWrite(ctx, "withdrew task", func(tx *sql.Tx) (string, error) {
 		now := stamp(time.Now())
-		return fmt.Sprint(id), changed(tx.ExecContext(ctx, `UPDATE tasks SET status='withdrawn',updated_at=?,finished_at=? WHERE id=? AND status IN ('queued','running','updating','question','error')`, now, now, id))
+		err := changed(tx.ExecContext(ctx, `UPDATE tasks SET status='withdrawn',updated_at=?,finished_at=? WHERE id=?
+ AND (status IN ('queued','running','question','error') OR (status='updating' AND step<>'publish'))`, now, now, id))
+		if errors.Is(err, ErrNotFound) {
+			var publishing bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks WHERE id=? AND status='updating' AND step='publish')`, id).Scan(&publishing); err != nil {
+				return "", err
+			}
+			if publishing {
+				return "", ErrUpdatingPR
+			}
+		}
+		return fmt.Sprint(id), err
 	})
 }
 

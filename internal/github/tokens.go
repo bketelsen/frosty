@@ -33,6 +33,7 @@ func (Token) GoString() string               { return "[redacted]" }
 func (Token) Format(state fmt.State, _ rune) { writeRedacted(state) }
 
 type installation struct {
+	slug      string
 	app       *App
 	id        int64
 	expiresAt time.Time
@@ -70,25 +71,30 @@ func validRepoSegment(segment string) bool {
 }
 
 func (c *Client) InstallationForRepo(ctx context.Context, repo string) (*App, int64, error) {
+	inst, err := c.installationForRepo(ctx, repo)
+	return inst.app, inst.id, err
+}
+
+func (c *Client) installationForRepo(ctx context.Context, repo string) (installation, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, 0, err
+		return installation{}, err
 	}
 	repo, err := normalizeRepo(repo)
 	if err != nil {
-		return nil, 0, err
+		return installation{}, err
 	}
 	c.cache.mu.Lock()
 	cached, ok := c.cache.installations[repo]
 	c.cache.mu.Unlock()
 	if ok && c.now().Before(cached.expiresAt) {
-		return cached.app, cached.id, nil
+		return cached, nil
 	}
 
 	var firstFailure error
 	for _, app := range c.apps {
-		id, appErr := c.installationIDForRepo(ctx, app, repo)
+		inst, appErr := c.lookupInstallation(ctx, app, repo)
 		if err := ctx.Err(); err != nil {
-			return nil, 0, err
+			return installation{}, err
 		}
 		if appErr != nil {
 			if firstFailure == nil {
@@ -96,40 +102,41 @@ func (c *Client) InstallationForRepo(ctx context.Context, repo string) (*App, in
 			}
 			continue
 		}
-		if id == 0 {
+		if inst.id == 0 {
 			continue
 		}
-		cached := installation{app: app, id: id, expiresAt: c.now().Add(installationTTL)}
+		inst.expiresAt = c.now().Add(installationTTL)
 		c.cache.mu.Lock()
-		c.cache.installations[repo] = cached
+		c.cache.installations[repo] = inst
 		c.cache.mu.Unlock()
-		return app, id, nil
+		return inst, nil
 	}
 	if firstFailure != nil {
-		return nil, 0, firstFailure
+		return installation{}, firstFailure
 	}
-	return nil, 0, ErrNotInstalled
+	return installation{}, ErrNotInstalled
 }
 
-func (c *Client) installationIDForRepo(ctx context.Context, app *App, repo string) (int64, error) {
+func (c *Client) lookupInstallation(ctx context.Context, app *App, repo string) (installation, error) {
 	token, err := c.AppJWT(app)
 	if err != nil {
-		return 0, err
+		return installation{}, err
 	}
 	var response struct {
-		ID int64 `json:"id"`
+		ID   int64  `json:"id"`
+		Slug string `json:"app_slug"`
 	}
 	if _, err := c.REST(ctx, token, http.MethodGet, "/repos/"+repo+"/installation", nil, &response); err != nil {
 		var apiErr *APIError
 		if errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound {
-			return 0, nil
+			return installation{}, nil
 		}
-		return 0, err
+		return installation{}, err
 	}
 	if response.ID <= 0 {
-		return 0, errors.New("github: invalid installation ID in response")
+		return installation{}, errors.New("github: invalid installation ID in response")
 	}
-	return response.ID, nil
+	return installation{app: app, id: response.ID, slug: response.Slug}, nil
 }
 
 func (c *Client) RepoToken(ctx context.Context, repo string, perms Permissions) (Token, error) {

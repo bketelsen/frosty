@@ -25,6 +25,7 @@ const Moved = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 
 type Fixture struct {
 	OnApprove                                  func()
+	BaseComparison                             string
 	Base, BaseRef, Workflows, Checks, Statuses string
 	Merged                                     bool
 	MoveDuringChecks, MoveOnApprove            bool
@@ -57,14 +58,14 @@ func NewWithStatus(t *testing.T, owner string, linked bool, status string) *Fixt
 	must(err)
 	t.Cleanup(func() { st.Close() })
 	repo := owner + "/sled"
-	b, err := st.CreateBatch(ctx, "digest", []store.Task{{Name: "work", Repo: repo, PlanJSON: "{}"}})
+	b, err := st.CreateBatch(ctx, "digest", []store.Task{{Name: "work", Repo: repo, PlanJSON: `{"base_sha":"` + MergeBase + `"}`}})
 	must(err)
 	must(st.DecideBatch(ctx, b.ID, b.Digest, "approved", "owner"))
 	task, _, err := st.NextQueued(ctx, 1, 1)
 	must(err)
 	task.Status, task.Candidate, task.Verdict, task.Summary = status, Head, "approve", "<script>notes()</script>"
 	must(st.UpdateTask(ctx, task))
-	f := &Fixture{Base: Moved, BaseRef: "main", Patch: "-old\n+<script>diff()</script>", Store: st, Head: Head, Method: "SQUASH", PR: store.PR{CreatedAt: time.Now().Add(-time.Hour), TaskID: task.ID, Repo: repo, Number: 42, URL: "https://github.com/" + repo + "/pull/42", Branch: "frosty/test", BaseBranch: "main", Draft: true, State: "open", HeadSHA: Head, CIState: "passed"}}
+	f := &Fixture{BaseComparison: "ahead", Base: Moved, BaseRef: "main", Patch: "-old\n+<script>diff()</script>", Store: st, Head: Head, Method: "SQUASH", PR: store.PR{CreatedAt: time.Now().Add(-time.Hour), TaskID: task.ID, Repo: repo, Number: 42, URL: "https://github.com/" + repo + "/pull/42", Branch: "frosty/test", BaseBranch: "main", Draft: true, State: "open", HeadSHA: Head, CIState: "passed"}}
 	must(st.SavePR(ctx, f.PR))
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	must(err)
@@ -184,6 +185,12 @@ func NewWithStatus(t *testing.T, owner string, linked bool, status string) *Fixt
 			fmt.Fprintf(w, `{"check_runs":[{"name":"ready-check","status":%q,"conclusion":"success"},{"name":"Frosty review","status":"completed","conclusion":"success"}]}`, state)
 		case root + "/commits/" + Head + "/status", root + "/commits/" + f.Head + "/status":
 			fmt.Fprintf(w, `{"statuses":[%s]}`, f.Statuses)
+		case root + "/compare/" + MergeBase + "..." + f.Base:
+			if f.BaseComparison == "missing" {
+				http.NotFound(w, r)
+				return
+			}
+			fmt.Fprintf(w, `{"status":%q}`, f.BaseComparison)
 		case root + "/compare/" + f.Base + "..." + f.Head:
 			fmt.Fprintf(w, `{"status":"diverged","merge_base_commit":{"sha":%q}}`, MergeBase)
 		case root + "/compare/" + MergeBase + "..." + f.Head:

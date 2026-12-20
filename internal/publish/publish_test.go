@@ -63,7 +63,7 @@ func (f *fixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	send := func(v any) { json.NewEncoder(w).Encode(v) }
 	switch r.URL.Path {
 	case "/repos/o/r/installation":
-		send(map[string]int{"id": 1})
+		send(map[string]any{"id": 1, "app_slug": "frosty-app"})
 		return
 	case "/app/installations/1/access_tokens":
 		send(map[string]any{"token": credential, "expires_at": time.Now().Add(time.Hour)})

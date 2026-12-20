@@ -560,3 +560,66 @@ func TestUpdateWaitsForInFlightApproval(t *testing.T) {
 	}
 	checkStatus(t, f, "updating")
 }
+
+func TestApproveRefusesRewrittenBase(t *testing.T) {
+	for _, merge := range []bool{false, true} {
+		t.Run(fmt.Sprint(merge), func(t *testing.T) {
+			ctx := t.Context()
+			f := prtest.New(t, "frostyard", true)
+			f.BaseComparison = "diverged"
+			act := actions(f).ApprovePR
+			if merge {
+				act = actions(f).ApproveAndMerge
+				f.BaseComparison = "missing"
+				f.Review = `{"user":{"login":"bketelsen"},"state":"APPROVED","commit_id":"` + prtest.Head + `"}`
+			}
+			if err := act(ctx, f.PR.TaskID, prtest.Head, brian); err == nil || f.Operations() != "" {
+				t.Fatal("unsafe approval", err, f.Operations())
+			}
+			rows, err := f.Approvals(ctx)
+			if err != nil || len(rows) != 1 || rows[0].Outcome != "refused: base rewritten" {
+				t.Fatal(rows, err)
+			}
+			task, err := f.Task(ctx, f.PR.TaskID)
+			if err != nil || task.Status != "stale_base" || task.Error != "base branch main was rewritten; this PR was built on ccccccc" || CanApprove(task, f.PR, prtest.Head) {
+				t.Fatal(task, err)
+			}
+			if _, ok, err := f.MergeWait(ctx, task.ID); err != nil || ok {
+				t.Fatal("merge wait", ok, err)
+			}
+		})
+	}
+}
+
+func TestRewrittenBaseTransitionGuards(t *testing.T) {
+	for _, status := range []string{"approved", "ci", "ci_failed", "your_review", "merging", "updating"} {
+		t.Run(status, func(t *testing.T) {
+			f := prtest.NewWithStatus(t, "frostyard", false, status)
+			if err := f.MarkBaseRewritten(t.Context(), f.PR, prtest.MergeBase); err != nil {
+				t.Fatal(err)
+			}
+			want := "stale_base"
+			if status == "merging" || status == "updating" {
+				want = status
+			}
+			checkStatus(t, f, want)
+		})
+	}
+}
+
+func TestRewriteWhileApprovingPreventsMergeWait(t *testing.T) {
+	ctx := t.Context()
+	f := prtest.New(t, "frostyard", true)
+	f.OnApprove = func() { f.Base = strings.Repeat("d", 40); f.BaseComparison = "behind" }
+	if err := actions(f).ApproveAndMerge(ctx, f.PR.TaskID, prtest.Head, brian); err == nil || f.Operations() != "approve" {
+		t.Fatal(err, f.Operations())
+	}
+	rows, err := f.Approvals(ctx)
+	if err != nil || len(rows) != 1 || rows[0].Outcome != "refused: base rewritten" {
+		t.Fatal(rows, err)
+	}
+	checkStatus(t, f, "stale_base")
+	if _, ok, err := f.MergeWait(ctx, f.PR.TaskID); err != nil || ok {
+		t.Fatal(ok, err)
+	}
+}

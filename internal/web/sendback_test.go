@@ -146,3 +146,34 @@ func TestUpdatedPRReloadsAndRefusesOldMerge(t *testing.T) {
 		t.Fatal("wrong refreshed PR", w.Code, body)
 	}
 }
+
+func TestWithdrawDuringUpdatePublish(t *testing.T) {
+	f := prtest.New(t, "frostyard", false)
+	d := humanDashboard(t, f)
+	ctx := t.Context()
+	if err := f.SendBack(ctx, f.PR.TaskID, prtest.Head, "fix"); err != nil {
+		t.Fatal(err)
+	}
+	task, err := f.Task(ctx, f.PR.TaskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task.Step = "publish"
+	if err := f.UpdateTask(ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	const msg = "the PR is being updated; try again in a moment"
+	if w := d.post("/work/1/stop", nil); w.Code != 409 || strings.TrimSpace(w.Body.String()) != msg {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if err := f.WithdrawTask(ctx, task.ID); err == nil || err.Error() != msg {
+		t.Fatal(err)
+	}
+	if body := get(d, "/").Body.String(); !strings.Contains(body, msg) {
+		t.Fatal("missing publish notice")
+	}
+	task, err = f.Task(ctx, task.ID)
+	if err != nil || task.Status != "updating" {
+		t.Fatal(task.Status, err)
+	}
+}

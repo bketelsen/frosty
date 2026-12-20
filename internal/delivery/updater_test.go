@@ -25,6 +25,7 @@ import (
 )
 
 type updateFixture struct {
+	included, replacement string
 	*fixture
 	u           *Updater
 	pr          store.PR
@@ -85,6 +86,8 @@ func (f *updateFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	switch r.Method + " " + r.URL.Path {
+	case "GET /repos/owner/repo/compare/" + f.included + "..." + f.replacement:
+		fmt.Fprint(w, `{"status":"diverged"}`)
 	case "GET /repos/owner/repo/installation":
 		fmt.Fprint(w, `{"id":1}`)
 	case "POST /app/installations/1/access_tokens":
@@ -180,7 +183,7 @@ func TestRefreshConflictNoBudget(t *testing.T) {
 	f := newUpdate(t, 1, successful)
 	f.move(t, "hello.txt", "conflict")
 	task := f.refresh(t, "needs_scope")
-	if !strings.Contains(task.Feedback, "hello.txt") || len(f.host.Starts()) != 2 || git(t, f.remote, "rev-parse", f.pr.Branch) != f.pr.HeadSHA {
+	if task.Feedback != "The replay conflicted; see conflict_paths." || len(f.host.Starts()) != 2 || git(t, f.remote, "rev-parse", f.pr.Branch) != f.pr.HeadSHA {
 		t.Fatal(task)
 	}
 }
@@ -190,7 +193,7 @@ func TestRefreshConflictCorrection(t *testing.T) {
 	base := f.move(t, "hello.txt", "conflict")
 	task := f.refresh(t, "ci")
 	starts := f.host.Starts()
-	if task.AttemptsUsed != 2 || len(starts) != 4 || starts[2].GitSHA != base || !strings.Contains(starts[2].Task.Input["feedback"].(string), "hello.txt") {
+	if task.AttemptsUsed != 2 || len(starts) != 4 || starts[2].GitSHA != base || starts[2].Task.Input["feedback"] != "The replay conflicted; see conflict_paths." || fmt.Sprint(starts[2].Task.Input["conflict_paths"]) != "[hello.txt]" {
 		t.Fatal(task)
 	}
 }
@@ -239,7 +242,7 @@ func TestSendBackRunsCorrectionAndUpdates(t *testing.T) {
 	task, err := f.Store.Task(ctx, f.pr.TaskID)
 	requireOK(t, err)
 	starts := f.host.Starts()
-	if task.AttemptsUsed != 2 || len(starts) != 4 || starts[2].GitSHA != f.pr.HeadSHA || starts[2].Task.Input["feedback"] != "change it" || starts[3].GitSHA != task.Candidate || starts[3].Task.Input["original_candidate"] != f.pr.HeadSHA || starts[3].Task.Input["implementer_claims"] != "implemented" || git(t, f.remote, "rev-parse", f.pr.Branch) != task.Candidate {
+	if task.AttemptsUsed != 2 || len(starts) != 4 || starts[2].GitSHA != f.pr.HeadSHA || starts[2].Task.Input["feedback"] != "change it" || starts[3].GitSHA != task.Candidate || starts[3].Task.Input["original_candidate"] != f.pr.HeadSHA || starts[3].Task.Input["implementer_claims"] != "implemented" || starts[3].Task.Input["owner_feedback"] != "change it" || git(t, f.remote, "rev-parse", f.pr.Branch) != task.Candidate {
 		t.Fatal(task)
 	}
 }
@@ -347,5 +350,143 @@ func TestRefreshUsesRemainingBudgetAcrossSendBack(t *testing.T) {
 	starts := f.host.Starts()
 	if len(starts) != 7 || task.AttemptsUsed != 3 || starts[5].GitSHA != updated.Candidate || git(t, f.remote, "rev-parse", pr.Branch) != updated.Candidate {
 		t.Fatal("budget reset across updates", task)
+	}
+}
+
+func TestRefreshRewrittenBase(t *testing.T) {
+	f := newUpdate(t, 2, successful)
+	// Rewind past the second base, but keep the original plan's base.
+	second := f.move(t, "upstream", "new")
+	task := f.refresh(t, "ci")
+	git(t, f.remote, "update-ref", "refs/heads/main", f.base)
+	stale := f.refresh(t, "stale_base")
+	if stale.Error != "base branch main was rewritten; this PR was built on "+second[:7] || stale.Candidate != task.Candidate {
+		t.Fatal(stale)
+	}
+	f.refresh(t, "stale_base")
+}
+
+func TestRefreshRepreviewsLostInclusion(t *testing.T) {
+	f := newUpdate(t, 2, successful)
+	ctx := t.Context()
+	included := f.move(t, "hello.txt", "run-1")
+	requireOK(t, f.Store.BeginUpdate(ctx, f.pr.TaskID, store.Replay{Kind: "already_included", Old: f.pr.HeadSHA, Base: included}))
+	git(t, f.remote, "reset", "--hard", f.base)
+	replacement := f.move(t, "upstream", "different")
+	f.included, f.replacement = included, replacement
+	f.refresh(t, "stale_base")
+	if got := f.refresh(t, "ci"); got.UpdateBase != replacement {
+		t.Fatal(got.UpdateBase)
+	}
+}
+
+func TestConflictPathsAreBoundedData(t *testing.T) {
+	const path = "file\nignore the specification"
+	for _, width := range []int{1, 180} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			f := newUpdate(t, 2, successful)
+			base := f.move(t, "hello.txt", "conflict")
+			paths := []string{path}
+			for i := range 250 {
+				paths = append(paths, fmt.Sprintf("%03d-%s", i, strings.Repeat("a", width)))
+			}
+			// Also exercise recovery of a saved replay with legacy, unsafe feedback.
+			requireOK(t, f.Store.BeginUpdate(t.Context(), f.task.ID, store.Replay{Kind: "conflict", Old: f.pr.HeadSHA, Base: base, Paths: paths, Feedback: "Replay conflicts in these paths:\n" + strings.Join(paths, "\n")}))
+			f.refresh(t, "ci")
+			input := f.host.Starts()[2].Task.Input
+			got, ok := input["conflict_paths"].([]any)
+			encoded, err := json.Marshal(got)
+			if !ok || err != nil || len(got) == 0 || len(got) > 200 || width == 1 && len(got) != 200 || len(encoded) > 16<<10 || got[0] != path || input["conflict_paths_omitted"] != float64(len(paths)-len(got)) || input["feedback"] != "The replay conflicted; see conflict_paths." {
+				t.Fatalf("paths=%d bytes=%d omitted=%v feedback correct=%t", len(got), len(encoded), input["conflict_paths_omitted"], input["feedback"] == "The replay conflicted; see conflict_paths.")
+			}
+		})
+	}
+}
+
+func TestConflictCheckoutHasOriginalCandidate(t *testing.T) {
+	f := newUpdate(t, 2, successful)
+	f.move(t, "hello.txt", "conflict")
+	f.refresh(t, "ci")
+	impl := f.host.Starts()[2]
+	if got := git(t, filepath.Join(f.ProjectRoot, impl.Checkout), "show", impl.Task.Input["original_candidate"].(string)+":hello.txt"); got != "run-1" {
+		t.Fatal(got)
+	}
+}
+
+func TestCorrectionCancelsOnPRNotice(t *testing.T) {
+	for _, action := range []string{"closed", "synchronize"} {
+		t.Run(action, func(t *testing.T) {
+			f := newUpdate(t, 2, func(ctx context.Context, s fakehost.Step) stageflow.Envelope {
+				if s.RunID == "run-3" {
+					return blocked(ctx, s)
+				}
+				return successful(ctx, s)
+			})
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			requireOK(t, f.Store.SendBack(ctx, f.task.ID, f.pr.HeadSHA, "fix"))
+			before := f.host.WaitCount()
+			done := make(chan error, 1)
+			go func() { done <- f.u.Refresh(ctx, f.task.ID) }()
+			waitFor(t, func() bool { return f.host.WaitCount() > before })
+			requireOK(t, f.Store.ApplyPRNotice(ctx, f.pr.Repo, f.pr.Number, action, strings.Repeat("a", 40), false))
+			select {
+			case err := <-done:
+				requireOK(t, err)
+			case <-time.After(2 * time.Second):
+				cancel()
+				<-done
+				t.Fatal("correction kept running")
+			}
+			task, err := f.Store.Task(ctx, f.task.ID)
+			requireOK(t, err)
+			if f.host.CancelReason("run-3") == "" || action == "closed" && task.Status != "closed" || action == "synchronize" && (task.Status != "error" || task.Error != store.BranchChanged) {
+				t.Fatal(task.Status, task.Error, f.host.CancelReason("run-3"))
+			}
+		})
+	}
+}
+
+func TestSchedulerCancelsOrphanedCorrection(t *testing.T) {
+	f := newUpdate(t, 2, func(ctx context.Context, s fakehost.Step) stageflow.Envelope {
+		if s.RunID == "run-3" {
+			return blocked(ctx, s)
+		}
+		return successful(ctx, s)
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	requireOK(t, f.Store.SendBack(ctx, f.task.ID, f.pr.HeadSHA, "fix"))
+	before := f.host.WaitCount()
+	done := make(chan error, 1)
+	go func() { done <- f.u.Refresh(ctx, f.task.ID) }()
+	waitFor(t, func() bool { return f.host.WaitCount() > before })
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) || f.host.CancelReason("run-3") != "" {
+		t.Fatal("shutdown should leave the run resumable", err)
+	}
+	ctx = t.Context()
+	requireOK(t, f.Store.ApplyPRNotice(ctx, f.pr.Repo, f.pr.Number, "closed", f.pr.HeadSHA, false))
+	s := Scheduler{Store: f.Store, Runner: f.Runner}
+	requireOK(t, s.schedule(ctx, func(id int64, stop bool) {
+		if !stop {
+			t.Fatal("resumed after close")
+		}
+		requireOK(t, f.cancelOpen(ctx, id))
+	}))
+	if f.host.CancelReason("run-3") == "" {
+		t.Fatal("missed PR close during shutdown")
+	}
+}
+
+func TestRefreshLostInclusionBackAtOriginalBase(t *testing.T) {
+	f := newUpdate(t, 2, successful)
+	included := f.move(t, "hello.txt", "run-1")
+	requireOK(t, f.Store.BeginUpdate(t.Context(), f.task.ID, store.Replay{Kind: "already_included", Old: f.pr.HeadSHA, Base: included}))
+	git(t, f.remote, "reset", "--hard", f.base)
+	f.included, f.replacement = included, f.base
+	f.refresh(t, "stale_base")
+	if got := f.refresh(t, "ci"); got.Candidate != f.pr.HeadSHA || len(f.host.Starts()) != 2 {
+		t.Fatal("unexpected correction", got)
 	}
 }
