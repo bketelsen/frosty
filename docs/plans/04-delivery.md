@@ -8,7 +8,7 @@
 
 **Tech Stack:** `github.com/modelcontextprotocol/go-sdk` v1.9.1 client (`mcp.NewClient`, `mcp.StreamableClientTransport`), `go.yaml.in/yaml/v3`, git CLI, slices 1–3.
 
-**Spec:** design §7.3, §8, §9.1–9.4, §9.6 (stop, withdraw, retry), §11.1, §12. **Reference:** `docs/stageflow-integration.md` (MCP schemas, pipeline format, evidence field paths, engine behaviour; committed with this plan). Builds on slices 1–3.
+**Spec:** design §7.3, §8, §9.1–9.4, §9.6 (stop, withdraw, retry), §11.1, §12. **Reference:** `docs/specs/stageflow-integration.md` (MCP schemas, pipeline format, evidence field paths, engine behaviour; committed with this plan). Builds on slices 1–3.
 
 ## Global Constraints
 

@@ -65,7 +65,23 @@ The Stageflow Host's project root must exist, owned by the stage account. The sy
 
 ## 5. GitHub Apps
 
-Follow [Set up both GitHub Apps](../README.md#set-up-both-github-apps). Use `https://hooks.example.com/github/webhook` as the webhook URL and `https://frosty.<tailnet>.ts.net/github/callback` as the callback URL. Install each App on the repositories Frosty should work on.
+Create one private App for your organization and one for your personal account, each with a distinct name. Both use the same webhook URL and dashboard callback URL. Run `frosty app-setup` on a machine with a browser:
+
+```sh
+credentials="$HOME/.local/share/frosty/app-credentials"
+webhook_url='https://hooks.example.com/github/webhook'
+callback_url='https://frosty.<tailnet>.ts.net/github/callback'
+
+frosty app-setup -account example-org -org -name 'Frosty Example Org' \
+  -webhook-url "$webhook_url" -callback-url "$callback_url" -out "$credentials"
+
+frosty app-setup -account example-user -name 'Frosty Example User' \
+  -webhook-url "$webhook_url" -callback-url "$callback_url" -out "$credentials"
+```
+
+For each command, open the printed loopback URL in a browser on that machine. Sign in with the account that owns the personal App, or that may create Apps for the organization, and confirm. Then follow the printed installation URL and select the repositories Frosty should work on.
+
+Each command prints an `[[apps]]` block for step 6 and writes the App's private key, client secret and webhook secret under `$credentials` (directory `0700`, files `0600`). Move those files to `/etc/frosty/credentials/` in step 6, then delete the copies. Set `github.user_login` to the personal GitHub login you will link both Apps with.
 
 ## 6. Configuration and credentials
 

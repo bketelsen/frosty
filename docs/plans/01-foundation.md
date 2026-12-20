@@ -8,7 +8,7 @@
 
 **Tech Stack:** Go 1.27, `tailscale.com/tsnet` v1.106.7, `modernc.org/sqlite` v1.64.0 (with `modernc.org/libc` v1.80.1), `github.com/starfederation/datastar-go` v1.2.2 with the Datastar 1.0.5 client, `github.com/BurntSushi/toml` v1.6.0, `html/template`, `log/slog`.
 
-**Spec:** `docs/superpowers/specs/2026-12-19-frosty-design.md` (§5, §7.1, §7.2, §8, §11, §14 invariants, §16). Roadmap: `docs/superpowers/plans/2026-12-19-frosty-roadmap.md` (package layout).
+**Spec:** `docs/design/frosty.md` (§5, §7.1, §7.2, §8, §11, §14 invariants, §16). Roadmap: `docs/plans/roadmap.md` (package layout).
 
 ## Global Constraints
 

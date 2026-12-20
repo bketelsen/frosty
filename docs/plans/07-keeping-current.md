@@ -8,7 +8,7 @@
 
 **Tech Stack:** slices 1–6.
 
-**Spec:** design §9.4 (budget), §9.5, §9.6 (send back, CI rerun, review an existing PR, stage questions), §10 (passkeys for send back, reruns and stage answers), §12 (`request_pr_review`, `request_rerun`; never answering or sending back over MCP). **Reference:** `docs/stageflow-integration.md` §2 (replay-review and pr-review pipelines and prompts), §3 (replay decision), §4 (replay and update-with-lease), §5 (gates), §6 (reruns).
+**Spec:** design §9.4 (budget), §9.5, §9.6 (send back, CI rerun, review an existing PR, stage questions), §10 (passkeys for send back, reruns and stage answers), §12 (`request_pr_review`, `request_rerun`; never answering or sending back over MCP). **Reference:** `docs/specs/stageflow-integration.md` §2 (replay-review and pr-review pipelines and prompts), §3 (replay decision), §4 (replay and update-with-lease), §5 (gates), §6 (reruns).
 
 ## Global Constraints
 

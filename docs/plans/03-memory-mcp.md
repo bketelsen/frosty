@@ -8,7 +8,7 @@
 
 **Tech Stack:** `github.com/modelcontextprotocol/go-sdk` v1.9.1 (`mcp.NewServer`, `mcp.AddTool`, `mcp.NewStreamableHTTPHandler`), Go 1.25+ `http.CrossOriginProtection`, slice 1's packages.
 
-**Spec:** `docs/superpowers/specs/2026-12-19-frosty-design.md` §8 (memory entities), §11.4, §12, §13. Builds on slice 1's interfaces.
+**Spec:** `docs/design/frosty.md` §8 (memory entities), §11.4, §12, §13. Builds on slice 1's interfaces.
 
 ## Global Constraints
 
