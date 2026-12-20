@@ -12,8 +12,8 @@ Status: **partly run, 2026-12-20**, on the first deployment (Debian 13, systemd 
 | N2 | `curl https://frosty.<tailnet>.ts.net/` from a shell on the tagged Stageflow VM | Refused (403) || 2026-12-20: pass. 403. |
 | N3 | Connect Claude Code to `/mcp` from a device in `[mcp].allowed_nodes`, then from one that is not | First lists tools; second is refused || 2026-12-20: pass. Allowed device: `initialize` and `tools/list` (41 tools). Tagged Caddy node: 403. |
 | N4 | `curl -X POST https://frosty-hooks.<tailnet>.ts.net/github/webhook` from your device, then from the Caddy VM with a made-up `X-Hub-Signature-256` | 403 from your device; 401 from the Caddy VM || 2026-12-20: pass. 403 from the owner device; 401 from the Caddy node. The first requests timed out during the TLS handshake while tsnet fetched the certificate. |
-| N5 | GitHub App → Advanced → Redeliver a recent delivery | 2xx in GitHub's log; event in Frosty's activity | |
-| N6 | `curl -X POST https://<public hook host>/github/webhook` from outside GitHub's ranges | Refused by Caddy | |
+| N5 | GitHub App → Advanced → Redeliver a recent delivery | 2xx in GitHub's log; event in Frosty's activity || 2026-12-20: pass, with live deliveries instead of a redelivery. Within a minute of the Caddy site going live, events from both Apps (`check_run`, `check_suite`, `workflow_run`) appeared in Frosty's activity. GitHub's delivery log was not read. |
+| N6 | `curl -X POST https://<public hook host>/github/webhook` from outside GitHub's ranges | Refused by Caddy || 2026-12-20: pass. A POST and a GET to the public hook path from a LAN address, outside GitHub's ranges, both got 404 from Caddy. |
 | N7 | `systemctl start frosty-caddy-ips` on the Caddy VM twice | First run writes the snippet and reloads; second reports no change || 2026-12-20: not applicable. This deployment pins GitHub's hook ranges in its own Caddy configuration management, so `frosty-caddy-ips` is not installed. |
 
 ## GitHub Apps (design §18 items 1–4)
@@ -43,7 +43,7 @@ Status: **partly run, 2026-12-20**, on the first deployment (Debian 13, systemd 
 | P1 | S2's task after review | Draft PR by the App on `frosty/<approval>`; Frosty's two check runs on the head || 2026-12-20: pass. Draft PR by the App on `frosty/<approval>`; Frosty acceptance and Frosty review checks on the head. |
 | P2 | CI on that head | Frosty waits for the required checks on the exact head, then lists the PR under Needs you as "Your review" || 2026-12-20: pass, before webhooks were live: Frosty saw CI pass on its next poll, about a minute after the run finished, and listed the PR as "Your review". |
 | P3 | Push a commit to the PR branch by hand | Frosty marks the head as changed; approval buttons refuse the old head | |
-| P4 | P2's PR in Your review | Within a minute of every check at the head finishing green, the PR carries `ready-for-human`; core's triage keeps it | |
+| P4 | P2's PR in Your review | Within a minute of every check at the head finishing green, the PR carries `ready-for-human`; core's triage keeps it || 2026-12-20: pass, on the first PR Frosty delivered to its own repository. Frosty added `ready-for-human` 42 seconds after `verify` finished green; the triage run that the label started passed and kept it. |
 
 ## Passkeys and merging (design §18 item 5)
 
@@ -72,8 +72,8 @@ Status: **partly run, 2026-12-20**, on the first deployment (Debian 13, systemd 
 
 | # | Check | Expected | Result |
 |---|---|---|---|
-| U1 | Merge a change to `main` | The `release` job publishes `dev`; within five minutes `journalctl -u frosty-update` shows "installed <commit>" and `frosty version` reports it | |
-| U2 | `systemctl start frosty-update` right after U1 | Exits without output and without restarting either service: the release is already installed | |
+| U1 | Merge a change to `main` | The `release` job publishes `dev`; within five minutes `journalctl -u frosty-update` shows "installed <commit>" and `frosty version` reports it || 2026-12-20: pass, twice. Started by hand after the timer was installed: installed the new build over the hand-deployed one. Then unattended, after merging Frosty's own PR: the `release` job published `dev` about nine minutes after the merge, the timer installed it three minutes and twenty seconds later ("installed <commit>"), `frosty version` reported the commit and the dashboard footer showed it. |
+| U2 | `systemctl start frosty-update` right after U1 | Exits without output and without restarting either service: the release is already installed || 2026-12-20: pass, after each U1 run. Result `success`, no output from the script, and `frosty-serve`'s start time unchanged. |
 
 ## Backups
 
