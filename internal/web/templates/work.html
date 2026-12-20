@@ -24,7 +24,9 @@
     <h2>Needs you <span class="count">{{.NeedCount}}</span></h2>
     {{range .Batches}}
     <div class="row you">
-      <div class="main"><div class="title">Batch #{{.ID}}</div><div class="meta">Awaiting approval</div></div>
+      <div class="main"><div class="title">Batch #{{.ID}}</div><div class="meta">Awaiting approval · {{.Count}} task{{if ne .Count 1}}s{{end}} · submitted <time datetime="{{.CreatedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.CreatedAt.UTC.Format "2006-01-02 15:04 UTC"}}</time></div>
+        <ul class="batch-tasks">{{range .Shown}}<li>{{.Title}} <span class="repo">{{.Repo}}</span></li>{{end}}</ul>
+        {{if .More}}<div class="meta">and {{.More}} more</div>{{end}}</div>
       <a class="btn you" href="/batches/{{.ID}}">View batch</a>
     </div>
     {{end}}

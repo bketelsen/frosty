@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-20",
+  "scope": "internal/web/templates/batch.html",
+  "correction": "Put the batch's Approve and Deny bar straight after the summary table, before the specs: with a long batch, a bar at the end of the page is hard to reach. Test the position, not only that the buttons exist.",
+  "evidence": "Correction review on bketelsen/frosty#44 (batch-summaries): Approve and Deny must stay reachable from the summary",
+  "promoted_to": "internal/web/batch_summary_test.go"
+}

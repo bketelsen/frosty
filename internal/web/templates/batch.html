@@ -3,23 +3,38 @@
   <a href="/">← Work</a>
   <h1>Batch #{{.Batch.ID}} <span id="batch-status" class="badge b-you">{{.Batch.Status}}</span></h1>
   <p>Batch fingerprint <code class="sha">{{.Batch.Digest}}</code></p>
-  {{range .Plans}}
-  <section class="panel">
-    <h2>{{or .Title .Name}}</h2>
-    <p class="repo">{{if .Title}}{{.Name}} · {{end}}{{.Repo}} · {{.BaseBranch}} · <code class="sha">{{.BaseSHA}}</code></p>
-    <details open><summary>Specification</summary><pre>{{.Spec}}</pre></details>
-    <h2>Acceptance check</h2><pre>{{.Check}}</pre>
-    <p>Coder <code>{{.Coder}}</code> · Reviewer <code>{{.Reviewer}}</code> · Budget {{.Budget}} attempts</p>
-    <p>Publication target · Draft PR on {{.Repo}} against {{.BaseBranch}}</p>
-    <p>Plan fingerprint <code class="sha">{{.Fingerprint}}</code></p>
-  </section>
-  {{end}}
+  <table class="batch-summary">
+    <thead><tr><th>#</th><th>Title</th><th>Repository</th><th>Budget</th><th>Check</th>{{if .Approved}}<th>Task</th><th>PR</th>{{end}}</tr></thead>
+    <tbody>
+    {{range .Rows}}
+    <tr><td>{{.Position}}</td><td>{{.Title}}</td><td>{{.Repo}}</td><td>{{.Budget}}</td><td><code>{{.Check}}</code></td>
+      {{if $.Approved}}<td><a href="/tasks/{{.TaskID}}">Task #{{.TaskID}}</a></td><td>{{if .PRNumber}}<a href="/prs/{{.PRRepo}}/{{.PRNumber}}">PR #{{.PRNumber}}</a>{{end}}</td>{{end}}</tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{/* The decision comes straight after the summary, so it stays reachable
+  however many specs follow. */}}
   {{if .Summary}}
   <div class="actionbar decision">
     <div class="why"><span class="summary">{{.Summary}}</span><div id="action-notice" role="status"></div></div>
     <button class="btn danger" data-kind="deny" data-target="{{.Batch.ID}}">Deny</button>
     <button class="btn you" data-kind="approve_batch" data-target="{{.Batch.ID}}" data-binding="{{.Batch.Digest}}">Approve {{len .Plans}} task{{if ne (len .Plans) 1}}s{{end}} 🔑</button>
   </div>
+  {{end}}
+  <p class="spec-controls">
+    <button type="button" class="btn" data-on:click="document.querySelectorAll('.batch details.spec').forEach(d => d.open = true)">Expand all specs</button>
+    <button type="button" class="btn" data-on:click="document.querySelectorAll('.batch details.spec').forEach(d => d.open = false)">Collapse all specs</button>
+  </p>
+  {{range .Plans}}
+  <section class="panel">
+    <h2>{{or .Title .Name}}</h2>
+    <p class="repo">{{if .Title}}{{.Name}} · {{end}}{{.Repo}} · {{.BaseBranch}} · <code class="sha">{{.BaseSHA}}</code></p>
+    <details class="spec"><summary>Specification</summary><pre>{{.Spec}}</pre></details>
+    <h2>Acceptance check</h2><pre>{{.Check}}</pre>
+    <p>Coder <code>{{.Coder}}</code> · Reviewer <code>{{.Reviewer}}</code> · Budget {{.Budget}} attempts</p>
+    <p>Publication target · Draft PR on {{.Repo}} against {{.BaseBranch}}</p>
+    <p>Plan fingerprint <code class="sha">{{.Fingerprint}}</code></p>
+  </section>
   {{end}}
 </main>
 {{end}}
