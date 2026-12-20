@@ -1,4 +1,16 @@
+# Build output
 /frosty
 /dist/
+
+# Local databases
 *.db
 *.db-*
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Operating system files
+.DS_Store
+Thumbs.db

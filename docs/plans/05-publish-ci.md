@@ -8,7 +8,7 @@
 
 **Tech Stack:** slices 1–4; git CLI; GitHub REST.
 
-**Spec:** design §7.4 (permissions, check runs, no `workflows`), §9.1 steps 7–9, §9.3, §11.1, §11.2 (PR state shown on the Work page only; the PR page is slice 6). **Reference:** `docs/stageflow-integration.md` §4 (publish create path) and §6 (ci.mjs readiness rules).
+**Spec:** design §7.4 (permissions, check runs, no `workflows`), §9.1 steps 7–9, §9.3, §11.1, §11.2 (PR state shown on the Work page only; the PR page is slice 6). **Reference:** `docs/specs/stageflow-integration.md` §4 (publish create path) and §6 (ci.mjs readiness rules).
 
 ## Global Constraints
 

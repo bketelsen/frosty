@@ -1,6 +1,6 @@
 # Frosty build roadmap
 
-**Spec:** `docs/superpowers/specs/2026-12-19-frosty-design.md` (approved 2026-12-19). Every slice plan argues from it; read both.
+**Spec:** `docs/design/frosty.md` (approved 2026-12-19). Every slice plan argues from it; read both.
 
 The design is too large for one plan, so it is built in eight slices. Each slice gets its own detailed plan in this folder, written just before it starts, and lands as one or more PRs that pass CI before merging. Slice 1 fixes the package layout and the interfaces every later slice builds on.
 

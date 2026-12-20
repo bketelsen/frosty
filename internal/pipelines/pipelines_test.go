@@ -29,7 +29,7 @@ func stage(t *testing.T, fn func(Params) (object, error), p Params) object {
 	return stages[0].(object)
 }
 
-// Verbatim verify commands from docs/stageflow-integration.md §2b.
+// Verbatim verify commands from docs/specs/stageflow-integration.md §2b.
 const (
 	candidateCommand = `set -e
 git add -A

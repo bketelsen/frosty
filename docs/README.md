@@ -1,0 +1,74 @@
+# Documentation
+
+Docs are split by the question they answer:
+
+| Directory | Question | Contents |
+| --- | --- | --- |
+| [adr/](adr/) | **Why** did we choose this? | Architecture Decision Records — immutable once accepted; superseded, never edited |
+| [design/](design/) | **How** does it fit together? | Living documents describing the current architecture |
+| [specs/](specs/) | **What exactly** is the contract? | Precise, testable interface definitions |
+| [plans/](plans/) | **When/in what order** do we build? | Roadmaps and phase plans; updated as work lands |
+
+## Index
+
+### Decisions (ADRs)
+
+- [0001 — Record architecture decisions](adr/0001-record-architecture-decisions.md)
+- [0002 — Agent-portable instruction surface](adr/0002-agent-portable-instruction-surface.md)
+- [0003 — Verify gate, risk paths and corrections](adr/0003-verify-gate-risk-paths-and-corrections.md)
+- [0004 — Run Frosty as one Go binary with two processes](adr/0004-run-frosty-as-one-go-binary-with-two-processes.md)
+- [0005 — Drive Stageflow as a black-box delivery engine](adr/0005-drive-stageflow-as-a-black-box-delivery-engine.md)
+- [0006 — Authenticate with Tailscale identity on tagged nodes](adr/0006-authenticate-with-tailscale-identity-on-tagged-nodes.md)
+- [0007 — Require a passkey for every owner action](adr/0007-require-a-passkey-for-every-owner-action.md)
+- [0008 — Use one GitHub App per account and the owner's token to approve](adr/0008-use-one-github-app-per-account-and-the-owners-token-to-approve.md)
+- [0009 — Store state in one SQLite database](adr/0009-store-state-in-one-sqlite-database.md)
+- [0010 — Render the dashboard on the server with Datastar](adr/0010-render-the-dashboard-on-the-server-with-datastar.md)
+- [0011 — Give agents drafting, memory and read-only GitHub access over MCP](adr/0011-give-agents-drafting-memory-and-read-only-github-over-mcp.md)
+- [0012 — Merge only after a head-bound approval and green checks](adr/0012-merge-only-after-a-head-bound-approval-and-green-checks.md)
+- [0013 — Receive webhooks on a separate node behind Caddy](adr/0013-receive-webhooks-on-a-separate-node-behind-caddy.md)
+- [0014 — Title commits and pull requests with the approved Conventional Commits header](adr/0014-title-commits-and-pull-requests-with-the-approved-conventional-commits-header.md)
+- [0015 — Keep pull requests current by replaying the reviewed change](adr/0015-keep-pull-requests-current-by-replaying-the-reviewed-change.md)
+
+### Org-wide decisions
+
+- [Org-wide decisions (frostyard/core ADRs)](org-adrs.md)
+
+### Guides
+
+- [Deploy Frosty](deploy.md) — the Stageflow machine, the Caddy machine, the GitHub Apps, first start and backups
+- [Verify a deployment](verification.md) — the checks that need a real tailnet, GitHub and Stageflow Host, with results
+- [Develop Frosty](develop.md) — tools, the gate, building and running locally
+- [After you create a repository from this template](new-repository.md) — GitHub settings
+
+### Design
+
+- [Product vision](design/vision.md) — intended users, experience and scope
+- [Frosty](design/frosty.md) — the approved design: components, data, delivery, GitHub and security
+- [Agent-ready repository](design/agent-ready-repository.md) — how this repository is set up for agents
+
+### Specs
+
+- [Stageflow integration](specs/stageflow-integration.md) — the Stageflow Host contract Frosty relies on
+
+### Plans
+
+- [Frosty build roadmap](plans/roadmap.md)
+- [Frosty slice 1: foundation — implementation plan](plans/01-foundation.md)
+- [Frosty slice 2: GitHub Apps and webhooks — implementation plan](plans/02-github.md)
+- [Frosty slice 3: memory and MCP — implementation plan](plans/03-memory-mcp.md)
+- [Frosty slice 4: delivery up to review — implementation plan](plans/04-delivery.md)
+- [Frosty slice 5: publish and CI — implementation plan](plans/05-publish-ci.md)
+- [Frosty slice 6: human actions — implementation plan](plans/06-human-actions.md)
+- [Frosty slice 7: keeping work current — implementation plan](plans/07-keeping-current.md)
+
+## Conventions
+
+- **New docs start from their category's `TEMPLATE.md`** (in each directory).
+- New decision → new ADR with the next number; if it reverses an old one, mark
+  the old one `Superseded by NNNN` rather than editing it.
+- Design docs are updated in place to always reflect reality.
+- Specs change only alongside the code that implements them.
+- Cross-links between categories are mandatory in both directions — see the
+  documentation rules in [AGENTS.md](../AGENTS.md) (CLAUDE.md/GEMINI.md are
+  symlinks to it, ADR-0002).
+- Adding a doc means adding it to the index above.

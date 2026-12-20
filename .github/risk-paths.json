@@ -1,0 +1,191 @@
+{
+  "schema_version": 2,
+  "default_level": "L3",
+  "paths": [
+    {
+      "glob": ".github/risk-paths.json",
+      "level": "L2",
+      "why": "governance: the high-risk path list"
+    },
+    {
+      "glob": ".github/workflows/**",
+      "level": "L2",
+      "why": "governance: CI, the risk-paths caller and token permissions"
+    },
+    {
+      "glob": "Makefile",
+      "level": "L2",
+      "why": "governance: the verify gate"
+    },
+    {
+      "glob": ".golangci.yml",
+      "level": "L2",
+      "why": "governance: the linters the verify gate runs"
+    },
+    {
+      "glob": "scripts/check-template.mjs",
+      "level": "L2",
+      "why": "governance: the template verification gate"
+    },
+    {
+      "glob": "scripts/check-corrections.mjs",
+      "level": "L2",
+      "why": "governance: the corrections validation gate"
+    },
+    {
+      "glob": "scripts/changelog.mjs",
+      "level": "L2",
+      "why": "governance: the advisory changelog-fragment checker and release renderer"
+    },
+    {
+      "glob": "addons/**",
+      "level": "L2",
+      "why": "governance: add-on installers, checkers and workflows"
+    },
+    {
+      "glob": "changelog.mk",
+      "level": "L2",
+      "why": "governance: the Makefile hooks of the changelog add-on"
+    },
+    {
+      "glob": "scripts/lib/**",
+      "level": "L2",
+      "why": "governance: the vendored risk-path validator and matcher, and README checker"
+    },
+    {
+      "glob": "mise.toml",
+      "level": "L1",
+      "why": "supply chain: the tool pins that CI installs"
+    },
+    {
+      "glob": "mise.lock",
+      "level": "L1",
+      "why": "supply chain: the checksums of the tools that CI installs"
+    },
+    {
+      "glob": "go.mod",
+      "level": "L1",
+      "why": "supply chain: the Go version and dependencies"
+    },
+    {
+      "glob": "go.sum",
+      "level": "L1",
+      "why": "supply chain: the checksums of the Go dependencies"
+    },
+    {
+      "glob": "internal/tsauth/**",
+      "level": "L1",
+      "why": "auth: the Tailscale identity behind every dashboard and MCP request"
+    },
+    {
+      "glob": "internal/passkey/**",
+      "level": "L1",
+      "why": "auth: the passkeys that sign every approval, merge and setting change"
+    },
+    {
+      "glob": "internal/web/passkeys.go",
+      "level": "L1",
+      "why": "auth: the dashboard actions that need a passkey"
+    },
+    {
+      "glob": "internal/humanapi/**",
+      "level": "L1",
+      "why": "auth: approvals, merges and the other actions only the owner may take"
+    },
+    {
+      "glob": "internal/webhook/**",
+      "level": "L1",
+      "why": "auth: webhook signature checks and the receiver's allowed nodes"
+    },
+    {
+      "glob": "cmd/frosty/tagged.go",
+      "level": "L1",
+      "why": "auth: the refusal to run on a tailnet node owned by a person"
+    },
+    {
+      "glob": "internal/mcpserver/**",
+      "level": "L2",
+      "why": "auth: what an agent can do over MCP"
+    },
+    {
+      "glob": "internal/agentapi/**",
+      "level": "L2",
+      "why": "auth: the drafting and memory actions open to agents"
+    },
+    {
+      "glob": "internal/github/{app.go,tokens.go,user.go,manifest.go}",
+      "level": "L1",
+      "why": "secrets and credentials: App keys, installation tokens and the owner's user tokens"
+    },
+    {
+      "glob": "internal/config/secret.go",
+      "level": "L1",
+      "why": "secrets and credentials: how credential files are found and read"
+    },
+    {
+      "glob": "internal/redact/**",
+      "level": "L1",
+      "why": "secrets and credentials: the scrubbing of credentials from drafts, logs and pages"
+    },
+    {
+      "glob": "deploy/systemd/**",
+      "level": "L1",
+      "why": "secrets and credentials: how systemd hands the App keys and tokens to each service"
+    },
+    {
+      "glob": "deploy/sudoers/**",
+      "level": "L1",
+      "why": "rulesets and settings: the only command Frosty may run as the Stageflow account"
+    },
+    {
+      "glob": "deploy/tailscale/**",
+      "level": "L2",
+      "why": "auth: the example tailnet policy that decides who reaches the dashboard and the receiver"
+    },
+    {
+      "glob": "internal/publish/**",
+      "level": "L1",
+      "why": "publication: the pushes and draft pull requests Frosty creates and updates"
+    },
+    {
+      "glob": "internal/gitops/**",
+      "level": "L1",
+      "why": "publication: the git operations behind every push, and the Stageflow helper"
+    },
+    {
+      "glob": "internal/ci/merge.go",
+      "level": "L1",
+      "why": "publication: the merge after an approval, and the checks before it"
+    },
+    {
+      "glob": "internal/delivery/proof/**",
+      "level": "L1",
+      "why": "publication: the evidence checked before a candidate may be published"
+    },
+    {
+      "glob": "internal/replay/**",
+      "level": "L2",
+      "why": "publication: the replayed commits that update a published branch"
+    },
+    {
+      "glob": "internal/pipelines/**",
+      "level": "L2",
+      "why": "governance: the Stageflow pipelines and gates every delivery runs"
+    },
+    {
+      "glob": "cmd/frosty/stagehelper.go",
+      "level": "L1",
+      "why": "destructive operations: the helper that creates and removes checkouts as the Stageflow account"
+    },
+    {
+      "glob": "internal/store/migrations/**",
+      "level": "L2",
+      "why": "destructive operations (migrate): the database schema"
+    },
+    {
+      "glob": "cmd/frosty/backup.go",
+      "level": "L2",
+      "why": "destructive operations: the database snapshot and its retention"
+    }
+  ]
+}

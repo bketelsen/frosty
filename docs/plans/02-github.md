@@ -8,7 +8,7 @@
 
 **Tech Stack:** Go stdlib (`crypto/rsa`, `crypto/hmac`, `net/http`, `net`), `github.com/golang-jwt/jwt/v5` for the App JWT, slice 1's packages.
 
-**Spec:** `docs/superpowers/specs/2026-12-19-frosty-design.md` §7.1, §7.2, §7.4, §16, §18. Builds on slice 1's interfaces (see `docs/superpowers/plans/2026-12-19-frosty-01-foundation.md`).
+**Spec:** `docs/design/frosty.md` §7.1, §7.2, §7.4, §16, §18. Builds on slice 1's interfaces (see `docs/plans/01-foundation.md`).
 
 ## Global Constraints
 

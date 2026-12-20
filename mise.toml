@@ -1,0 +1,13 @@
+# Tool pins for this repository (frostyard core ADR-0043). Every tool the gates
+# invoke is listed; mise.lock carries the checksums. `mise install` provisions
+# the same versions locally and in CI.
+#
+# Go comes from go.mod: never pin it here.
+[settings]
+idiomatic_version_file_enable_tools = ["go"]
+lockfile = true
+
+[tools]
+# Node 24 LTS runs scripts/check-template.mjs and its tests.
+node = "24.22.2"
+golangci-lint = "2.16.0"
