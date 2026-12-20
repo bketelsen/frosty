@@ -37,7 +37,7 @@
   </section>
   <section id="task-steps" class="panel">
     <h2>Steps</h2>
-    <p>{{.Task.AttemptsUsed}} of {{.Task.Budget}} implementation attempts used</p>
+    <p>{{.Task.AttemptsUsed}} of {{.Task.Allowed}} implementation attempts used{{with .Task.Granted}} ({{.}} granted){{end}}</p>
     {{range $step := .Steps}}
     <div class="row">
       <div class="main">

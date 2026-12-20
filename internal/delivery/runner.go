@@ -221,12 +221,18 @@ func (r *Runner) deliver(ctx context.Context, t *store.Task) error {
 	}
 	// Reconstruct the budget and checkout chain from completed steps, including
 	// the case where Frosty stopped between saving a receipt and updating Task.
-	return r.rounds(ctx, t, p, steps, 1, p.Budget, p.BaseSHA, "", nil)
+	return r.rounds(ctx, t, p, steps, 1, p.Budget, p.Budget, p.BaseSHA, "", nil)
 }
 
-func (r *Runner) rounds(ctx context.Context, t *store.Task, p Plan, steps []store.Step, first, remaining int, sha, feedback string, update map[string]any) error {
+// rounds runs implement and review rounds from first. budget is the number of
+// attempts allowed before first (the approved budget plus earlier grants) and
+// remaining is what is left of it. Attempts the owner granted for a round
+// become available when that round starts (ADR-0020).
+func (r *Runner) rounds(ctx context.Context, t *store.Task, p Plan, steps []store.Step, first, budget, remaining int, sha, feedback string, update map[string]any) error {
 	source, previous := "", ""
-	for round := first; remaining > 0; round++ {
+	for round := first; ; round++ {
+		granted := proof.Granted(steps, round)
+		budget, remaining = budget+granted, remaining+granted
 		// A failed try without a receipt was retired on Retry. Only the
 		// implementation history counts, never its acceptance copy or review.
 		for _, step := range steps {
@@ -234,9 +240,9 @@ func (r *Runner) rounds(ctx context.Context, t *store.Task, p Plan, steps []stor
 				remaining -= step.Attempts
 			}
 		}
-		t.AttemptsUsed = p.Budget - remaining
+		t.AttemptsUsed = budget - remaining
 		if remaining <= 0 {
-			return r.finish(ctx, t, "budget_exhausted", "Implementation attempts exhausted")
+			return r.finish(ctx, t, "budget_exhausted", store.AttemptsExhausted)
 		}
 		extra := map[string]any{}
 		maps.Copy(extra, update)
@@ -249,7 +255,7 @@ func (r *Runner) rounds(ctx context.Context, t *store.Task, p Plan, steps []stor
 			return err
 		}
 		remaining -= impl.Attempts
-		t.Round, t.AttemptsUsed = round, p.Budget-remaining
+		t.Round, t.AttemptsUsed = round, budget-remaining
 		if proof.FindStep(steps, round, "acceptance").ID == 0 {
 			t.Step = "acceptance"
 			if err = r.Store.UpdateTask(ctx, *t); err != nil {
@@ -300,14 +306,13 @@ func (r *Runner) rounds(ctx context.Context, t *store.Task, p Plan, steps []stor
 		case "changes_requested":
 			feedback, previous = decision.Summary, review.RunID
 			t.Feedback = feedback
-			if remaining == 0 {
+			if remaining+proof.Granted(steps, round+1) == 0 {
 				return r.finish(ctx, t, "budget_exhausted", "")
 			}
 		default:
 			return errors.New("invalid saved review verdict")
 		}
 	}
-	return errors.New("invalid implementation budget")
 }
 
 func (r *Runner) finish(ctx context.Context, t *store.Task, status, reason string) error {
@@ -459,7 +464,7 @@ func (r *Runner) stage(ctx context.Context, t *store.Task, p Plan, steps []store
 			return step, out, errNewTry
 		}
 		if name == "implement" {
-			t.AttemptsUsed = t.Budget - remaining + step.Attempts
+			t.AttemptsUsed = t.Allowed() - remaining + step.Attempts
 			if saveErr := r.Store.UpdateTask(ctx, *t); saveErr != nil {
 				return step, out, saveErr
 			}
@@ -523,7 +528,7 @@ func (r *Runner) wait(ctx context.Context, t *store.Task, step store.Step, remai
 			if err != nil {
 				continue
 			}
-			name, used := implementationProgress(v, t.Budget-remaining, t.Budget)
+			name, used := implementationProgress(v, t.Allowed()-remaining, t.Allowed())
 			if name != t.Step || used != t.AttemptsUsed {
 				t.Step, t.AttemptsUsed = name, used
 				if err := r.Store.UpdateTask(ctx, *t); err != nil {

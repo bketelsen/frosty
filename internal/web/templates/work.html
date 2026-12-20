@@ -116,6 +116,7 @@
 <a class="btn you" href="/prs/{{.PR.Repo}}/{{.PR.Number}}#merge">Approve and merge 🔑</a>
 {{end}}
 {{if .Retry}}<button class="btn" data-on:click="@post('/work/{{.ID}}/retry')">Retry</button>{{end}}
+{{if .Grant}}<div class="decision"><span class="summary">{{.Grant}}</span> <button type="button" class="btn you" data-kind="grant_attempt" data-target="{{.ID}}" data-binding="{{.GrantBinding}}">Give 1 more attempt 🔑</button></div>{{end}}
 {{if .Withdraw}}<button class="btn" data-on:click="@post('/work/{{.ID}}/withdraw')">Withdraw</button>{{end}}
 {{if .Stop}}<button class="btn danger" data-on:click="@post('/work/{{.ID}}/stop')"{{if .StopTitle}} title="{{.StopTitle}}"{{end}}>Stop</button>{{end}}
 {{if .Updating}}<span>the PR is being updated; try again in a moment</span>{{end}}

@@ -121,7 +121,7 @@ func (u *Updater) resume(ctx context.Context, t store.Task, pr store.PR, p Plan)
 		}
 	}
 	var rec store.Replay
-	if start.FinishedAt == nil || json.Unmarshal([]byte(start.Outcome), &rec) != nil || rec.Old != pr.HeadSHA || !gitSHA.MatchString(rec.Base) || rec.Used < 0 || rec.Used > p.Budget {
+	if start.FinishedAt == nil || json.Unmarshal([]byte(start.Outcome), &rec) != nil || rec.Old != pr.HeadSHA || !gitSHA.MatchString(rec.Base) || rec.Used < 0 || rec.Used > p.Budget+proof.GrantedBefore(steps, start.Round) {
 		return proof.ErrEvidence
 	}
 	if rec.Kind == "already_included" {
@@ -135,7 +135,13 @@ func (u *Updater) resume(ctx context.Context, t store.Task, pr store.PR, p Plan)
 	if err != nil {
 		return err
 	}
-	remaining := p.Budget - rec.Used
+	// Attempts granted for the replay's round become available to its first
+	// correction (ADR-0020): rounds adds them when the round starts. A replay
+	// review keeps the count as it was when the replay was recorded, so one
+	// that ran before the grant still matches its evidence.
+	budget := p.Budget + proof.GrantedBefore(steps, start.Round)
+	remaining := budget - rec.Used
+	granted := proof.Granted(steps, start.Round)
 	update := map[string]any{
 		"mode":                  "update-pr",
 		"original_approval":     t.PlanDigest,
@@ -191,10 +197,11 @@ func (u *Updater) resume(ctx context.Context, t store.Task, pr store.PR, p Plan)
 		return proof.ErrEvidence
 	}
 	t.Feedback = feedback
-	if remaining == 0 {
-		return u.Runner.finish(ctx, &t, "needs_scope", "No correction attempts remaining")
+	update["remaining_corrections"] = remaining + granted
+	if remaining+granted == 0 {
+		return u.Runner.finish(ctx, &t, "needs_scope", store.CorrectionsExhausted)
 	}
-	if err = u.Runner.rounds(ctx, &t, p, steps, start.Round, remaining, from, feedback, update); err != nil || t.Status != "updating" {
+	if err = u.Runner.rounds(ctx, &t, p, steps, start.Round, budget, remaining, from, feedback, update); err != nil || t.Status != "updating" {
 		return err
 	}
 	if t.Verdict != "approve" || t.Candidate == rec.Old {

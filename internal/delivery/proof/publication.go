@@ -15,11 +15,18 @@ var ErrEvidence = errors.New("stored evidence does not match the approved delive
 // PublicationEvidence reconstructs the same requests and budget as Runner.
 // Retired tries spend budget but are never used as evidence of success.
 func PublicationEvidence(ctx context.Context, sf *stageflow.Client, t store.Task, p Plan, steps []store.Step) (string, error) {
-	if t.Round < 1 || t.Round > p.Budget || t.Verdict != "approve" || t.AttemptsUsed > p.Budget {
+	// Owner grants (ADR-0020) raise the bound by the attempts recorded in
+	// grant steps, which must match the task's count.
+	granted := GrantedTotal(steps)
+	budget := p.Budget + granted
+	if t.Round < 1 || t.Round > budget || t.Verdict != "approve" || t.AttemptsUsed > budget || granted != t.Granted {
 		return "", ErrEvidence
 	}
 	remaining := p.Budget
 	for _, s := range steps {
+		if s.Name == "grant" && (s.Round < 1 || s.Round > t.Round || s.Attempts != 1 || s.Status != "succeeded") {
+			return "", ErrEvidence
+		}
 		if s.Name != "implement" && s.Name != "review" {
 			continue
 		}
@@ -32,6 +39,7 @@ func PublicationEvidence(ctx context.Context, sf *stageflow.Client, t store.Task
 	}
 	sha, previous, feedback, checkout := p.BaseSHA, "", "", ""
 	for round := 1; round <= t.Round; round++ {
+		remaining += Granted(steps, round)
 		for _, s := range steps {
 			if s.Round == round && s.Name == "implement" && Retired(s) {
 				remaining -= s.Attempts
@@ -72,7 +80,7 @@ func PublicationEvidence(ctx context.Context, sf *stageflow.Client, t store.Task
 			if decision.Verdict != "changes_requested" {
 				return "", ErrEvidence
 			}
-		} else if decision.Verdict != t.Verdict || decision.Summary != t.Summary || decision.PRSummary != t.PRSummary || sha != t.Candidate || p.Budget-remaining != t.AttemptsUsed {
+		} else if decision.Verdict != t.Verdict || decision.Summary != t.Summary || decision.PRSummary != t.PRSummary || sha != t.Candidate || budget-remaining != t.AttemptsUsed {
 			return "", ErrEvidence
 		}
 		previous, feedback, checkout = review.RunID, decision.Summary, review.Checkout

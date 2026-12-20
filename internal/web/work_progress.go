@@ -41,7 +41,7 @@ type runningRow struct {
 type segment struct{ Label, State string }
 
 func progress(t store.Task) runningRow {
-	row := runningRow{Task: t, Attempt: min(t.Budget, max(0, t.AttemptsUsed))}
+	row := runningRow{Task: t, Attempt: min(t.Allowed(), max(0, t.AttemptsUsed))}
 	row.Round = max(1, t.Round)
 	if t.StartedAt != nil {
 		row.Elapsed = max(0, time.Since(*t.StartedAt).Truncate(time.Second)).String()

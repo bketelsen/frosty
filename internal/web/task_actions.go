@@ -1,6 +1,10 @@
 package web
 
-import "github.com/bketelsen/frosty/internal/store"
+import (
+	"fmt"
+
+	"github.com/bketelsen/frosty/internal/store"
+)
 
 // taskActions is what the "task-actions" template renders. The Work page rows
 // and the task page both build it with actionsFor, so they offer the same
@@ -12,6 +16,23 @@ type taskActions struct {
 	Retry, Withdraw, Stop bool
 	Updating              bool
 	StopTitle             string
+	// Grant is the passkey summary for giving the task one more attempt
+	// (ADR-0020), set only when passkeys are on and the task is eligible.
+	Grant, GrantBinding string
+}
+
+func grantSummary(t store.Task) string {
+	return fmt.Sprintf("Give task %d (%s) one more attempt: %d of %d used, %d allowed after this", t.ID, t.Name, t.AttemptsUsed, t.Allowed(), t.Allowed()+1)
+}
+
+// actionsWithGrant adds the passkey grant to actionsFor when the server can
+// take passkey actions.
+func (s *Server) actionsWithGrant(task store.Task, pr *store.PRDetails, activeRun bool) taskActions {
+	a := actionsFor(task, pr, activeRun)
+	if s.keys != nil && store.CanGrantAttempt(task) {
+		a.Grant, a.GrantBinding = grantSummary(task), store.GrantBinding(task)
+	}
+	return a
 }
 
 func canRetry(task store.Task) bool {
