@@ -191,3 +191,12 @@ footer.build a { color: inherit; }
 #memory-notice:empty { display: none; }
 #memory-notice.bad { color: var(--bad); }
 .snapshot-items .btn { margin-left: 8px; }
+.task-id { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+.clampbox { position: relative; }
+.clamp-toggle { position: absolute; opacity: 0; pointer-events: none; }
+.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; white-space: pre-line; }
+.clamp-toggle:checked ~ .clamp { display: block; overflow: visible; }
+.clamp-more { font-size: 12px; font-weight: 600; color: var(--ice); cursor: pointer; }
+.clamp-more .less, .clamp-toggle:checked ~ .clamp-more .more { display: none; }
+.clamp-toggle:checked ~ .clamp-more .less { display: inline; }
+.clamp-toggle:focus-visible ~ .clamp-more { outline: 2px solid var(--ice); }

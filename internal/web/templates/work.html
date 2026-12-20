@@ -80,7 +80,7 @@
     <h2>Running <span class="count">{{len .Running}}</span></h2>
     {{range .Running}}
     <div class="row">
-      <div class="main"><div class="title">{{.Name}}</div><div class="repo">{{.Repo}}{{with index $.PRs .ID}} · {{template "pr-link" .}}{{end}}</div>
+      <div class="main"><div class="title">{{if .Title}}{{scrub .Title}}{{else}}{{.Name}}{{end}} <span class="task-id">#{{.ID}}</span></div><div class="repo">{{if .Title}}{{.Name}} · {{end}}{{.Repo}}{{with index $.PRs .ID}} · {{template "pr-link" .}}{{end}}</div>
         <div class="meta">{{if .Attempt}}attempt {{.Attempt}} of {{.Budget}}{{else}}no attempt charged yet of {{.Budget}}{{end}} · round {{.Round}} · {{.Elapsed}} elapsed</div>
         {{with index $.PRs .ID}}{{with .CISummary}}<div class="meta">{{scrub .}}</div>{{end}}{{end}}
       </div>
@@ -124,9 +124,17 @@
 
 {{define "task-label"}}
 <div class="main">
-  <a class="title" href="/tasks/{{.ID}}">{{.Name}}</a>
-  <div class="repo">{{.Repo}}{{if .Step}} · {{.Step}} round {{.Round}}{{end}}</div>
-  {{if .Error}}<div>{{scrub .Error}}</div>{{else if and .Summary (ne .Status "ci_failed") (ne .Status "your_review")}}<div>{{scrub .Summary}}</div>{{end}}
+  <a class="title" href="/tasks/{{.ID}}">{{if .Title}}{{scrub .Title}}{{else}}{{.Name}}{{end}}</a> <span class="task-id">#{{.ID}}</span>
+  <div class="repo">{{if .Title}}{{.Name}} · {{end}}{{.Repo}}{{if .Step}} · {{.Step}} round {{.Round}}{{end}}</div>
+  {{if .Error}}{{template "clamped" (clampArg .ID .Error)}}{{else if and .Summary (ne .Status "ci_failed") (ne .Status "your_review")}}{{template "clamped" (clampArg .ID .Summary)}}{{end}}
+</div>
+{{end}}
+
+{{define "clamped"}}
+<div class="clampbox">
+  <input type="checkbox" class="clamp-toggle" id="more-{{.ID}}" aria-label="Show the full text">
+  <div class="clamp">{{scrub .Text}}</div>
+  <label class="clamp-more" for="more-{{.ID}}"><span class="more">Show more</span><span class="less">Show less</span></label>
 </div>
 {{end}}
 
