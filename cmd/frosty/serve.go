@@ -210,6 +210,8 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if client != nil {
 		labeler := &ci.Labeler{Store: st, GitHub: client, Log: log}
 		workers.Go(func() { labeler.Loop(workerCtx, time.Minute) })
+		reconciler := &ci.Reconciler{Store: st, GitHub: client, Log: log}
+		workers.Go(func() { reconciler.Loop(workerCtx, ci.ReconcileInterval) })
 	}
 	workers.Go(func() { collector.Loop(workerCtx, time.Minute) })
 	workers.Go(func() { pruneDeliveries(workerCtx, st, log) })

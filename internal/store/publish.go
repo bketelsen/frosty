@@ -111,6 +111,15 @@ func (s *Store) OpenPRs(ctx context.Context) ([]PR, error) {
 	return collect(ctx, s, scanPR, "SELECT "+prCols+" FROM pull_requests WHERE state='open' ORDER BY task_id")
 }
 
+// OwnerWaitPRs lists open PRs whose task waits on the owner or on a fix: Your
+// review, approved, or CI failed. The CI watcher polls only tasks in ci or
+// merging, so for these a missed pull_request webhook would otherwise leave
+// a merge, close or outside push unrecorded.
+func (s *Store) OwnerWaitPRs(ctx context.Context) ([]PR, error) {
+	return collect(ctx, s, scanPR, "SELECT "+prCols+` FROM pull_requests WHERE state='open'
+ AND task_id IN (SELECT id FROM tasks WHERE status IN ('your_review','approved','ci_failed')) ORDER BY task_id`)
+}
+
 type PendingPR struct {
 	TaskID        int64
 	Repo, HeadSHA string
