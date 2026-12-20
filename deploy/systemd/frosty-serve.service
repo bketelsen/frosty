@@ -1,0 +1,47 @@
+# frosty serve: dashboard, /mcp, worker and every secret except the webhook
+# secrets, which only frosty-webhook holds. Runs on the Stageflow VM.
+[Unit]
+Description=Frosty (dashboard, MCP and worker)
+Wants=network-online.target
+After=network-online.target stageflow.service
+
+[Service]
+User=frosty
+Group=frosty
+Environment=HOME=/var/lib/frosty
+ExecStart=/usr/local/bin/frosty serve -config /etc/frosty/frosty.toml
+Restart=on-failure
+RestartSec=5s
+
+StateDirectory=frosty
+StateDirectoryMode=0700
+# The webhook socket lives here; frosty-hooks reaches it through the frosty group.
+RuntimeDirectory=frosty
+RuntimeDirectoryMode=0750
+
+# Secrets, by the names used in frosty.toml. Add one line per App and file.
+LoadCredential=frosty-auth-key:/etc/frosty/credentials/frosty-auth-key
+LoadCredential=stageflow-token:/etc/frosty/credentials/stageflow-token
+LoadCredential=frostyard-private-key:/etc/frosty/credentials/frostyard-private-key
+LoadCredential=frostyard-client-secret:/etc/frosty/credentials/frostyard-client-secret
+LoadCredential=personal-private-key:/etc/frosty/credentials/personal-private-key
+LoadCredential=personal-client-secret:/etc/frosty/credentials/personal-client-secret
+
+# Hardening, limited to mount-namespace options. The worker prepares
+# checkouts through `sudo -u <stage account> frosty stagehelper`, which needs
+# setuid, so NoNewPrivileges must stay off. For a service with User= set,
+# systemd implies NoNewPrivileges from any seccomp-based option, among them
+# PrivateDevices, ProtectKernelTunables, ProtectKernelModules, ProtectClock,
+# LockPersonality, MemoryDenyWriteExecute, RestrictSUIDSGID,
+# RestrictNamespaces, RestrictAddressFamilies and SystemCallFilter. Do not add
+# them here. The stage helper inherits this mount namespace, so the Host's
+# project root must be writable here.
+ProtectSystem=strict
+ReadWritePaths=/var/lib/frosty /srv/stageflow/projects
+ProtectHome=yes
+PrivateTmp=yes
+ProtectControlGroups=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

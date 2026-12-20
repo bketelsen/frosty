@@ -1,0 +1,14 @@
+[Unit]
+Description=Snapshot Frosty's database
+
+[Service]
+Type=oneshot
+User=frosty
+Group=frosty
+# Keep 14 daily snapshots. The snapshot holds GitHub refresh tokens: keep the
+# directory owner-only and encrypt it if it leaves the machine.
+ExecStart=/bin/sh -c 'install -d -m 0700 /var/lib/frosty/backups && /usr/local/bin/frosty backup -config /etc/frosty/frosty.toml -out /var/lib/frosty/backups/frosty-$(date +%%Y%%m%%d-%%H%%M%%S).db && ls -1t /var/lib/frosty/backups/frosty-*.db | tail -n +15 | xargs -r rm --'
+ProtectSystem=strict
+ReadWritePaths=/var/lib/frosty
+PrivateTmp=yes
+UMask=0077

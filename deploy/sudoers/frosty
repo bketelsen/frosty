@@ -1,0 +1,7 @@
+# /etc/sudoers.d/frosty (mode 0440). Lets frosty serve prepare checkouts in
+# the Stageflow Host's project root as the Host's account, and nothing else.
+# Replace `stageflow` with your stage account. The binary must be owned by
+# root and not writable by the frosty user. `frosty stagehelper` refuses any
+# path outside <root>/.frosty/.
+Defaults:frosty !requiretty
+frosty ALL=(stageflow) NOPASSWD: /usr/local/bin/frosty stagehelper *
