@@ -103,6 +103,26 @@ type Watcher struct {
 	wake        chan struct{}
 	pending     []int64
 	apiFailures sync.Map // task ID to first consecutive API failure time
+	// mergeSlots holds one single-slot channel per lowercase repository,
+	// so that Frosty's own merges in a repository run one at a time.
+	mergeSlots map[string]chan struct{}
+}
+
+// mergeSlot returns the repository's merge slot. Send to take it, receive
+// to give it back.
+func (w *Watcher) mergeSlot(repo string) chan struct{} {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	repo = strings.ToLower(repo)
+	slot, ok := w.mergeSlots[repo]
+	if !ok {
+		if w.mergeSlots == nil {
+			w.mergeSlots = make(map[string]chan struct{})
+		}
+		slot = make(chan struct{}, 1)
+		w.mergeSlots[repo] = slot
+	}
+	return slot
 }
 
 // Check runs one poll. The original creation time survives restarts and is

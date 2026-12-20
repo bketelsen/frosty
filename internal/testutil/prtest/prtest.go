@@ -59,6 +59,12 @@ type Fixture struct {
 	// status every label request returns instead of succeeding.
 	Labels      []string
 	LabelStatus int
+	// HeadComparison is what comparing the main branch with the PR head
+	// reports: "ahead" (the default), "identical", "behind" or "diverged";
+	// "missing" answers 404 and "error" 500. HeadComparisons counts the
+	// requests.
+	HeadComparison  string
+	HeadComparisons int
 }
 
 func New(t *testing.T, owner string, linked bool) *Fixture {
@@ -109,7 +115,7 @@ func build(t *testing.T, owner string, linked bool, status string, external bool
 	must(err)
 	t.Cleanup(func() { st.Close() })
 	repo := owner + "/sled"
-	f := &Fixture{BaseComparison: "ahead", Base: Moved, BaseRef: "main", Patch: "-old\n+<script>diff()</script>", Store: st, Head: Head, Method: "SQUASH", Number: 42, Branch: "frosty/test"}
+	f := &Fixture{BaseComparison: "ahead", HeadComparison: "ahead", Base: Moved, BaseRef: "main", Patch: "-old\n+<script>diff()</script>", Store: st, Head: Head, Method: "SQUASH", Number: 42, Branch: "frosty/test"}
 	f.PR = store.PR{CreatedAt: time.Now().Add(-time.Hour), Repo: repo, Number: 42, URL: "https://github.com/" + repo + "/pull/42", Branch: "frosty/test", BaseBranch: "main", Draft: true, State: "open", HeadSHA: Head, CIState: "passed"}
 	if external {
 		f.Number, f.Branch = ExternalNumber, "dependabot/go_modules/x"
@@ -308,6 +314,16 @@ func build(t *testing.T, owner string, linked bool, status string, external bool
 				return
 			}
 			fmt.Fprintf(w, `{"status":%q}`, f.BaseComparison)
+		case root + "/compare/main..." + f.Head:
+			f.HeadComparisons++
+			switch f.HeadComparison {
+			case "missing":
+				http.NotFound(w, r)
+			case "error":
+				http.Error(w, `{"message":"unavailable"}`, http.StatusInternalServerError)
+			default:
+				fmt.Fprintf(w, `{"status":%q}`, f.HeadComparison)
+			}
 		case root + "/compare/" + f.Base + "..." + f.Head:
 			fmt.Fprintf(w, `{"status":"diverged","merge_base_commit":{"sha":%q}}`, MergeBase)
 		case root + "/compare/" + MergeBase + "..." + f.Head:
