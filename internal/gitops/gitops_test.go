@@ -407,3 +407,47 @@ exec "$REAL_GIT" "$@"
 		t.Errorf("git command environment %q, %v", got, err)
 	}
 }
+
+func TestStageHelperDisablesLFSAndHooks(t *testing.T) {
+	m, _, sha := fixture(t)
+	ctx := t.Context()
+	if err := m.Fetch(ctx, repo, sha); err != nil {
+		t.Fatal(err)
+	}
+	b, err := m.Bundle(ctx, repo, sha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	t.Setenv("REAL_GIT", real)
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	t.Setenv("GIT_LFS_SKIP_SMUDGE", "0")
+	t.Setenv("GIT_LOG", filepath.Join(bin, "log"))
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(`#!/bin/sh
+case "$PWD" in */.frosty/*) echo "$GIT_LFS_SKIP_SMUDGE $*" >> "$GIT_LOG";; esac
+exec "$REAL_GIT" "$@"
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	h := NewLocalHelper(t.TempDir())
+	if err := h.Create(ctx, ".frosty/a", sha, b); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.CloneLocal(ctx, ".frosty/b", ".frosty/a", sha); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(os.Getenv("GIT_LOG"))
+	if err != nil || !strings.Contains(string(data), " checkout ") {
+		t.Fatal(string(data), err)
+	}
+	for line := range strings.Lines(string(data)) {
+		if !strings.HasPrefix(line, "1 -c filter.lfs.smudge= -c filter.lfs.process= -c filter.lfs.required=false -c core.hooksPath=/dev/null ") {
+			t.Errorf("unsafe git: %s", line)
+		}
+	}
+}

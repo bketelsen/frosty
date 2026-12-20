@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/bketelsen/frosty/internal/delivery/proof"
 	"github.com/bketelsen/frosty/internal/ghread"
@@ -41,20 +42,111 @@ func RequestPRReview(ctx context.Context, st *store.Store, gh ghread.Reader, rep
 }
 
 func (r *Runner) RunPRReview(ctx context.Context, id int64) error {
+	changes, unsubscribe := r.Store.Changes()
+	defer unsubscribe()
 	v, err := r.Store.PRReview(ctx, id)
-	if err != nil || v.Status != "running" {
+	if err != nil {
 		return err
 	}
-	err = r.reviewPR(ctx, &v)
+	if v.Status == "cancelling" {
+		return r.finishStoppedReview(ctx, v)
+	}
+	if v.Status != "running" {
+		return nil
+	}
+
+	// Interrupt fetch, capacity backoff and long polls on a durable Stop.
+	// Shutdown alone leaves the review resumable.
+	work, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-work.Done():
+				return
+			case <-changes:
+				current, e := r.Store.PRReview(work, id)
+				if e == nil && current.Status != "running" {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	err = r.reviewPR(work, &v)
+	cancel()
+	<-done
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
+	current, readErr := r.Store.PRReview(ctx, id)
+	if readErr != nil {
+		return readErr
+	}
+	if current.Status == "cancelling" {
+		// A Stop can win the race to persist a start_run reply.
+		if v.RunID != "" {
+			current.RunID = v.RunID
+		}
+		return r.finishStoppedReview(ctx, current)
+	}
 	if err != nil {
-		v.Summary = "Could not verify the advisory review."
-		v.Verdict, v.Findings = "", ""
-		return r.Store.FinishPRReview(ctx, v, "error")
+		return r.finishStoppedReview(ctx, v)
 	}
 	return r.Store.FinishPRReview(ctx, v, "done")
+}
+
+func (r *Runner) cancelReviewRun(ctx context.Context, id, reason string) error {
+	run, err := r.SF.GetRun(ctx, id)
+	if err == nil && (run.Status == "succeeded" || run.Status == "failed" || run.Status == "cancelled") {
+		return nil
+	}
+	err = r.SF.CancelRun(ctx, id, reason)
+	var rejected *stageflow.Rejection
+	if errors.As(err, &rejected) && (rejected.Status == 404 || rejected.Status == 409) {
+		return nil
+	}
+	return err
+}
+
+func reviewStep(v store.PRReview) store.Step {
+	return store.Step{
+		Name: "pr_review", RunID: v.RunID, StartedAt: v.StartedAt,
+		StageflowTaskID: fmt.Sprintf("frosty-%d-pr_review-1", v.ID),
+		Checkout:        fmt.Sprintf(".frosty/%d/pr_review-1", v.ID),
+	}
+}
+
+// Neither a Stop nor a verification error can release capacity while
+// the Host still owns the run. Unconfirmed cancellation is retried by
+// the scheduler, including after a restart.
+func (r *Runner) finishStoppedReview(ctx context.Context, v store.PRReview) error {
+	status, reason := "error", "advisory review failed"
+	if v.Status == "cancelling" {
+		status, reason = "cancelled", "advisory review stopped"
+	} else {
+		v.Summary = "Could not verify the advisory review."
+		v.Verdict, v.Findings = "", ""
+	}
+	if v.RunID == "" && v.MergeBase != "" {
+		// As for delivery steps, allow an in-flight start to appear after
+		// the request was cancelled or the service restarted.
+		id, found, err := r.findRun(ctx, reviewStep(v))
+		if err != nil {
+			return err
+		}
+		if !found && status == "cancelled" && time.Since(v.StopRequestedAt) < 2*time.Minute {
+			return errors.New("waiting for advisory review dispatch to settle")
+		}
+		v.RunID = id
+	}
+	if v.RunID != "" {
+		if err := r.cancelReviewRun(ctx, v.RunID, reason); err != nil {
+			return err
+		}
+	}
+	return r.Store.FinishPRReview(ctx, v, status)
 }
 
 func (r *Runner) reviewPR(ctx context.Context, v *store.PRReview) error {
@@ -62,8 +154,7 @@ func (r *Runner) reviewPR(ctx context.Context, v *store.PRReview) error {
 	if err != nil {
 		return err
 	}
-	step := store.Step{Name: "pr_review", RunID: v.RunID, StartedAt: v.StartedAt,
-		StageflowTaskID: fmt.Sprintf("frosty-%d-pr_review-1", v.ID), Checkout: fmt.Sprintf(".frosty/%d/pr_review-1", v.ID)}
+	step := reviewStep(*v)
 	resume := v.MergeBase != ""
 	if !resume {
 		v.MergeBase, err = r.Mirrors.FetchPull(ctx, v.Repo, v.Number, v.BaseSHA, v.HeadSHA)
@@ -89,7 +180,7 @@ func (r *Runner) reviewPR(ctx context.Context, v *store.PRReview) error {
 		},
 	}
 	if step.RunID == "" {
-		if err = r.start(ctx, nil, &step, Plan{Repo: v.Repo}, req, "", resume); err != nil {
+		if err = r.start(ctx, nil, &step, Plan{Repo: v.Repo, BaseSHA: v.BaseSHA}, req, "", resume); err != nil {
 			return err
 		}
 		v.RunID = step.RunID

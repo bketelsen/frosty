@@ -48,6 +48,9 @@ func (s *Scheduler) Loop(ctx context.Context) {
 	defer ticker.Stop()
 	var workers sync.WaitGroup
 	defer workers.Wait()
+	if s.Runner != nil && s.Runner.SF != nil {
+		workers.Go(func() { s.watchQuestions(ctx) })
+	}
 	if s.Updater != nil {
 		s.released = make(chan struct{}, 1)
 		workers.Go(func() { s.watchUpdates(ctx) })
@@ -177,7 +180,7 @@ func (s *Scheduler) schedule(ctx context.Context, launch func(int64, bool)) erro
 		if err != nil {
 			return err
 		}
-		if needsCancellation(t) {
+		if needsCancellation(t) && !(t.Status == "error" && step.Status == "cancelled") {
 			launch(t.ID, true)
 		}
 	}

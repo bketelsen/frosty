@@ -13,7 +13,11 @@ import (
 func (s *Server) WithReader(reader ghread.Reader) { s.reader = reader }
 
 func rerunSummary(r store.Rerun) string {
-	return fmt.Sprintf("Rerun failed jobs for %s run %d, attempt %d at %.7s", r.Repo, r.RunID, r.Attempt, r.HeadSHA)
+	summary := fmt.Sprintf("Rerun failed jobs for %s run %d, attempt %d at %.7s", r.Repo, r.RunID, r.Attempt, r.HeadSHA)
+	if r.Workflow != "" || r.Event != "" {
+		summary += fmt.Sprintf(" · %s (%s)", r.Workflow, r.Event)
+	}
+	return summary
 }
 
 func (s *Server) requestRerun(w http.ResponseWriter, r *http.Request) {

@@ -194,3 +194,13 @@ func TestReplayReviewUsesApprovedChecks(t *testing.T) {
 		t.Fatal("replay changed the independent review")
 	}
 }
+
+func TestPRReviewStageTimeout(t *testing.T) {
+	body, err := PRReview("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := body["stages"].([]any)[0].(map[string]any)["timeout_ms"]; got != 1800000 {
+		t.Fatal(got)
+	}
+}

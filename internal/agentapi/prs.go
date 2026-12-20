@@ -113,3 +113,10 @@ func (a *API) RequestPRReview(ctx context.Context, repo string, n int, focus str
 func (a *API) GetPRReview(ctx context.Context, id int64) (store.PRReview, error) {
 	return a.st.PRReview(ctx, id)
 }
+
+func (a *API) CancelPRReview(ctx context.Context, id int64) error {
+	if err := a.st.CancelPRReview(ctx, id); err != nil {
+		return errors.New("review is not queued or running")
+	}
+	return nil
+}

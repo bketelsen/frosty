@@ -58,6 +58,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /questions/{id}", s.question)
 	mux.HandleFunc("GET /prs", s.prs)
 	mux.HandleFunc("GET /pr-reviews/{id}", s.advisoryReview)
+	mux.Handle("/pr-reviews/{id}/stop", protect(http.HandlerFunc(s.stopReview)))
 	mux.HandleFunc("GET /prs/{owner}/{repo}/{n}", s.pr)
 	mux.HandleFunc("GET /live/prs/{owner}/{repo}/{n}", s.livePR)
 	if s.keys != nil {

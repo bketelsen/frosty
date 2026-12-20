@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"strings"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/bketelsen/frosty/internal/delivery"
 	"github.com/bketelsen/frosty/internal/digest"
+	"github.com/bketelsen/frosty/internal/humanapi"
 	"github.com/bketelsen/frosty/internal/stageflow"
 	"github.com/bketelsen/frosty/internal/stageflow/fakehost"
 	"github.com/bketelsen/frosty/internal/store"
@@ -15,6 +17,12 @@ import (
 )
 
 func questionDashboard(t *testing.T, kind string) (dashboard, *fakehost.Host) {
+	t.Helper()
+	d, h, _ := questionWithClient(t, kind)
+	return d, h
+}
+
+func questionWithClient(t *testing.T, kind string) (dashboard, *fakehost.Host, *stageflow.Client) {
 	t.Helper()
 	ctx := t.Context()
 	f := prtest.NewWithStatus(t, "frostyard", false, "running")
@@ -37,7 +45,7 @@ func questionDashboard(t *testing.T, kind string) (dashboard, *fakehost.Host) {
 	if err = f.RecordQuestion(ctx, q); err != nil {
 		t.Fatal(err)
 	}
-	return humanDashboardWithScheduler(t, f, &delivery.Scheduler{Runner: &delivery.Runner{SF: sf, Store: f.Store}, Store: f.Store}), host
+	return humanDashboardWithScheduler(t, f, &delivery.Scheduler{Runner: &delivery.Runner{SF: sf, Store: f.Store}, Store: f.Store}), host, sf
 }
 
 func answerBegin(answer any) map[string]any {
@@ -160,5 +168,45 @@ func TestWithdrawalInvalidatesAnswerChallenge(t *testing.T) {
 	want, _ := digest.Of(map[string]string{"kind": "confirm", "decision": "accept", "promptId": "p1"})
 	if err != nil || len(rows) == 0 || rows[len(rows)-1].Binding != want {
 		t.Fatal("stale action lost its binding")
+	}
+}
+
+func TestAnswerLostReplyReconciles(t *testing.T) {
+	d, h := questionDashboard(t, "confirm")
+	key := d.register(t)
+	p := decodePrompt(t, d.post("/passkey/begin", answerBegin(answerConfirm())))
+	h.LoseNextAnswerReply()
+	d.post("/passkey/finish", map[string]any{"challenge_id": p.ID, "assertion": key.Response(t, p.Options, false)})
+	q, _ := d.st.Question(t.Context(), 1)
+	task, _ := d.st.Task(t.Context(), 1)
+	if len(h.Answers()) != 1 || q.Status != "answered" || task.Status != "running" {
+		t.Fatal(len(h.Answers()), q.Status, task.Status)
+	}
+}
+
+func TestAnswerAfterDisconnect(t *testing.T) {
+	d, h, sf := questionWithClient(t, "confirm")
+	api := humanapi.New(d.st, &delivery.Scheduler{Runner: &delivery.Runner{SF: sf}})
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel() // The passkey is verified, but the browser has already gone away.
+	err := api.AnswerQuestion(ctx, 1, stageflow.Answer{PromptID: "p1", Kind: "confirm", Decision: "accept"}, humanapi.Approver{CredentialID: "key"})
+	q, _ := d.st.Question(t.Context(), 1)
+	if err != nil || len(h.Answers()) != 1 || q.Status != "answered" {
+		t.Fatal(err, len(h.Answers()), q.Status)
+	}
+}
+
+func TestAnswerAlreadyHandledInInbox(t *testing.T) {
+	d, h, sf := questionWithClient(t, "confirm")
+	key := d.register(t)
+	p := decodePrompt(t, d.post("/passkey/begin", answerBegin(answerConfirm())))
+	if err := sf.AnswerGate(t.Context(), "run-1", "implement", stageflow.Answer{PromptID: "p1", Kind: "confirm", Decision: "reject"}); err != nil {
+		t.Fatal(err)
+	}
+	d.post("/passkey/finish", map[string]any{"challenge_id": p.ID, "assertion": key.Response(t, p.Options, false)})
+	q, _ := d.st.Question(t.Context(), 1)
+	task, _ := d.st.Task(t.Context(), 1)
+	if len(h.Answers()) != 1 || q.Status != "answered" || task.Status != "running" {
+		t.Fatal(len(h.Answers()), q.Status, task.Status)
 	}
 }

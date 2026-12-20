@@ -1,10 +1,16 @@
 package web
 
 import (
+	"context"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/bketelsen/frosty/internal/delivery"
+	"github.com/bketelsen/frosty/internal/stageflow"
+	"github.com/bketelsen/frosty/internal/stageflow/fakehost"
 	"github.com/bketelsen/frosty/internal/store"
+	"github.com/bketelsen/frosty/internal/testutil/prtest"
 )
 
 func TestAdvisoryReviewPages(t *testing.T) {
@@ -31,5 +37,74 @@ func TestAdvisoryReviewPages(t *testing.T) {
 		if !strings.Contains(page, v) {
 			t.Fatal("missing", v)
 		}
+	}
+}
+
+func TestStopAdvisoryReview(t *testing.T) {
+	for _, status := range []string{"queued", "running"} {
+		t.Run(status, func(t *testing.T) {
+			ctx := t.Context()
+			f := prtest.New(t, "frostyard", false)
+			root := t.TempDir()
+			url, host := fakehost.New(t, root, func(ctx context.Context, _ fakehost.Step) stageflow.Envelope {
+				<-ctx.Done()
+				return stageflow.Envelope{}
+			})
+			sf := stageflow.New(url, "", nil, nil)
+			defer sf.Close()
+			s := &delivery.Scheduler{Store: f.Store, Runner: &delivery.Runner{SF: sf, Store: f.Store}}
+			d := humanDashboardWithScheduler(t, f, s)
+			id, err := f.QueuePRReview(ctx, store.PRReview{Repo: "a/b", Number: 42})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if status == "running" {
+				r, ok, err := f.NextPRReview(ctx, 1, 1, nil)
+				if err != nil || !ok {
+					t.Fatal(err)
+				}
+				result, err := sf.StartRun(ctx, stageflow.StartRequest{ProjectRoot: root, Checkout: ".", Task: stageflow.Task{ID: "test"}, Pipeline: map[string]any{"id": "test", "stages": []any{map[string]string{"id": "review"}}}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				r.RunID, r.MergeBase = result.RunID, "base"
+				if err = f.SavePRReviewRun(ctx, r); err != nil {
+					t.Fatal(err)
+				}
+				work, cancel := context.WithCancel(ctx)
+				done := make(chan struct{})
+				go func() { defer close(done); s.Loop(work) }()
+				defer func() { cancel(); <-done }()
+				for until := time.Now().Add(3 * time.Second); host.WaitCount() == 0; time.Sleep(time.Millisecond) {
+					if time.Now().After(until) {
+						t.Fatal("not polling")
+					}
+				}
+			}
+			for _, path := range []string{"/prs", "/pr-reviews/1"} {
+				page := get(d, path).Body.String()
+				if !strings.Contains(page, "/pr-reviews/1/stop") || !strings.Contains(page, ">Stop</button>") {
+					t.Error("missing Stop on", path)
+				}
+			}
+			if w := d.post("/pr-reviews/1/stop", nil); w.Code != 204 {
+				t.Fatal(w.Code)
+			}
+			for until := time.Now().Add(3 * time.Second); ; time.Sleep(time.Millisecond) {
+				r, err := f.PRReview(ctx, id)
+				if err == nil && r.Status == "cancelled" {
+					break
+				}
+				if time.Now().After(until) {
+					t.Fatal(r.Status, err)
+				}
+			}
+			if status == "running" && host.CancelReason("run-1") == "" {
+				t.Fatal("left Host running")
+			}
+			if w := d.post("/pr-reviews/1/stop", nil); w.Code < 400 {
+				t.Fatal("stopped finished review")
+			}
+		})
 	}
 }

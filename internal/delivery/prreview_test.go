@@ -110,3 +110,76 @@ func TestPRReviewCountsAgainstLimits(t *testing.T) {
 		t.Fatal("review exceeded repo limit", err)
 	}
 }
+
+func TestPRReviewErrorCancelsHost(t *testing.T) {
+	ctx := t.Context()
+	f := newFixture(t, 4, blocked)
+	git(t, f.remote, "update-ref", "refs/pull/1/head", f.base)
+	f.host.GateNext(map[string]any{"id": "p", "kind": "confirm"})
+	id, err := f.Store.QueuePRReview(ctx, store.PRReview{Repo: "owner/repo", Number: 1, BaseSHA: f.base, HeadSHA: f.base})
+	requireOK(t, err)
+	_, ok, err := f.Store.NextPRReview(ctx, 1, 1, nil)
+	if err != nil || !ok {
+		t.Fatal(err)
+	}
+	requireOK(t, f.RunPRReview(ctx, id))
+	r, err := f.Store.PRReview(ctx, id)
+	if err != nil || r.Status != "error" || f.host.CancelReason("run-1") == "" {
+		t.Fatal(r.Status, err, f.host.CancelReason("run-1"))
+	}
+}
+
+func TestPRReviewLimitedFetchAndBundle(t *testing.T) {
+	f := newFixture(t, 4, successful)
+	ctx := t.Context()
+	commit := func(msg string) string {
+		git(t, f.remote, "-c", "user.name=Test", "-c", "user.email=test@localhost", "commit", "-qm", msg, "--allow-empty")
+		return git(t, f.remote, "rev-parse", "HEAD")
+	}
+	head := commit("fork")
+	git(t, f.remote, "update-ref", "refs/pull/1/head", head)
+	git(t, f.remote, "reset", "--hard", f.base)
+	base := commit("base")
+	unrelated := commit("unrelated")
+	_, err := f.Mirrors.FetchPull(ctx, "owner/repo", 1, base, head)
+	requireOK(t, err)
+	dir, _ := f.Mirrors.Path("owner/repo")
+	if branches := git(t, dir, "for-each-ref", "refs/heads"); branches != "" {
+		t.Error("mirrored branches", branches)
+	}
+	// Even when the shared mirror contains other objects, the stage only gets the two requested histories.
+	requireOK(t, f.Mirrors.Fetch(ctx, "owner/repo"))
+	id, err := f.Store.QueuePRReview(ctx, store.PRReview{Repo: "owner/repo", Number: 1, BaseSHA: base, HeadSHA: head})
+	requireOK(t, err)
+	_, ok, err := f.Store.NextPRReview(ctx, 1, 1, nil)
+	if err != nil || !ok {
+		t.Fatal(err)
+	}
+	requireOK(t, f.RunPRReview(ctx, id))
+	checkout := filepath.Join(f.ProjectRoot, f.host.Starts()[0].Checkout)
+	objects := git(t, checkout, "cat-file", "--batch-all-objects", "--batch-check=%(objectname)")
+	if !strings.Contains(objects, head) || !strings.Contains(objects, base) || strings.Contains(objects, unrelated) {
+		t.Error("wrong checkout objects", objects)
+	}
+}
+
+func TestPRReviewErrorRecoversUnrecordedRun(t *testing.T) {
+	ctx := t.Context()
+	f := newFixture(t, 4, blocked)
+	id, err := f.Store.QueuePRReview(ctx, store.PRReview{Repo: "owner/repo", Number: 1, BaseSHA: f.base, HeadSHA: f.base, Reviewer: "invalid model"})
+	requireOK(t, err)
+	v, ok, err := f.Store.NextPRReview(ctx, 1, 1, nil)
+	if err != nil || !ok {
+		t.Fatal(err)
+	}
+	v.MergeBase = f.base
+	requireOK(t, f.Store.SavePRReviewRun(ctx, v))
+	// After a lost start reply, the saved input may fail validation on restart.
+	_, err = f.SF.StartRun(ctx, stageflow.StartRequest{ProjectRoot: f.ProjectRoot, Checkout: ".", Task: stageflow.Task{ID: "frosty-1-pr_review-1"}, Pipeline: map[string]any{"id": "frosty-pr-review", "stages": []any{map[string]string{"id": "review"}}}})
+	requireOK(t, err)
+	requireOK(t, f.RunPRReview(ctx, id))
+	got, err := f.Store.PRReview(ctx, id)
+	if err != nil || got.Status != "error" || f.host.CancelReason("run-1") == "" {
+		t.Fatal(got.Status, err)
+	}
+}

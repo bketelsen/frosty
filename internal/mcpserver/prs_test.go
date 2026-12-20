@@ -155,3 +155,17 @@ func TestWithdrawReportsUpdateInProgress(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestCancelPRReview(t *testing.T) {
+	f := prtest.New(t, "frostyard", false)
+	cs := connectTo(t, New(agentapi.New(f.Store, requestReader{}, nil, "test", nil), "test", nil))
+	id, err := f.QueuePRReview(t.Context(), store.PRReview{Repo: f.PR.Repo, Number: 99})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call(t, cs, "cancel_pr_review", map[string]any{"id": id}, false)
+	r, err := f.PRReview(t.Context(), id)
+	if err != nil || r.Status != "cancelled" || f.Operations() != "" {
+		t.Fatal(r.Status, err)
+	}
+}

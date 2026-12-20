@@ -90,6 +90,20 @@ func (c *Client) installationForRepo(ctx context.Context, repo string) (installa
 		return cached, nil
 	}
 
+	return c.fetchInstallation(ctx, repo)
+}
+
+// FreshInstallationForRepo bypasses the discovery cache for an authorization check.
+func (c *Client) FreshInstallationForRepo(ctx context.Context, repo string) (*App, int64, error) {
+	repo, err := normalizeRepo(repo)
+	if err != nil {
+		return nil, 0, err
+	}
+	inst, err := c.fetchInstallation(ctx, repo)
+	return inst.app, inst.id, err
+}
+
+func (c *Client) fetchInstallation(ctx context.Context, repo string) (installation, error) {
 	var firstFailure error
 	for _, app := range c.apps {
 		inst, appErr := c.lookupInstallation(ctx, app, repo)

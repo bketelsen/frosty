@@ -27,6 +27,8 @@ func (h *API) ApproveRerun(ctx context.Context, id int64, binding string, by App
 		}
 		err = delivery.ExecuteRerun(ctx, h.st, h.gh, r)
 		switch {
+		case errors.Is(err, delivery.ErrRerunIneligible):
+			return refusal("no longer eligible")
 		case errors.Is(err, delivery.ErrRunChanged):
 			return refusal("run changed")
 		case errors.Is(err, delivery.ErrRerunUnknown):
@@ -43,7 +45,12 @@ func (h *API) ApproveRerun(ctx context.Context, id int64, binding string, by App
 func (h *API) DismissRerun(ctx context.Context, id int64, by Approver) error {
 	r, err := h.st.Rerun(ctx, id)
 	return h.audit(ctx, "dismiss_rerun", id, r.Binding(), by, func(int64) error {
-		if err != nil || h.st.TransitionRerun(ctx, id, "requested", "refused") != nil {
+		if err == nil && r.Status == "unknown" {
+			err = h.st.DismissUnknownRerun(ctx, id)
+		} else if err == nil {
+			err = h.st.TransitionRerun(ctx, id, "requested", "refused")
+		}
+		if err != nil {
 			return refusal("rerun unavailable")
 		}
 		return nil

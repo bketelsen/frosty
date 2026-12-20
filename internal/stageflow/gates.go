@@ -93,3 +93,41 @@ func (c *Client) AnswerGate(ctx context.Context, run, stage string, answer Answe
 	}
 	return nil
 }
+
+// CheckPrompt is read-only. A failed lookup is not evidence that an
+// operator answered. A terminal run may still project its old gate.
+func (c *Client) CheckPrompt(ctx context.Context, runID, stageID, promptID string) (waiting bool, stopped string, err error) {
+	run, err := c.GetRun(ctx, runID)
+	if err != nil {
+		var rejected *Rejection
+		if errors.As(err, &rejected) && rejected.Status == 404 {
+			return false, "gone", nil
+		}
+		return false, "", err
+	}
+	if run.ID != runID {
+		return false, "", errors.New("unexpected Stageflow run")
+	}
+	switch run.Status {
+	case "succeeded", "failed", "cancelled", "interrupted":
+		return false, run.Status, nil
+	case "running", "waiting", "queued", "created":
+	default:
+		return false, "", errors.New("unknown Stageflow run status")
+	}
+	for _, stage := range run.Stages {
+		if stage.Status == "interrupted" {
+			return false, "interrupted", nil
+		}
+	}
+	gates, err := c.ListWaiting(ctx, runID)
+	if err != nil {
+		return false, "", err
+	}
+	for _, g := range gates {
+		if g.StageID == stageID && g.Prompt.ID == promptID {
+			return true, "", nil
+		}
+	}
+	return false, "", nil
+}

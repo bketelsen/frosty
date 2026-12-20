@@ -1,7 +1,10 @@
 package delivery
 
 import (
+	"context"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/bketelsen/frosty/internal/stageflow"
 )
@@ -71,5 +74,163 @@ func TestQuestionResumesPRCorrection(t *testing.T) {
 	got := f.refresh(t, "ci")
 	if got.AttemptsUsed != 2 || len(f.host.Starts()) != 4 {
 		t.Fatal("correction was restarted")
+	}
+}
+
+func TestSchedulerReconcilesQuestions(t *testing.T) {
+	for _, state := range []string{"answered elsewhere", "cancelled", "gone", "interrupted"} {
+		t.Run(state, func(t *testing.T) {
+			ctx := t.Context()
+			f := newFixture(t, 4, blocked)
+			f.host.GateNext(map[string]any{"id": "p", "kind": "confirm"})
+			f.run(t, "question")
+			switch state {
+			case "answered elsewhere", "interrupted":
+				requireOK(t, f.SF.AnswerGate(ctx, "run-1", "implement", stageflow.Answer{Kind: "confirm", PromptID: "p", Decision: "accept"}))
+				if state == "interrupted" {
+					f.host.Restart()
+				}
+			case "cancelled":
+				requireOK(t, f.SF.CancelRun(ctx, "run-1", "operator"))
+			case "gone":
+				f.host.ForgetRun("run-1")
+			}
+			answers := len(f.host.Answers())
+			f.schedule(t)
+			waitFor(t, func() bool { task, _ := f.Store.Task(ctx, f.task.ID); return task.Status != "question" })
+			task, _ := f.Store.Task(ctx, f.task.ID)
+			if state == "answered elsewhere" {
+				waitFor(t, func() bool { return f.host.WaitCount() >= 2 })
+				if task.Status != "running" || len(f.host.Starts()) != 1 {
+					t.Fatal(task.Status)
+				}
+			} else if task.Status != "error" || !strings.Contains(task.Error, state) {
+				t.Fatal(task.Status, task.Error)
+			}
+			rows, err := f.Store.OpenQuestions(ctx)
+			if err != nil || len(rows) != 0 || len(f.host.Answers()) != answers {
+				t.Fatal(rows, err)
+			}
+		})
+	}
+}
+
+func TestPRNoticeCancelsQuestion(t *testing.T) {
+	for _, action := range []string{"closed", "synchronize"} {
+		t.Run(action, func(t *testing.T) {
+			ctx := t.Context()
+			f := newUpdate(t, 3, successful)
+			requireOK(t, f.Store.SendBack(ctx, f.pr.TaskID, f.pr.HeadSHA, "fix"))
+			f.host.GateNext(map[string]any{"id": "p", "kind": "confirm"})
+			f.refresh(t, "question")
+			requireOK(t, f.Store.ApplyPRNotice(ctx, f.pr.Repo, f.pr.Number, action, strings.Repeat("a", 40), false))
+			f.schedule(t)
+			waitFor(t, func() bool { return f.host.CancelReason("run-3") != "" })
+		})
+	}
+}
+
+func TestAnsweredQuestionStillWaiting(t *testing.T) {
+	f := withQuestion(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	requireOK(t, f.Store.CompleteQuestion(ctx, 1))
+	done := make(chan error, 1)
+	go func() { done <- f.Run(ctx, f.task.ID) }()
+	waitFor(t, func() bool {
+		task, _ := f.Store.Task(ctx, f.task.ID)
+		return f.host.WaitCount() >= 3 || task.Status == "error"
+	})
+	requireOK(t, f.SF.AnswerGate(ctx, "run-1", "implement", stageflow.Answer{Kind: "free_text", PromptID: "prompt-1", Text: "yes"}))
+	requireOK(t, <-done)
+	f.run(t, "reviewed")
+}
+
+func TestQuestionMessageLimit(t *testing.T) {
+	f := newFixture(t, 4, successful)
+	f.host.GateNext(map[string]any{"id": "p", "kind": "free_text", "message": strings.Repeat("界", 10000)})
+	f.run(t, "question")
+	q, err := f.Store.Question(t.Context(), 1)
+	if err != nil || len(q.Message) > 16<<10 || !utf8.ValidString(q.Message) || !strings.HasSuffix(q.Message, "[truncated]") {
+		t.Fatal(len(q.Message), err)
+	}
+}
+
+func TestArtifactQuestionCancelsRun(t *testing.T) {
+	f := newFixture(t, 4, successful)
+	f.host.GateNext(map[string]any{"id": "p", "kind": "artifact_backed"})
+	task := f.run(t, "error")
+	if task.Error != "the stage asked an artifact-backed question, which Frosty cannot show yet" {
+		t.Fatal(task.Error)
+	}
+	if f.host.CancelReason("run-1") == "" {
+		t.Fatal("unsupported gate left live run")
+	}
+}
+
+func TestSchedulerCancelsErrorRun(t *testing.T) {
+	f := withQuestion(t)
+	ctx := t.Context()
+	requireOK(t, f.Store.CompleteQuestion(ctx, 1))
+	task, err := f.Store.Task(ctx, f.task.ID)
+	requireOK(t, err)
+	task.Status, task.Error = "error", "lost worker"
+	requireOK(t, f.Store.UpdateTask(ctx, task))
+	s := Scheduler{Store: f.Store, Runner: f.Runner}
+	requireOK(t, s.schedule(ctx, func(id int64, stop bool) {
+		if stop {
+			requireOK(t, f.cancelOpen(ctx, id))
+		}
+	}))
+	if f.host.CancelReason("run-1") == "" {
+		t.Fatal("error left run active")
+	}
+}
+
+func TestSchedulerRetiresExistingArtifactGate(t *testing.T) {
+	ctx := t.Context()
+	f := withQuestion(t)
+	requireOK(t, f.Store.CompleteQuestion(ctx, 1))
+	q, err := f.Store.Question(ctx, 1)
+	requireOK(t, err)
+	q.PromptID, q.Kind = "legacy", "artifact_backed"
+	requireOK(t, f.Store.RecordQuestion(ctx, q))
+	f.schedule(t)
+	waitFor(t, func() bool {
+		task, _ := f.Store.Task(ctx, q.TaskID)
+		return task.Status != "question" || f.host.WaitCount() > 1
+	})
+	task, _ := f.Store.Task(ctx, q.TaskID)
+	if task.Status != "error" || !strings.Contains(task.Error, "artifact-backed") {
+		t.Fatal(task.Status, task.Error)
+	}
+	waitFor(t, func() bool { return f.host.CancelReason(q.RunID) != "" })
+}
+
+func TestRetryAfterGateCancellation(t *testing.T) {
+	f := newFixture(t, 4, successful)
+	f.host.GateNext(map[string]any{"id": "p", "kind": "artifact_backed"})
+	f.run(t, "error")
+	f.retryTask(t)
+	got := f.run(t, "reviewed")
+	if got.AttemptsUsed != 1 || len(f.host.Starts()) != 3 {
+		t.Fatal(got.AttemptsUsed, len(f.host.Starts()))
+	}
+}
+
+func TestLateCancellationDoesNotOverwriteRetry(t *testing.T) {
+	f := withQuestion(t)
+	ctx := t.Context()
+	requireOK(t, f.Store.CompleteQuestion(ctx, 1))
+	task, err := f.Store.Task(ctx, f.task.ID)
+	requireOK(t, err)
+	task.Status, task.Error = "error", "lost worker"
+	requireOK(t, f.Store.UpdateTask(ctx, task))
+	f.retryTask(t)
+	// The cancellation worker was scheduled before Retry, but began afterwards.
+	requireOK(t, f.cancelOpen(ctx, task.ID))
+	steps, err := f.Store.Steps(ctx, task.ID)
+	if err != nil || steps[0].Status != "retry_pending" || f.host.CancelReason("run-1") != "" {
+		t.Fatal(steps, err)
 	}
 }

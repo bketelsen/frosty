@@ -134,7 +134,10 @@ func (m *Mirrors) fetch(ctx context.Context, repo, pullRef string, shas ...strin
 	if err != nil {
 		return err
 	}
-	args := []string{"fetch", "--no-tags", "--no-write-fetch-head", "--prune", m.remote(repo), "+refs/heads/*:refs/heads/*"}
+	args := []string{"fetch", "--no-tags", "--no-write-fetch-head", "--prune", m.remote(repo)}
+	if pullRef == "" {
+		args = append(args, "+refs/heads/*:refs/heads/*")
+	}
 	for _, sha := range shas {
 		// Keep the approved object reachable even across pruning and force pushes.
 		args = append(args, "+"+sha+":refs/frosty/approved/"+sha)
@@ -165,7 +168,7 @@ func (m *Mirrors) Bundle(ctx context.Context, repo, sha string, additional ...st
 			return nil, errors.New("invalid bundle SHA")
 		}
 	}
-	return bundle(ctx, dir, "", sha, additional...)
+	return bundle(ctx, git, dir, "", sha, additional...)
 }
 
 func git(ctx context.Context, dir string, args ...string) *exec.Cmd {
@@ -189,9 +192,9 @@ func git(ctx context.Context, dir string, args ...string) *exec.Cmd {
 
 // git bundle only advertises named refs. Use HEAD for a checked-out candidate
 // and a private temporary ref for arbitrary commits, including bare mirror SHAs.
-func bundle(ctx context.Context, dir, base, head string, additional ...string) (io.ReadCloser, error) {
+func bundle(ctx context.Context, command func(context.Context, string, ...string) *exec.Cmd, dir, base, head string, additional ...string) (io.ReadCloser, error) {
 	if base != "" && head != "HEAD" {
-		id, err := git(ctx, dir, "rev-parse", "--verify", "HEAD").Output()
+		id, err := command(ctx, dir, "rev-parse", "--verify", "HEAD").Output()
 		if err == nil && strings.TrimSpace(string(id)) == head {
 			head = "HEAD"
 		}
@@ -200,14 +203,14 @@ func bundle(ctx context.Context, dir, base, head string, additional ...string) (
 	pins := make(map[string]string)
 	cleanup := func() {
 		for ref, sha := range pins {
-			git(context.WithoutCancel(ctx), dir, "update-ref", "-d", ref, sha).Run()
+			command(context.WithoutCancel(ctx), dir, "update-ref", "-d", ref, sha).Run()
 		}
 	}
 	for _, sha := range append([]string{head}, additional...) {
 		ref := "HEAD"
 		if sha != "HEAD" {
 			ref = "refs/frosty/bundles/" + rand.Text()
-			if err := runWithStderr(git(ctx, dir, "update-ref", ref, sha)); err != nil {
+			if err := runWithStderr(command(ctx, dir, "update-ref", ref, sha)); err != nil {
 				cleanup()
 				return nil, fmt.Errorf("pin bundle commit: %w", err)
 			}
@@ -218,7 +221,7 @@ func bundle(ctx context.Context, dir, base, head string, additional ...string) (
 	if base != "" {
 		args = append(args, "^"+base)
 	}
-	return stream(git(ctx, dir, args...), cleanup)
+	return stream(command(ctx, dir, args...), cleanup)
 }
 
 // Stream pack data without buffering the repository. A failed child must

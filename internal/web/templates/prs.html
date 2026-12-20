@@ -23,6 +23,7 @@
       <div class="main"><a href="/pr-reviews/{{.ID}}">{{.Repo}}#{{.Number}} · {{scrub .Title}}</a>
         <div class="meta">{{printf "%.7s" .HeadSHA}} · {{scrub .Focus}}</div></div>
       <span class="badge b-ice">{{if .Verdict}}{{.Verdict}}{{else}}{{.Status}}{{end}}</span>
+      {{template "stop-review" .}}
     </div>
     {{else}}<p class="empty">No advisory reviews yet.</p>{{end}}
   </section>
@@ -47,6 +48,7 @@
   {{with .Review}}
   <h1>{{.Repo}}#{{.Number}} · {{scrub .Title}}</h1>
   <p>Private advisory review · {{.Status}} · {{.Verdict}}</p>
+  {{template "stop-review" .}}
   <p>Head <code class="sha">{{.HeadSHA}}</code></p>
   {{with .MergeBase}}<p>Merge base <code class="sha">{{.}}</code></p>{{end}}
   {{with .Focus}}<h2>Requested focus</h2><pre>{{scrub .}}</pre>{{end}}
@@ -55,4 +57,10 @@
   {{if and .Findings (ne .Findings .Summary)}}<h2>Findings</h2><pre>{{scrub .Findings}}</pre>{{end}}
   {{end}}
 </main>
+{{end}}
+
+{{define "stop-review"}}
+  {{if or (eq .Status "queued") (eq .Status "running")}}
+  <button class="btn danger" data-stop-review="/pr-reviews/{{.ID}}/stop">Stop</button>
+  {{end}}
 {{end}}

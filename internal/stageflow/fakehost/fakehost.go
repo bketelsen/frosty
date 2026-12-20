@@ -57,6 +57,7 @@ type Host struct {
 	plainError    string
 	nextCreated   time.Time
 	lose, timeout bool
+	loseAnswer    bool
 	waits, inits  int
 	deleted       []string
 	restarted     chan struct{}
@@ -115,7 +116,7 @@ func New(t testing.TB, root string, script Script) (string, *Host) {
 			return
 		}
 		h.mu.Lock()
-		token, lose := h.bearer, h.lose
+		token, lose := h.bearer, h.lose || h.loseAnswer
 		h.mu.Unlock()
 		if token != "" && r.Header.Get("Authorization") != "Bearer "+token {
 			w.WriteHeader(http.StatusUnauthorized)
@@ -128,7 +129,7 @@ func New(t testing.TB, root string, script Script) (string, *Host) {
 			handler.ServeHTTP(w, r)
 			return
 		}
-		// Let the SDK finish dispatching the start before dropping its HTTP
+		// Let the SDK finish dispatching the mutation before dropping its HTTP
 		// response. Initialization and concurrent requests still get replies.
 		if lose {
 			body, err := io.ReadAll(r.Body)
@@ -138,10 +139,15 @@ func New(t testing.TB, root string, script Script) (string, *Host) {
 			r.Body.Close()
 			r.Body = io.NopCloser(bytes.NewReader(body))
 			var msg struct{ Params struct{ Name string } }
-			if json.Unmarshal(body, &msg) == nil && msg.Params.Name == "start_run" {
+			if json.Unmarshal(body, &msg) == nil {
 				h.mu.Lock()
-				drop := h.lose
-				h.lose = false
+				drop := false
+				switch msg.Params.Name {
+				case "start_run":
+					drop, h.lose = h.lose, false
+				case "answer_gate":
+					drop, h.loseAnswer = h.loseAnswer, false
+				}
 				h.mu.Unlock()
 				if drop {
 					handler.ServeHTTP(httptest.NewRecorder(), r)
@@ -159,6 +165,8 @@ func New(t testing.TB, root string, script Script) (string, *Host) {
 	return srv.URL + "/mcp", h
 }
 
+func (h *Host) LoseNextAnswerReply()       { h.mu.Lock(); defer h.mu.Unlock(); h.loseAnswer = true }
+func (h *Host) ForgetRun(id string)        { h.mu.Lock(); defer h.mu.Unlock(); delete(h.runs, id) }
 func (h *Host) GateNext(p object)          { h.mu.Lock(); defer h.mu.Unlock(); h.nextGate = p }
 func (h *Host) Answers() []object          { h.mu.Lock(); defer h.mu.Unlock(); return slices.Clone(h.answers) }
 func (h *Host) RequireBearer(token string) { h.mu.Lock(); defer h.mu.Unlock(); h.bearer = token }
@@ -301,7 +309,10 @@ func (h *Host) call(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToo
 		}
 		return result(out)
 	case "list_waiting":
-		if args.Detail != "full" || r.gate == nil {
+		if r.gate == nil {
+			return result(object{"waiting": []object{}})
+		}
+		if args.Detail != "full" {
 			return fail("missing gate", 400)
 		}
 		return result(object{"waiting": []object{{"runId": args.RunID, "stageId": r.step.StageID, "pending_prompt": r.gate}}})

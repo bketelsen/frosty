@@ -110,3 +110,16 @@ document.getElementById('request-rerun')?.addEventListener('submit', async event
     document.getElementById('action-notice').textContent = error.message
   }
 })
+
+document.addEventListener('click', async event => {
+  const button = event.target.closest('button[data-stop-review]')
+  if (!button) return
+  button.disabled = true
+  try {
+    await post(button.dataset.stopReview, {})
+    location.reload()
+  } catch (error) {
+    button.textContent = error.message
+    button.disabled = false
+  }
+})

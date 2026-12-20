@@ -21,6 +21,11 @@ func prTools(s *mcp.Server, a *agentapi.API) {
 		id, err := a.RequestPRReview(ctx, in.Repo, in.Number, in.Focus)
 		return jsonResult(1)(map[string]int64{"id": id}, err)
 	})
+	add(s, "cancel_pr_review", "Stop a queued or running advisory review.", func(ctx context.Context, in struct {
+		ID int64 `json:"id"`
+	}) (string, error) {
+		return "Stop requested", a.CancelPRReview(ctx, in.ID)
+	})
 	add(s, "get_pr_review", "Read a private advisory review and its findings.", func(ctx context.Context, in struct {
 		paging
 		ID int64 `json:"id"`

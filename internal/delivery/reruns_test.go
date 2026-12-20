@@ -1,8 +1,10 @@
 package delivery_test
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -28,16 +30,21 @@ type rerunFixture struct {
 	human                *humanapi.API
 	posts, reads, tokens atomic.Int32
 	redirect             atomic.Bool
+	uninstalled          atomic.Bool
+	path                 string
+	client               *github.Client
+	afterGet             func()
 }
 
 func reruns(t *testing.T, second string, lose bool) *rerunFixture {
 	t.Helper()
-	st, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "db"))
+	path := filepath.Join(t.TempDir(), "db")
+	st, err := store.Open(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	f := &rerunFixture{Store: st}
+	f := &rerunFixture{Store: st, path: path}
 	const secret = "fixture-actions-credential"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -46,6 +53,10 @@ func reruns(t *testing.T, second string, lose bool) *rerunFixture {
 		}
 		switch r.URL.Path {
 		case "/repos/a/b/installation":
+			if f.uninstalled.Load() {
+				http.NotFound(w, r)
+				return
+			}
 			fmt.Fprint(w, `{"id":1}`)
 		case "/app/installations/1/access_tokens":
 			f.tokens.Add(1)
@@ -94,7 +105,8 @@ func reruns(t *testing.T, second string, lose bool) *rerunFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client := github.NewClient([]*github.App{github.NewApp("app", "a", "a", 1, key, "fixture")}, github.Options{APIURL: server.URL})
+	client := github.NewClient([]*github.App{github.NewApp("app", "a", "a", 1, key, "fixture")}, github.Options{APIURL: server.URL, HTTP: &http.Client{Transport: rerunTransport{f}}})
+	f.client = client
 	f.agent = agentapi.New(st, ghread.Anonymous{APIURL: server.URL}, nil, "", nil)
 	f.human = humanapi.New(st, nil)
 	f.human.WithGitHub(client, nil, "owner")
@@ -221,5 +233,97 @@ func TestRerunDoesNotFollowPOSTRedirect(t *testing.T) {
 	}
 	if row, _ := f.Rerun(t.Context(), r.ID); row.Status != "unknown" {
 		t.Fatal(row)
+	}
+}
+
+type rerunTransport struct{ f *rerunFixture }
+type afterGetBody struct {
+	io.ReadCloser
+	after func()
+}
+
+func (b afterGetBody) Close() error { err := b.ReadCloser.Close(); b.after(); return err }
+func (tr rerunTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := http.DefaultTransport.RoundTrip(r)
+	if err == nil && tr.f.afterGet != nil && r.URL.Path == "/repos/a/b/actions/runs/42" {
+		resp.Body = afterGetBody{resp.Body, tr.f.afterGet}
+	}
+	return resp, err
+}
+
+func TestRerunCancellationAfterGET(t *testing.T) {
+	f := reruns(t, "", false)
+	r := f.request(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	f.afterGet = cancel
+	err := f.human.ApproveRerun(ctx, r.ID, r.Binding(), humanapi.Approver{Login: "owner", CredentialID: "key"})
+	row, _ := f.Rerun(t.Context(), r.ID)
+	if err == nil || row.Status != "unknown" || f.posts.Load() != 0 {
+		t.Fatal(row.Status, err)
+	}
+}
+
+func TestRerunFailedTransitionReverts(t *testing.T) {
+	f := reruns(t, "", false)
+	r := f.request(t)
+	db, err := sql.Open("sqlite", f.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err = db.Exec(`CREATE TRIGGER fail_unknown BEFORE UPDATE ON reruns WHEN NEW.status='unknown' BEGIN SELECT RAISE(ABORT,'disk full'); END;`); err != nil {
+		t.Fatal(err)
+	}
+	err = f.approve(t, r)
+	row, _ := f.Rerun(t.Context(), r.ID)
+	if err == nil || row.Status != "requested" || f.posts.Load() != 0 {
+		t.Fatal(row.Status, err)
+	}
+}
+
+func TestRerunRechecksEligibility(t *testing.T) {
+	for _, change := range []string{"paused", "uninstalled", "closed", "synchronize"} {
+		t.Run(change, func(t *testing.T) {
+			ctx := t.Context()
+			f := reruns(t, "", false)
+			r := f.request(t)
+			if change == "uninstalled" {
+				if _, _, err := f.client.InstallationForRepo(ctx, r.Repo); err != nil {
+					t.Fatal(err)
+				}
+				f.uninstalled.Store(true)
+			} else {
+				if change != "paused" {
+					b, err := f.CreateBatch(ctx, "digest", []store.Task{{Name: "test", Repo: r.Repo, PlanJSON: "{}"}})
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err = f.DecideBatch(ctx, b.ID, b.Digest, "approved", "owner"); err != nil {
+						t.Fatal(err)
+					}
+					task, _, err := f.NextQueued(ctx, 1, 1)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err = f.SavePR(ctx, store.PR{TaskID: task.ID, Repo: r.Repo, Number: 42, Branch: "frosty/test", HeadSHA: r.HeadSHA, State: "open", CIState: "passed"}); err != nil {
+						t.Fatal(err)
+					}
+					if err = f.ApplyPRNotice(ctx, r.Repo, 42, change, prtest.Moved, false); err != nil {
+						t.Fatal(err)
+					}
+				}
+				disabled := false
+				if _, err := f.SaveWatch(ctx, store.WatchInput{Repo: r.Repo, Enabled: &disabled}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := f.approve(t, r)
+			rows, _ := f.Approvals(ctx)
+			row, _ := f.Rerun(ctx, r.ID)
+			if err == nil || len(rows) != 1 || rows[0].Outcome != "refused: no longer eligible" || row.Status != "refused" || f.posts.Load() != 0 {
+				t.Fatal(err, rows, row.Status, f.posts.Load())
+			}
+		})
 	}
 }

@@ -119,6 +119,9 @@ func (r *Runner) runWorker(ctx context.Context, t store.Task, run func(context.C
 		if saveErr := r.Store.UpdateTask(ctx, current); saveErr != nil {
 			return saveErr
 		}
+		if errors.Is(err, errArtifactQuestion) {
+			return errors.Join(err, r.cancelOpen(ctx, taskID))
+		}
 	}
 	return err
 }
@@ -138,15 +141,17 @@ func (r *Runner) findRun(ctx context.Context, step store.Step) (string, bool, er
 }
 
 // Recover cancellations even if the worker stopped during dispatch.
-// Retryable infrastructure failures still own their interrupted runs.
 func needsCancellation(t store.Task) bool {
-	return t.Status == "withdrawn" || t.Status == "closed" || t.Status == "merged" ||
-		t.Status == "error" && (t.Error == store.BranchChanged || t.Error == store.HeadChanged)
+	switch t.Status {
+	case "withdrawn", "closed", "merged", "error", "denied", "needs_scope", "budget_exhausted", "publish_refused", "reviewed":
+		return true
+	}
+	return false
 }
 
 func (r *Runner) cancelOpen(ctx context.Context, id int64) error {
 	task, err := r.Store.Task(ctx, id)
-	if err != nil {
+	if err != nil || !needsCancellation(task) {
 		return err
 	}
 	status, reason := "cancelled", "task is no longer active"
@@ -188,9 +193,14 @@ func (r *Runner) cancelOpen(ctx context.Context, id int64) error {
 				return errors.New("Stageflow cancellation not confirmed")
 			}
 		}
+		if task.Status == "error" && task.Error != store.HeadChanged && task.Error != store.BranchChanged {
+			if err = r.Store.MarkRunCancelled(ctx, step); err != nil && !errors.Is(err, store.ErrNotFound) {
+				return err
+			}
+			continue
+		}
 		now := time.Now().UTC()
-		step.Status = status
-		step.FinishedAt = &now
+		step.Status, step.FinishedAt = status, &now
 		if _, err = r.Store.SaveStep(ctx, step); err != nil {
 			return err
 		}
@@ -469,8 +479,16 @@ func (r *Runner) wait(ctx context.Context, t *store.Task, step store.Step, remai
 		for {
 			result, err := stageflow.Retry(waitCtx, func() (stageflow.WaitResult, error) { return r.SF.PollRun(waitCtx, step.RunID, "any") })
 			if err == nil && waiting(result) {
-				done <- errQuestion
-				return
+				err = r.recordQuestion(waitCtx, step)
+				if err == nil || errors.Is(err, store.ErrQuestionAnswered) {
+					// wait_run can lag list_waiting or repeat a just-answered prompt.
+					select {
+					case <-time.After(time.Second):
+						continue
+					case <-waitCtx.Done():
+						err = waitCtx.Err()
+					}
+				}
 			}
 			if err != nil || result.Reason != "timeout" {
 				done <- err
@@ -478,21 +496,15 @@ func (r *Runner) wait(ctx context.Context, t *store.Task, step store.Step, remai
 			}
 		}
 	}()
-	finish := func(err error) error {
-		if errors.Is(err, errQuestion) {
-			return r.recordQuestion(ctx, step)
-		}
-		return err
-	}
 	if step.Name != "implement" {
-		return finish(<-done)
+		return <-done
 	}
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 	for {
 		select {
 		case err := <-done:
-			return finish(err)
+			return err
 		case <-ticker.C:
 			poll, stop := context.WithTimeout(ctx, 5*time.Second)
 			v, err := r.SF.Verification(poll, step.RunID, step.Name)
@@ -590,12 +602,17 @@ func (r *Runner) prepare(ctx context.Context, p Plan, req stageflow.StartRequest
 		}
 		return nil
 	}
-	if req.GitSHA == p.BaseSHA {
+	var additional []string
+	if req.Pipeline["id"] == "frosty-pr-review" {
+		// FetchPull already pinned both inputs. A normal fetch would mirror every branch.
+		if p.BaseSHA != req.GitSHA {
+			additional = append(additional, p.BaseSHA)
+		}
+	} else if req.GitSHA == p.BaseSHA {
 		if err := r.Mirrors.Fetch(ctx, p.Repo, p.BaseSHA); err != nil {
 			return errors.New("could not fetch approved base")
 		}
 	}
-	var additional []string
 	if _, conflict := req.Task.Input["conflict_paths"]; conflict {
 		old, _ := req.Task.Input["original_candidate"].(string)
 		additional = append(additional, old)

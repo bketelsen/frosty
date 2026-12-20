@@ -3,6 +3,7 @@ model: {{ .Reviewer | yamlquote }}
 stages:
   - id: review
     entry: true
+    timeout_ms: 1800000
     model: {{ .Reviewer | yamlquote }}
     system_prompt: |
       Review an existing pull request for the operator. The checkout is pinned

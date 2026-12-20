@@ -446,3 +446,10 @@ func (s *Store) RetryTask(ctx context.Context, id int64) error {
 		return fmt.Sprint(id), err
 	})
 }
+
+// MarkRunCancelled keeps the try open for Retry to read its verification
+// history. A concurrent Retry owns the step once the task leaves error.
+func (s *Store) MarkRunCancelled(ctx context.Context, step Step) error {
+	return s.change(ctx, `UPDATE steps SET status='cancelled',run_id=?
+ WHERE id=? AND finished_at='' AND EXISTS (SELECT 1 FROM tasks WHERE id=steps.task_id AND status='error')`, step.RunID, step.ID)
+}

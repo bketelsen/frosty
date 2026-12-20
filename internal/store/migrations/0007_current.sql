@@ -103,7 +103,11 @@ CREATE TABLE reruns (
     head_sha TEXT NOT NULL,
     requested_by TEXT NOT NULL,
     reason TEXT NOT NULL,
-    status TEXT NOT NULL CHECK(status IN ('requested','approved','unknown','done','refused'))
+    status TEXT NOT NULL CHECK(status IN ('requested','approved','unknown','done','refused')),
+    workflow TEXT NOT NULL DEFAULT '',
+    event TEXT NOT NULL DEFAULT '',
+    -- Dismissing an unknown outcome must not release the unique attempt.
+    dismissed INTEGER NOT NULL DEFAULT 0
 );
 -- A fresh request cannot bypass an uncertain or completed POST.
 CREATE UNIQUE INDEX rerun_attempt ON reruns(repo,run_id,attempt) WHERE status <> 'refused';
@@ -121,13 +125,16 @@ CREATE TABLE pr_reviews (
     base_sha TEXT NOT NULL,
     merge_base TEXT NOT NULL DEFAULT '',
     run_id TEXT NOT NULL DEFAULT '',
-    status TEXT NOT NULL CHECK(status IN ('queued','running','done','error')),
+    status TEXT NOT NULL CHECK(status IN ('queued','running','done','error','cancelling','cancelled')),
     verdict TEXT NOT NULL DEFAULT '',
     summary TEXT NOT NULL DEFAULT '',
     findings TEXT NOT NULL DEFAULT '',
-    started_at TEXT NOT NULL DEFAULT ''
+    started_at TEXT NOT NULL DEFAULT '',
+    finished_at TEXT NOT NULL DEFAULT '',
+    stop_requested_at TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX pr_review_queue ON pr_reviews(status,id);
+CREATE INDEX pr_review_head ON pr_reviews(repo,number,head_sha,id);
 
 CREATE TABLE questions (
     id INTEGER PRIMARY KEY,

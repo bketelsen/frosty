@@ -19,6 +19,7 @@ type workflowRun struct {
 	HeadSHA            string `json:"head_sha"`
 	Attempt            int    `json:"run_attempt"`
 	Status, Conclusion string
+	Name, Event        string
 }
 
 var gitSHA = regexp.MustCompile("^[0-9a-f]{40}$")
@@ -39,7 +40,10 @@ func RequestRerun(ctx context.Context, st *store.Store, gh ghread.Reader, repo s
 	if _, err = gh.JSON(ctx, repo, fmt.Sprintf("/actions/runs/%d", id), nil, &run); err != nil || !run.failed(id) {
 		return 0, errors.New("expected a completed failed workflow run")
 	}
-	row, err := st.RequestRerun(ctx, store.Rerun{Repo: repo, RunID: id, Attempt: run.Attempt, HeadSHA: run.HeadSHA, RequestedBy: by, Reason: reason})
+	row, err := st.RequestRerun(ctx, store.Rerun{
+		Repo: repo, RunID: id, Attempt: run.Attempt, HeadSHA: run.HeadSHA, RequestedBy: by, Reason: reason,
+		Workflow: redact.Scrub(run.Name), Event: redact.Scrub(run.Event),
+	})
 	if err != nil {
 		return 0, errors.New("run already requested or outside watched repositories and tracked PR heads")
 	}
@@ -47,39 +51,53 @@ func RequestRerun(ctx context.Context, st *store.Store, gh ghread.Reader, repo s
 }
 
 var (
-	ErrRunChanged   = errors.New("run changed")
-	ErrRerunUnknown = errors.New("rerun outcome unknown")
+	ErrRerunIneligible = errors.New("no longer eligible")
+	ErrRunChanged      = errors.New("run changed")
+	ErrRerunUnknown    = errors.New("rerun outcome unknown")
 )
 
 // ExecuteRerun runs only after the dashboard verifies a bound assertion.
 // Win the request once. After unknown, even a lost reply is never retried.
 func ExecuteRerun(ctx context.Context, st *store.Store, gh *github.Client, r store.Rerun) error {
-	tok, err := gh.RepoToken(ctx, r.Repo, github.Permissions{"actions": "write"})
-	if err != nil {
-		return errors.New("cannot obtain rerun permission")
+	app, installation, err := gh.FreshInstallationForRepo(ctx, r.Repo)
+	if err != nil && !errors.Is(err, github.ErrNotInstalled) {
+		return errors.New("cannot check rerun permission")
 	}
-	if err = st.TransitionRerun(ctx, r.ID, "requested", "approved"); err != nil {
+	eligible, err := st.ClaimRerun(ctx, r.ID, app != nil)
+	if err != nil {
 		return err
+	}
+	if !eligible {
+		return ErrRerunIneligible
+	}
+	persist := context.WithoutCancel(ctx)
+	revert := func(cause error) error {
+		return errors.Join(cause, st.TransitionRerun(persist, r.ID, "approved", "requested"))
+	}
+	if app == nil {
+		return revert(errors.New("cannot obtain rerun permission"))
+	}
+	_, name, _ := strings.Cut(r.Repo, "/")
+	tok, err := gh.InstallationToken(ctx, app, installation, []string{name}, github.Permissions{"actions": "write"})
+	if err != nil {
+		return revert(errors.New("cannot obtain rerun permission"))
 	}
 	path := fmt.Sprintf("/repos/%s/actions/runs/%d", r.Repo, r.RunID)
 	var live workflowRun
 	if _, err = gh.REST(ctx, tok.Value, http.MethodGet, path, nil, &live); err != nil {
-		if err = st.TransitionRerun(context.WithoutCancel(ctx), r.ID, "approved", "requested"); err != nil {
-			return err
-		}
-		return errors.New("cannot recheck workflow run")
+		return revert(errors.New("cannot recheck workflow run"))
 	}
 	if !live.failed(r.RunID) || live.HeadSHA != r.HeadSHA || live.Attempt != r.Attempt {
-		if err = st.TransitionRerun(context.WithoutCancel(ctx), r.ID, "approved", "refused"); err != nil {
+		if err = st.TransitionRerun(persist, r.ID, "approved", "refused"); err != nil {
 			return err
 		}
 		return ErrRunChanged
 	}
-	if err = st.TransitionRerun(ctx, r.ID, "approved", "unknown"); err != nil {
-		return err
+	if err = st.TransitionRerun(persist, r.ID, "approved", "unknown"); err != nil {
+		return revert(err)
 	}
 	if err = gh.RerunFailedJobs(ctx, tok, r.Repo, r.RunID); err != nil {
 		return ErrRerunUnknown
 	}
-	return st.TransitionRerun(context.WithoutCancel(ctx), r.ID, "unknown", "done")
+	return st.TransitionRerun(persist, r.ID, "unknown", "done")
 }

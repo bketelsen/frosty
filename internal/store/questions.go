@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -50,6 +51,8 @@ func (s *Store) OpenQuestions(ctx context.Context) ([]Question, error) {
 	return collect(ctx, s, scanQuestion, "SELECT "+questionCols+" FROM questions WHERE status='open' ORDER BY id")
 }
 
+var ErrQuestionAnswered = errors.New("question already answered")
+
 func (s *Store) RecordQuestion(ctx context.Context, q Question) error {
 	sub, err := json.Marshal(q.SubQuestions)
 	if err != nil {
@@ -58,7 +61,17 @@ func (s *Store) RecordQuestion(ctx context.Context, q Question) error {
 	return s.deliveryWrite(ctx, "question for task", func(tx *sql.Tx) (string, error) {
 		if err := changed(tx.ExecContext(ctx, `INSERT INTO questions(task_id,run_id,stage_id,prompt_id,kind,message,sub_questions,status,resume_status)
  SELECT id,?,?,?,?,?,?,'open',status FROM tasks WHERE id=? AND status IN ('running','updating')
- AND EXISTS(SELECT 1 FROM steps WHERE task_id=tasks.id AND run_id=? AND finished_at='')`, q.RunID, q.StageID, q.PromptID, q.Kind, q.Message, string(sub), q.TaskID, q.RunID)); err != nil {
+ AND EXISTS(SELECT 1 FROM steps WHERE task_id=tasks.id AND run_id=? AND finished_at='')
+ ON CONFLICT(task_id,run_id,stage_id,prompt_id) DO NOTHING`, q.RunID, q.StageID, q.PromptID, q.Kind, q.Message, string(sub), q.TaskID, q.RunID)); err != nil {
+			if errors.Is(err, ErrNotFound) {
+				var answered bool
+				if e := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM questions WHERE task_id=? AND run_id=? AND stage_id=? AND prompt_id=? AND status='answered')`, q.TaskID, q.RunID, q.StageID, q.PromptID).Scan(&answered); e != nil {
+					return "", e
+				}
+				if answered {
+					return "", ErrQuestionAnswered
+				}
+			}
 			return "", err
 		}
 		return fmt.Sprint(q.TaskID), changed(tx.ExecContext(ctx, "UPDATE tasks SET status='question',updated_at=? WHERE id=?", stamp(time.Now()), q.TaskID))
@@ -74,5 +87,14 @@ func (s *Store) CompleteQuestion(ctx context.Context, id int64) error {
 		}
 		return fmt.Sprint(id), changed(tx.ExecContext(ctx, `UPDATE tasks SET status=(SELECT resume_status FROM questions WHERE id=?),updated_at=?
  WHERE id=(SELECT task_id FROM questions WHERE id=?) AND status='question'`, id, stamp(time.Now()), id))
+	})
+}
+
+// Fail only the exact gate inspected by the scheduler. An answer or a PR
+// notice can retire it while the Host lookup is in flight.
+func (s *Store) FailQuestion(ctx context.Context, id int64, reason string) error {
+	return s.deliveryWrite(ctx, "failed question", func(tx *sql.Tx) (string, error) {
+		return fmt.Sprint(id), changed(tx.ExecContext(ctx, `UPDATE tasks SET status='error',error=?,updated_at=?
+ WHERE status='question' AND id=(SELECT task_id FROM questions WHERE id=? AND status='open')`, reason, stamp(time.Now()), id))
 	})
 }

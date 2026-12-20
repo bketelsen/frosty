@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/bketelsen/frosty/internal/digest"
 	"github.com/bketelsen/frosty/internal/redact"
@@ -22,7 +23,7 @@ func validPart(kind, text, decision string) bool {
 	switch kind {
 	case "free_text":
 		return decision == "" && strings.TrimSpace(text) != ""
-	case "confirm", "artifact_backed":
+	case "confirm":
 		return decision == "accept" || decision == "reject"
 	}
 	return false
@@ -75,17 +76,26 @@ func (h *API) AnswerQuestion(ctx context.Context, id int64, answer Answer, by Ap
 	// Concurrent assertions for one prompt cannot both act on an open row.
 	h.answers.Lock()
 	defer h.answers.Unlock()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
 	q, text, err := h.AnswerPreview(ctx, id, answer)
 	return h.decide(ctx, "answer_question", id, AnswerBinding(text), by, func(int64) error {
 		if err != nil {
 			return err
 		}
 		answer.PromptID = q.PromptID
-		if err = h.sf.AnswerGate(ctx, q.RunID, q.StageID, answer); err != nil {
-			return errors.New("Stageflow did not confirm the answer")
+		answerErr := h.sf.AnswerGate(ctx, q.RunID, q.StageID, answer)
+		if answerErr != nil {
+			waiting, _, checkErr := h.sf.CheckPrompt(ctx, q.RunID, q.StageID, q.PromptID)
+			if checkErr != nil || waiting {
+				return errors.New("Stageflow did not confirm the answer")
+			}
 		}
-		if h.st.CompleteQuestion(context.WithoutCancel(ctx), id) != nil {
+		if err := h.st.CompleteQuestion(ctx, id); err != nil && !errors.Is(err, store.ErrNotFound) {
 			return errStore
+		}
+		if answerErr != nil {
+			return errors.New("the prompt closed, but Stageflow did not confirm this answer")
 		}
 		return nil
 	})

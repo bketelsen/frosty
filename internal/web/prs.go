@@ -355,3 +355,16 @@ func (s *Server) advisoryReview(w http.ResponseWriter, r *http.Request) {
 		s.log.Error("render advisory review")
 	}
 }
+
+func (s *Server) stopReview(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id < 1 {
+		http.NotFound(w, r)
+		return
+	}
+	if err = s.st.CancelPRReview(r.Context(), id); err != nil {
+		http.Error(w, "Review is not queued or running", http.StatusConflict)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
