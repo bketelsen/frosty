@@ -28,8 +28,9 @@ type prRow struct {
 
 type prsPage struct {
 	pageLayout
-	Rows  []prRow
-	Login string
+	Rows    []prRow
+	Reviews []store.PRReview
+	Login   string
 }
 
 func (prsPage) Title() string { return "Pull requests" }
@@ -41,6 +42,11 @@ func (s *Server) prs(w http.ResponseWriter, r *http.Request) {
 	prs, err := s.st.PRs(ctx)
 	if err != nil {
 		http.Error(w, "Could not read pull requests", 500)
+		return
+	}
+	page.Reviews, err = s.st.PRReviews(ctx)
+	if err != nil {
+		http.Error(w, "Could not read advisory reviews", 500)
 		return
 	}
 	slices.SortStableFunc(prs, func(a, b store.PRDetails) int {
@@ -132,10 +138,10 @@ type fileView struct {
 type prPage struct {
 	pageLayout
 	prRow
-	Checks                             []check
-	Files                              []fileView
-	Changed, Truncated, CanAct         bool
-	Login, Approve, Merge, LinkMessage string
+	Checks                                       []check
+	Files                                        []fileView
+	Changed, Truncated, CanAct                   bool
+	Login, Approve, Merge, LinkMessage, SendBack string
 }
 
 func (prPage) Title() string { return "Pull request" }
@@ -163,7 +169,11 @@ func (s *Server) pr(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page := prPage{pageLayout: pageLayout{owner, true, false}, prRow: row, Login: s.login, Changed: r.URL.Query().Has("changed") || row.HeadSHA != p.HeadSHA}
-	page.CanAct = s.keys != nil && row.State == "open" && row.BaseBranch == p.BaseBranch && humanapi.CanApprove(row.Task, p, row.HeadSHA)
+	available := s.keys != nil && row.State == "open" && row.BaseBranch == p.BaseBranch
+	if available && humanapi.CanSendBack(row.Task, p, row.HeadSHA) {
+		page.SendBack = s.prSummary("send_back", row.PR)
+	}
+	page.CanAct = available && humanapi.CanApprove(row.Task, p, row.HeadSHA)
 	if page.CanAct {
 		page.Approve = s.prSummary("approve_pr", row.PR)
 		page.Merge = s.prSummary("approve_merge", row.PR)
@@ -321,4 +331,40 @@ func (s *Server) headChanged(ctx context.Context, p store.PR, head string) bool 
 	}
 	live, err := gh.GetPull(ctx, tok, p.Repo, p.Number)
 	return err == nil && live.HeadSHA != head
+}
+
+type advisoryPage struct {
+	pageLayout
+	Review store.PRReview
+}
+
+func (advisoryPage) Title() string { return "Advisory review" }
+func (s *Server) advisoryReview(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id < 1 {
+		http.NotFound(w, r)
+		return
+	}
+	review, err := s.st.PRReview(r.Context(), id)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	owner, _ := tsauth.FromContext(r.Context())
+	if err = s.templates.ExecuteTemplate(w, "layout.html", advisoryPage{pageLayout{owner, s.github != nil, false}, review}); err != nil {
+		s.log.Error("render advisory review")
+	}
+}
+
+func (s *Server) stopReview(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id < 1 {
+		http.NotFound(w, r)
+		return
+	}
+	if err = s.st.CancelPRReview(r.Context(), id); err != nil {
+		http.Error(w, "Review is not queued or running", http.StatusConflict)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

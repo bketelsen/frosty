@@ -155,3 +155,15 @@ func evidencePage(wrapped string, page int, filter func(string) string) (string,
 	part, more := chunk(body, page, 50000, true)
 	return start + ">" + part + closeTag, more, nil
 }
+
+func untrustedJSONPage(source string, body []byte, page int) (string, error) {
+	clean, _, err := redact.ScrubJSON(body)
+	if err != nil {
+		return "", err
+	}
+	text, more, err := evidencePage(redact.Untrusted(source, clean), page, nil)
+	if more {
+		text += nextPage(max(1, page))
+	}
+	return text, err
+}

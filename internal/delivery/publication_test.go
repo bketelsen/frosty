@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bketelsen/frosty/internal/delivery/proof"
 	"github.com/bketelsen/frosty/internal/stageflow"
 	"github.com/bketelsen/frosty/internal/stageflow/fakehost"
 )
@@ -46,11 +47,11 @@ func TestPublicationRechecksEveryCorrectionRound(t *testing.T) {
 		if s.Name == "acceptance" {
 			continue
 		}
-		var v receipt
+		var v proof.Receipt
 		if err = json.Unmarshal([]byte(s.Outcome), &v); err != nil {
 			t.Fatal(err)
 		}
-		legacy := receipt{Attempt: v.Attempt, Candidate: v.Candidate, Summary: v.Summary, Verdict: v.Verdict, PRSummary: v.PRSummary, Acceptance: v.Acceptance}
+		legacy := proof.Receipt{Attempt: v.Attempt, Candidate: v.Candidate, Summary: v.Summary, Verdict: v.Verdict, PRSummary: v.PRSummary, Acceptance: v.Acceptance}
 		b, err := json.Marshal(legacy)
 		if err != nil {
 			t.Fatal(err)

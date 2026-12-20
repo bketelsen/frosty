@@ -7,14 +7,16 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/bketelsen/frosty/internal/events"
 	_ "modernc.org/sqlite"
 )
 
 type Store struct {
-	db      *sql.DB
-	changes *events.Broadcaster
+	prDecision sync.Mutex
+	db         *sql.DB
+	changes    *events.Broadcaster
 }
 
 func Open(ctx context.Context, path string) (*Store, error) {

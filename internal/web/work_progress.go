@@ -15,10 +15,12 @@ import (
 
 type workPage struct {
 	pageLayout
+	Questions                          []store.Question
 	Configured                         bool
 	NeedCount, OpenPRs, MergedThisWeek int
 	PRs                                map[int64]*store.PRDetails
 	Batches                            []store.Batch
+	Reruns                             []store.Rerun
 	Needs, Queued, Finished            []store.Task
 	Running                            []runningRow
 	Events                             []store.Event
@@ -26,7 +28,7 @@ type workPage struct {
 }
 
 func (workPage) CanRetry(task store.Task) bool {
-	return task.Status == "error" && task.Error != store.HeadChanged
+	return task.Status == "error" && task.Error != store.HeadChanged && task.Error != store.BranchChanged
 }
 
 type runningRow struct {
@@ -72,6 +74,12 @@ func (s *Server) readWork(ctx context.Context) (workPage, error) {
 	if p.Batches, err = s.st.BatchesAwaiting(ctx); err != nil {
 		return p, err
 	}
+	if p.Questions, err = s.st.OpenQuestions(ctx); err != nil {
+		return p, err
+	}
+	if p.Reruns, err = s.st.RequestedReruns(ctx); err != nil {
+		return p, err
+	}
 	tasks, err := s.st.TasksByStatus(ctx)
 	if err != nil {
 		return p, err
@@ -103,7 +111,7 @@ func (s *Server) readWork(ctx context.Context) (workPage, error) {
 		switch task.Status {
 		case "needs_scope", "budget_exhausted", "error", "your_review", "ci_failed", "publish_refused", "stale_base":
 			p.Needs = append(p.Needs, task)
-		case "approved", "merging":
+		case "approved", "merging", "updating":
 			row := progress(task)
 			row.Segments = []segment{{task.Status, "now"}}
 			p.Running = append(p.Running, row)
@@ -127,7 +135,7 @@ func (s *Server) readWork(ctx context.Context) (workPage, error) {
 			p.Finished = append(p.Finished, task)
 		}
 	}
-	p.NeedCount = len(p.Batches) + len(p.Needs)
+	p.NeedCount = len(p.Batches) + len(p.Needs) + len(p.Reruns) + len(p.Questions)
 	slices.SortStableFunc(p.Finished, func(a, b store.Task) int { return b.UpdatedAt.Compare(a.UpdatedAt) })
 	p.Finished = p.Finished[:min(10, len(p.Finished))]
 	return p, nil
@@ -148,6 +156,8 @@ func (s *Server) workAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case errors.Is(err, store.ErrUpdatingPR):
+		http.Error(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, store.ErrNotFound):
 		http.Error(w, "task unavailable for this action", 409)
 	case err != nil:

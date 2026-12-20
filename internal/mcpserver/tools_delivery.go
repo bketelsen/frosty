@@ -52,6 +52,14 @@ func wrapWorkText(task *agentapi.WorkTask) {
 }
 
 func deliveryTools(s *mcp.Server, a *agentapi.API) {
+	add(s, "request_rerun", "Ask the owner to rerun failed jobs on a watched repository or tracked Frosty PR head.", func(ctx context.Context, in struct {
+		Repo   string `json:"repo"`
+		RunID  int64  `json:"run_id"`
+		Reason string `json:"reason"`
+	}) (string, error) {
+		id, err := a.RequestRerun(ctx, in.Repo, in.RunID, in.Reason)
+		return jsonResult(1)(map[string]int64{"id": id}, err)
+	})
 	add(s, "save_draft", "Save a named spec for a saved target. Branch, check, models and budget can default from the target.", func(ctx context.Context, in draftInput) (string, error) {
 		return "Saved.", a.SaveDraft(ctx, store.Draft{Name: in.Name, Spec: in.Spec, Repo: in.Repo, BaseBranch: in.BaseBranch, Check: in.Check, Coder: in.Coder, Reviewer: in.Reviewer, Budget: in.Budget})
 	})
@@ -93,7 +101,7 @@ func deliveryTools(s *mcp.Server, a *agentapi.API) {
 		}
 		return jsonResult(in.Page)(tasks, err)
 	})
-	add(s, "get_work", "Read a task, its step evidence, PR URL, head SHA and CI state.", func(ctx context.Context, in struct {
+	add(s, "get_work", "Read a task, its step evidence, read-only stage questions, PR URL, head SHA and CI state.", func(ctx context.Context, in struct {
 		paging
 		taskInput
 	}) (string, error) {
@@ -102,6 +110,27 @@ func deliveryTools(s *mcp.Server, a *agentapi.API) {
 		for i := range work.Steps {
 			step := &work.Steps[i]
 			step.Outcome = workText(&work.Task, step.Name, step.Outcome)
+		}
+		for i := range work.Questions {
+			q := &work.Questions[i]
+			q.Message = workText(&work.Task, "stageflow", q.Message)
+			q.PromptID = workText(&work.Task, "stageflow", q.PromptID)
+			for j := range q.SubQuestions {
+				sub := &q.SubQuestions[j]
+				sub.Message = workText(&work.Task, "stageflow", sub.Message)
+				sub.ID = workText(&work.Task, "stageflow", sub.ID)
+			}
+		}
+		// A long question may span pages. Keep a complete trust label on
+		// every fragment, even when the split is inside a JSON string.
+		if err == nil && len(work.Questions) > 0 {
+			body, encodeErr := json.Marshal(work)
+			if encodeErr != nil {
+				return "", encodeErr
+			}
+			if len(body) > 59000 {
+				return untrustedJSONPage("stageflow", body, in.Page)
+			}
 		}
 		return jsonResult(in.Page)(work, err)
 	})

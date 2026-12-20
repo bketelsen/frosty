@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bketelsen/frosty/internal/delivery"
+	"github.com/bketelsen/frosty/internal/delivery/proof"
 	"github.com/bketelsen/frosty/internal/github"
 	"github.com/bketelsen/frosty/internal/gitops"
 	"github.com/bketelsen/frosty/internal/redact"
@@ -27,6 +27,7 @@ type Publisher struct {
 	Helper       gitops.Helper
 	SF           *stageflow.Client
 	DashboardURL string
+	UserLogin    string
 	Log          *slog.Logger
 }
 
@@ -80,12 +81,8 @@ func (p *Publisher) Publish(ctx context.Context, id int64) error {
 		}
 		err = errors.New("could not record published PR and start CI")
 	}
-	now := time.Now().UTC()
-	t.Status, t.Error, t.FinishedAt = "error", redact.Scrub(err.Error()), &now
-	if errors.Is(err, ErrPushRefused) {
-		t.Status = "publish_refused"
-	}
-	step.Status, step.Outcome, step.FinishedAt = "failed", t.Error, &now
+	recordPublishFailure(&t, err)
+	step.Status, step.Outcome, step.FinishedAt = "failed", t.Error, t.FinishedAt
 	if _, saveErr := p.Store.SaveStep(ctx, step); saveErr != nil {
 		return saveErr
 	}
@@ -95,6 +92,14 @@ func (p *Publisher) Publish(ctx context.Context, id int64) error {
 	return err
 }
 
+func recordPublishFailure(t *store.Task, err error) {
+	now := time.Now().UTC()
+	t.Status, t.Error, t.FinishedAt = "error", redact.Scrub(err.Error()), &now
+	if errors.Is(err, ErrPushRefused) {
+		t.Status = "publish_refused"
+	}
+}
+
 func (p *Publisher) publish(ctx context.Context, t store.Task, steps []store.Step, step *store.Step, resume bool) (store.PR, error) {
 	var zero store.PR
 	checkpoint := func(outcome string) error {
@@ -102,11 +107,11 @@ func (p *Publisher) publish(ctx context.Context, t store.Task, steps []store.Ste
 		_, err := p.Store.SaveStep(ctx, *step)
 		return err
 	}
-	plan, err := delivery.StoredPlan(ctx, t)
+	plan, err := proof.StoredPlan(ctx, t)
 	if err != nil {
 		return zero, err
 	}
-	checkout, err := delivery.PublicationEvidence(ctx, p.SF, t, plan, steps)
+	checkout, err := proof.PublicationEvidence(ctx, p.SF, t, plan, steps)
 	if err != nil {
 		return zero, err
 	}
@@ -170,16 +175,23 @@ func (p *Publisher) publish(ctx context.Context, t store.Task, steps []store.Ste
 	if err = checkpoint(fmt.Sprintf("Confirmed draft PR #%d", pull.Number)); err != nil {
 		return zero, err
 	}
+	if err := p.postChecks(ctx, tok, t, plan, link, resume || found, checkpoint); err != nil {
+		return zero, err
+	}
+	return store.PR{TaskID: t.ID, Repo: t.Repo, Number: pull.Number, URL: pull.URL, Branch: branch, HeadSHA: t.Candidate, BaseBranch: plan.BaseBranch, State: "open", Draft: true, CIState: "pending"}, nil
+}
+
+func (p *Publisher) postChecks(ctx context.Context, tok github.Token, t store.Task, plan proof.Plan, link string, reconcile bool, checkpoint func(string) error) error {
 	// A previously dispatched POST may have succeeded even if its reply was lost.
 	posted := map[string]bool{}
-	if resume || found {
+	if reconcile {
 		app, _, err := p.GitHub.InstallationForRepo(ctx, t.Repo)
 		if err != nil {
-			return zero, errors.New("could not identify the publishing app")
+			return errors.New("could not identify the publishing app")
 		}
 		runs, err := p.GitHub.CheckRuns(ctx, tok, t.Repo, t.Candidate)
 		if err != nil {
-			return zero, errors.New("could not reconcile published checks")
+			return errors.New("could not reconcile published checks")
 		}
 		for _, r := range runs {
 			if r.FromApp(app) && r.DetailsURL == link && r.Status == "completed" && r.Conclusion == "success" {
@@ -189,15 +201,17 @@ func (p *Publisher) publish(ctx context.Context, t store.Task, steps []store.Ste
 	}
 	for _, c := range checks(t, plan, link) {
 		if !posted[c.Name] {
-			if err = p.GitHub.CreateCheckRun(ctx, tok, t.Repo, c); err != nil {
-				return zero, publishError("could not post "+c.Name, err)
+			if err := p.GitHub.CreateCheckRun(ctx, tok, t.Repo, c); err != nil {
+				return publishError("could not post "+c.Name, err)
 			}
 		}
-		if err = checkpoint("Confirmed " + c.Name); err != nil {
-			return zero, err
+		if checkpoint != nil {
+			if err := checkpoint("Confirmed " + c.Name); err != nil {
+				return err
+			}
 		}
 	}
-	return store.PR{TaskID: t.ID, Repo: t.Repo, Number: pull.Number, URL: pull.URL, Branch: branch, HeadSHA: t.Candidate, BaseBranch: plan.BaseBranch, State: "open", Draft: true, CIState: "pending"}, nil
+	return nil
 }
 
 func publishError(action string, err error) error {

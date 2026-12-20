@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/bketelsen/frosty/internal/delivery"
 	"github.com/bketelsen/frosty/internal/ghread"
 	"github.com/bketelsen/frosty/internal/store"
 )
@@ -104,4 +105,18 @@ func (a *API) GetPR(ctx context.Context, repo string, n int) (PR, error) {
 		}
 	}
 	return result, nil
+}
+
+func (a *API) RequestPRReview(ctx context.Context, repo string, n int, focus string) (int64, error) {
+	return delivery.RequestPRReview(ctx, a.st, a.gh, repo, n, focus)
+}
+func (a *API) GetPRReview(ctx context.Context, id int64) (store.PRReview, error) {
+	return a.st.PRReview(ctx, id)
+}
+
+func (a *API) CancelPRReview(ctx context.Context, id int64) error {
+	if err := a.st.CancelPRReview(ctx, id); err != nil {
+		return errors.New("review is not queued or running")
+	}
+	return nil
 }

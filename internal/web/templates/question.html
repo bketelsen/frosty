@@ -1,0 +1,40 @@
+{{define "question"}}
+<main class="body batch">
+  <a href="/">← Work</a>
+  <h1>Question for <a href="/tasks/{{.Question.TaskID}}">task #{{.Question.TaskID}}</a></h1>
+  {{with .Question}}
+  {{if eq .Status "open"}}
+  <p>Review the stage’s question before sending instructions. Leave out credentials.</p>
+  <form class="panel decision" id="gate" data-prompt-kind="{{.Kind}}">
+    {{if eq .Kind "multi_question"}}
+      {{with .Message}}<pre>{{scrub .}}</pre>{{end}}
+      {{range .SubQuestions}}{{template "answer-part" .}}{{end}}
+    {{else}}
+      {{template "answer-part" .}}
+    {{end}}
+    <p class="summary">{{$.Summary}}</p>
+    <button type="button" class="btn you" data-kind="answer_question" data-target="{{.ID}}">Send answer 🔑</button>
+    <p id="action-notice" role="status"></p>
+  </form>
+  {{else}}<p>This question is {{.Status}}.</p>{{end}}
+  {{end}}
+</main>
+{{end}}
+
+{{define "answer-part"}}
+<fieldset data-part="{{.ID}}" data-type="{{.Kind}}">
+  <legend>{{scrub .Message}}</legend>
+  {{if eq .Kind "free_text"}}
+    <label>Answer <textarea required rows="5"></textarea></label>
+  {{else}}
+    <label>Decision
+      <select required>
+        <option value="">Choose a decision</option>
+        <option value="accept">Accept</option>
+        <option value="reject">Reject</option>
+      </select>
+    </label>
+    <label>Explanation (optional) <textarea rows="3"></textarea></label>
+  {{end}}
+</fieldset>
+{{end}}

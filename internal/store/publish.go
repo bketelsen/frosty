@@ -220,10 +220,21 @@ func (s *Store) ApplyPRNotice(ctx context.Context, repo string, number int, acti
 		} else {
 			status, reason = "error", HeadChanged
 			err = tx.QueryRowContext(ctx, `UPDATE pull_requests SET head_sha=?,ci_state='pending',ci_summary='',failures='[]',updated_at=?
- WHERE repo=? AND number=? AND state='open' AND (head_sha<>? OR task_id IN (SELECT task_id FROM merge_waits)) RETURNING task_id`, head, now, repo, number, head).Scan(&taskID)
+ WHERE repo=? AND number=? AND state='open' AND (head_sha<>? OR task_id IN (SELECT task_id FROM merge_waits))
+ AND NOT EXISTS (SELECT 1 FROM tasks WHERE id=pull_requests.task_id AND candidate=? AND step='publish'
+ AND (status='updating' OR (status='error' AND EXISTS(SELECT 1 FROM steps WHERE task_id=tasks.id AND name='replay')))) RETURNING task_id`, head, now, repo, number, head, head).Scan(&taskID)
 		}
 		if err != nil {
 			return "", err
+		}
+		if action == "synchronize" {
+			var updating bool
+			if err := tx.QueryRowContext(ctx, "SELECT status='updating' FROM tasks WHERE id=?", taskID).Scan(&updating); err != nil {
+				return "", err
+			}
+			if updating {
+				reason = BranchChanged
+			}
 		}
 		if action != "closed" {
 			// Audit the canceled authorization with its original owner and binding.

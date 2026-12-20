@@ -128,9 +128,18 @@ func (h localHelper) source(dir string) (string, error) {
 	return path, nil
 }
 
+// Fork-controlled attributes must not invoke the stage account's LFS
+// driver or checkout hooks.
+func stageGit(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	flags := []string{"-c", "filter.lfs.smudge=", "-c", "filter.lfs.process=", "-c", "filter.lfs.required=false", "-c", "core.hooksPath=/dev/null"}
+	cmd := git(ctx, dir, append(flags, args...)...)
+	cmd.Env = append(cmd.Env, "GIT_LFS_SKIP_SMUDGE=1")
+	return cmd
+}
+
 func (h localHelper) Create(ctx context.Context, dir, sha string, bundle io.Reader) error {
 	return h.checkout(ctx, dir, sha, func(path string) error {
-		cmd := git(ctx, path, "bundle", "unbundle", "-")
+		cmd := stageGit(ctx, path, "bundle", "unbundle", "-")
 		cmd.Stdin = bundle
 		return runWithStderr(cmd)
 	})
@@ -142,7 +151,7 @@ func (h localHelper) CloneLocal(ctx context.Context, dir, fromDir, sha string) e
 		return err
 	}
 	return h.checkout(ctx, dir, sha, func(path string) error {
-		return runWithStderr(git(ctx, path, "fetch", "--no-tags", "--no-write-fetch-head", from, sha))
+		return runWithStderr(stageGit(ctx, path, "fetch", "--no-tags", "--no-write-fetch-head", from, sha))
 	})
 }
 
@@ -170,13 +179,13 @@ func (h localHelper) checkout(ctx context.Context, dir, sha string, importObject
 			root.RemoveAll(dir)
 		}
 	}()
-	if err := runWithStderr(git(ctx, path, "init", "--quiet")); err != nil {
+	if err := runWithStderr(stageGit(ctx, path, "init", "--quiet")); err != nil {
 		return fmt.Errorf("initialize checkout: %w", err)
 	}
 	if err := importObjects(path); err != nil {
 		return fmt.Errorf("import checkout objects: %w", err)
 	}
-	if err := runWithStderr(git(ctx, path, "checkout", "--quiet", "--detach", sha)); err != nil {
+	if err := runWithStderr(stageGit(ctx, path, "checkout", "--quiet", "--detach", sha)); err != nil {
 		return fmt.Errorf("checkout commit: %w", err)
 	}
 	return nil
@@ -190,7 +199,7 @@ func (h localHelper) Bundle(ctx context.Context, dir, base, head string) (io.Rea
 	if !commitID.MatchString(base) || head != "HEAD" && !commitID.MatchString(head) {
 		return nil, errors.New("invalid bundle range")
 	}
-	return bundle(ctx, path, base, head)
+	return bundle(ctx, stageGit, path, base, head)
 }
 
 func (h localHelper) Remove(ctx context.Context, dir string) error {

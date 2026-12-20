@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/bketelsen/frosty/internal/delivery"
+	"github.com/bketelsen/frosty/internal/delivery/proof"
 	"github.com/bketelsen/frosty/internal/github"
 	"github.com/bketelsen/frosty/internal/store"
 )
@@ -74,7 +74,7 @@ func output(link string, parts []string, priority ...int) string {
 	return short + notice
 }
 
-func body(t store.Task, p delivery.Plan, link string) string {
+func body(t store.Task, p proof.Plan, link string) string {
 	spec := strings.ReplaceAll(p.Spec, "\r\n", "\n")
 	var first []string
 	for _, line := range strings.Split(strings.TrimSpace(spec), "\n") {
@@ -93,7 +93,7 @@ func body(t store.Task, p delivery.Plan, link string) string {
 	return output(link, parts, 0, 3, 1)
 }
 
-func checks(t store.Task, p delivery.Plan, link string) []github.CheckRun {
+func checks(t store.Task, p proof.Plan, link string) []github.CheckRun {
 	return []github.CheckRun{
 		{Name: "Frosty acceptance", HeadSHA: t.Candidate, DetailsURL: link, Summary: output(link, []string{"Acceptance passed", p.Check}, 1)},
 		{Name: "Frosty review", HeadSHA: t.Candidate, DetailsURL: link, Summary: output(link, []string{"Verdict: approve", t.Summary}, 1), Text: output(link, []string{t.PRSummary}, 0)},

@@ -21,18 +21,42 @@ func (c *Client) ApprovePull(ctx context.Context, user Token, repo string, n int
 	return err
 }
 
-type Review struct{ Login, State, CommitID string }
+type Review struct {
+	ID                     int64
+	Login, State, CommitID string
+}
 
-// GitHub returns reviews in chronological order, oldest first.
+// PullReviews returns the latest review per user.
 func (c *Client) PullReviews(ctx context.Context, tok Token, repo string, n int) ([]Review, error) {
-	repo, err := normalizeRepo(repo)
+	history, err := c.ReviewHistory(ctx, tok, repo, n)
 	if err != nil {
 		return nil, err
 	}
 	var reviews []Review
 	index := map[string]int{}
+	for _, r := range history {
+		login := strings.ToLower(r.Login)
+		i, ok := index[login]
+		if !ok {
+			i = len(reviews)
+			index[login] = i
+			reviews = append(reviews, Review{})
+		}
+		reviews[i] = r
+	}
+	return reviews, nil
+}
+
+// ReviewHistory includes earlier approvals even when a later review is a comment.
+func (c *Client) ReviewHistory(ctx context.Context, tok Token, repo string, n int) ([]Review, error) {
+	repo, err := normalizeRepo(repo)
+	if err != nil {
+		return nil, err
+	}
+	var reviews []Review
 	err = c.syncPages(ctx, tok.Value, fmt.Sprintf("/repos/%s/pulls/%d/reviews", repo, n), func(raw json.RawMessage) error {
 		var page []struct {
+			ID       int64
 			User     struct{ Login string }
 			State    string
 			CommitID string `json:"commit_id"`
@@ -41,17 +65,9 @@ func (c *Client) PullReviews(ctx context.Context, tok Token, repo string, n int)
 			return errors.New("github: invalid reviews")
 		}
 		for _, r := range page {
-			login := strings.ToLower(r.User.Login)
-			if login == "" {
-				continue
+			if r.User.Login != "" {
+				reviews = append(reviews, Review{ID: r.ID, Login: r.User.Login, State: r.State, CommitID: r.CommitID})
 			}
-			i, ok := index[login]
-			if !ok {
-				i = len(reviews)
-				index[login] = i
-				reviews = append(reviews, Review{})
-			}
-			reviews[i] = Review{r.User.Login, r.State, r.CommitID}
 		}
 		return nil
 	})
@@ -158,4 +174,19 @@ func (c *Client) CompareFiles(ctx context.Context, tok Token, repo, base, head s
 		remaining -= len(f.Patch)
 	}
 	return files, truncated, nil
+}
+
+// RerunFailedJobs must not replay a POST through a 307 or 308, including
+// redirects to the same origin. Keep the shared client's policy unchanged.
+func (c *Client) RerunFailedJobs(ctx context.Context, tok Token, repo string, id int64) error {
+	repo, err := normalizeRepo(repo)
+	if err != nil || id <= 0 {
+		return errors.New("github: invalid rerun target")
+	}
+	once := *c
+	hc := *c.http
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	once.http = &hc
+	_, err = once.REST(ctx, tok.Value, http.MethodPost, fmt.Sprintf("/repos/%s/actions/runs/%d/rerun-failed-jobs", repo, id), nil, nil)
+	return err
 }

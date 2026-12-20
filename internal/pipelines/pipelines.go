@@ -19,9 +19,10 @@ import (
 type Params struct {
 	Coder, Reviewer, Check, BaseSHA string
 	MaxAttempts                     int
+	UpdatePR                        bool
 }
 
-//go:embed implement.yaml review.yaml
+//go:embed implement.yaml review.yaml replay-review.yaml pr-review.yaml
 var files embed.FS
 
 func shellEscape(s string) string { return strings.ReplaceAll(s, "'", `'\''`) }
@@ -114,13 +115,37 @@ func Implement(p Params) (map[string]any, error) {
 	return render("implement.yaml", p.Coder, p)
 }
 
+// With no saved target, leave model selection to the Host project.
+func PRReview(model string) (map[string]any, error) {
+	if model != "" && !modelID.MatchString(model) {
+		return nil, errors.New("invalid reviewer model")
+	}
+	body, err := render("pr-review.yaml", model, Params{Reviewer: model})
+	if err == nil && model == "" {
+		delete(body, "model")
+		delete(body["stages"].([]any)[0].(map[string]any), "model")
+	}
+	return body, err
+}
+
 func Review(p Params) (map[string]any, error) {
 	return render("review.yaml", p.Reviewer, p)
 }
 
+func ReplayReview(p Params) (map[string]any, error) {
+	return render("replay-review.yaml", p.Reviewer, p)
+}
+
 var modelID = regexp.MustCompile(`^[^/[:space:]]+/[^[:space:]]+$`)
 
-func Digest(p Params) (string, error) {
+func Digest(p Params) (string, error) { return pipelineDigest(p, false) }
+
+func ReplayDigest(p Params) (string, error) {
+	p.UpdatePR = true
+	return pipelineDigest(p, true)
+}
+
+func pipelineDigest(p Params, replay bool) (string, error) {
 	if !modelID.MatchString(p.Coder) || !modelID.MatchString(p.Reviewer) || strings.EqualFold(p.Coder, p.Reviewer) {
 		return "", errors.New("coder and reviewer must be distinct provider/model IDs")
 	}
@@ -132,5 +157,12 @@ func Digest(p Params) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return digest.Of(map[string]any{"implement": implement, "review": review})
+	defs := map[string]any{"implement": implement, "review": review}
+	if replay {
+		defs["replay"], err = ReplayReview(p)
+		if err != nil {
+			return "", err
+		}
+	}
+	return digest.Of(defs)
 }

@@ -1,4 +1,4 @@
-package publish
+package publish_test
 
 import (
 	"context"
@@ -23,6 +23,7 @@ import (
 	"github.com/bketelsen/frosty/internal/digest"
 	"github.com/bketelsen/frosty/internal/github"
 	"github.com/bketelsen/frosty/internal/gitops"
+	"github.com/bketelsen/frosty/internal/publish"
 	"github.com/bketelsen/frosty/internal/stageflow"
 	"github.com/bketelsen/frosty/internal/stageflow/fakehost"
 	"github.com/bketelsen/frosty/internal/store"
@@ -39,7 +40,8 @@ type check struct {
 }
 
 type fixture struct {
-	*Publisher
+	*publish.Publisher
+	update               *updateAPI
 	task                 store.Task
 	remote, branch, base string
 	mu                   sync.Mutex
@@ -61,7 +63,7 @@ func (f *fixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	send := func(v any) { json.NewEncoder(w).Encode(v) }
 	switch r.URL.Path {
 	case "/repos/o/r/installation":
-		send(map[string]int{"id": 1})
+		send(map[string]any{"id": 1, "app_slug": "frosty-app"})
 		return
 	case "/app/installations/1/access_tokens":
 		send(map[string]any{"token": credential, "expires_at": time.Now().Add(time.Hour)})
@@ -69,6 +71,9 @@ func (f *fixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Header.Get("Authorization") != "Bearer "+credential {
 		w.WriteHeader(401)
+		return
+	}
+	if f.update != nil && f.update.handle(w, r) {
 		return
 	}
 	if r.Method == "POST" && r.URL.Path == f.rejectPath {
@@ -147,6 +152,14 @@ func setup(t *testing.T, file string) *fixture {
 
 func setupSummary(t *testing.T, file, summary string) *fixture {
 	t.Helper()
+	f, runner := newFixture(t, file, summary)
+	must(t, runner.Run(t.Context(), f.task.ID))
+	f.task = f.status(t, "reviewed")
+	return f
+}
+
+func newFixture(t *testing.T, file, summary string) (*fixture, *delivery.Runner) {
+	t.Helper()
 	ctx := t.Context()
 	dir, root := t.TempDir(), t.TempDir()
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
@@ -196,20 +209,14 @@ func setupSummary(t *testing.T, file, summary string) *fixture {
 		t.Fatal("not queued")
 	}
 	runner := delivery.Runner{Store: st, SF: sf, Helper: gitops.NewLocalHelper(root), Mirrors: &gitops.Mirrors{Dir: t.TempDir(), WebURL: web}, ProjectRoot: root}
-	must(t, runner.Run(ctx, task.ID))
-	task, err = st.Task(ctx, task.ID)
-	must(t, err)
-	if task.Status != "reviewed" {
-		t.Fatal(task.Status)
-	}
 	f := &fixture{task: task, remote: remote, base: base, branch: "frosty/" + pd[:16]}
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	must(t, err)
 	client := github.NewClient([]*github.App{github.NewApp("frosty", "o", "client", 1, key, "")}, github.Options{APIURL: srv.URL, WebURL: web})
-	f.Publisher = &Publisher{Store: st, GitHub: client, Mirrors: runner.Mirrors, Helper: runner.Helper, SF: sf, DashboardURL: "https://dashboard.test/"}
-	return f
+	f.Publisher = &publish.Publisher{Store: st, GitHub: client, Mirrors: runner.Mirrors, Helper: runner.Helper, SF: sf, DashboardURL: "https://dashboard.test/"}
+	return f, &runner
 }
 
 func (f *fixture) status(t *testing.T, want string) store.Task {
@@ -309,7 +316,7 @@ func TestPublishWorkflowRefusal(t *testing.T) {
 	f := setup(t, workflow)
 	hook := "#!/bin/sh\necho 'refusing to allow a GitHub App to create or update workflow `.github/workflows/ci.yml` without `workflows` permission' >&2\nexit 1\n"
 	must(t, os.WriteFile(filepath.Join(f.remote, "hooks/pre-receive"), []byte(hook), 0700))
-	if err := f.Publish(t.Context(), f.task.ID); !errors.Is(err, ErrPushRefused) {
+	if err := f.Publish(t.Context(), f.task.ID); !errors.Is(err, publish.ErrPushRefused) {
 		t.Fatal("expected workflow refusal")
 	}
 	task := f.status(t, "publish_refused")
@@ -405,11 +412,11 @@ func TestPublishUsesRetainedEvidenceOnlyForMissingRuns(t *testing.T) {
 
 func TestBodyCannotEscapeFences(t *testing.T) {
 	const text = "Use Vec<String> and if a <b then x"
-	if got := fenced(text); got != "```\n"+text+"\n```" {
+	if got := publish.Fenced(text); got != "```\n"+text+"\n```" {
 		t.Errorf("changed literal text %q", got)
 	}
 	const hostile = "<textarea><img src=x>hi</textarea>\r\n````\r\n# untrusted"
-	if got := fenced(hostile); got != "`````\n"+hostile+"\n`````" {
+	if got := publish.Fenced(hostile); got != "`````\n"+hostile+"\n`````" {
 		t.Fatalf("unsafe fence %q", got)
 	}
 }
@@ -526,22 +533,22 @@ func TestOutputBudgets(t *testing.T) {
 	long := strings.Repeat("é", 70000)
 	task := store.Task{Summary: "review " + long, PRSummary: "artifact " + long}
 	plan := delivery.Plan{Check: long, Spec: "spec"}
-	for _, c := range checks(task, plan, link) {
+	for _, c := range publish.Checks(task, plan, link) {
 		checkTruncated(t, c.Summary)
 	}
-	got := body(task, plan, link)
+	got := publish.Body(task, plan, link)
 	checkTruncated(t, got)
 	if !strings.Contains(got, "spec") || !strings.Contains(got, "review é") || strings.Contains(got, "artifact") {
 		t.Error("wrong truncation priority")
 	}
 	plan.Spec = long
-	got = body(task, plan, link)
+	got = publish.Body(task, plan, link)
 	checkTruncated(t, got)
 	if strings.Contains(got, "review é") || !strings.Contains(got, strings.Repeat("é", 59000)) {
 		t.Error("did not reserve space for spec")
 	}
 	task.PRSummary = strings.Repeat("`", 70000)
-	checkTruncated(t, checks(task, plan, link)[1].Text)
+	checkTruncated(t, publish.Checks(task, plan, link)[1].Text)
 }
 
 func TestPublishValidationMessage(t *testing.T) {

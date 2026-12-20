@@ -16,5 +16,51 @@
       </tbody>
     </table>
   </div>
+  <section>
+    <h2>Advisory reviews</h2>
+    {{range .Reviews}}
+    <div class="row">
+      <div class="main"><a href="/pr-reviews/{{.ID}}">{{.Repo}}#{{.Number}} · {{scrub .Title}}</a>
+        <div class="meta">{{printf "%.7s" .HeadSHA}} · {{scrub .Focus}}</div></div>
+      <span class="badge b-ice">{{if .Verdict}}{{.Verdict}}{{else}}{{.Status}}{{end}}</span>
+      {{template "stop-review" .}}
+    </div>
+    {{else}}<p class="empty">No advisory reviews yet.</p>{{end}}
+  </section>
+  {{if .GitHubConfigured}}
+  <details>
+    <summary>Request a CI rerun</summary>
+    <form class="panel decision" id="request-rerun" method="post" action="/reruns/request">
+      <label>Repository <input name="repo" required placeholder="owner/repo"></label>
+      <label>Workflow run ID <input name="run_id" required pattern="[1-9][0-9]*"></label>
+      <label>Reason <input name="reason" required></label>
+      <button class="btn" type="submit">Request rerun</button>
+      <p id="action-notice" role="status"></p>
+    </form>
+  </details>
+  {{end}}
 </main>
+{{end}}
+
+{{define "advisory"}}
+<main class="body batch">
+  <a href="/prs">← Pull requests</a>
+  {{with .Review}}
+  <h1>{{.Repo}}#{{.Number}} · {{scrub .Title}}</h1>
+  <p>Private advisory review · {{.Status}} · {{.Verdict}}</p>
+  {{template "stop-review" .}}
+  <p>Head <code class="sha">{{.HeadSHA}}</code></p>
+  {{with .MergeBase}}<p>Merge base <code class="sha">{{.}}</code></p>{{end}}
+  {{with .Focus}}<h2>Requested focus</h2><pre>{{scrub .}}</pre>{{end}}
+  {{with .Body}}<details><summary>PR description</summary><pre>{{scrub .}}</pre></details>{{end}}
+  {{with .Summary}}<h2>Review</h2><pre>{{scrub .}}</pre>{{end}}
+  {{if and .Findings (ne .Findings .Summary)}}<h2>Findings</h2><pre>{{scrub .Findings}}</pre>{{end}}
+  {{end}}
+</main>
+{{end}}
+
+{{define "stop-review"}}
+  {{if or (eq .Status "queued") (eq .Status "running")}}
+  <button class="btn danger" data-stop-review="/pr-reviews/{{.ID}}/stop">Stop</button>
+  {{end}}
 {{end}}

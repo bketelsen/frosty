@@ -3,6 +3,8 @@ package delivery
 import (
 	"context"
 	"log/slog"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -12,7 +14,14 @@ import (
 )
 
 type Scheduler struct {
-	Publisher interface {
+	Updater interface {
+		Refresh(context.Context, int64) error
+	}
+	refreshes  refreshQueue
+	admission  sync.Mutex
+	refreshing map[int64]string
+	released   chan struct{}
+	Publisher  interface {
 		Publish(context.Context, int64) error
 	}
 	CI       *ci.Watcher
@@ -39,12 +48,19 @@ func (s *Scheduler) Loop(ctx context.Context) {
 	defer ticker.Stop()
 	var workers sync.WaitGroup
 	defer workers.Wait()
+	if s.Runner != nil && s.Runner.SF != nil {
+		workers.Go(func() { s.watchQuestions(ctx) })
+	}
+	if s.Updater != nil {
+		s.released = make(chan struct{}, 1)
+		workers.Go(func() { s.watchUpdates(ctx) })
+	}
 	if s.CI != nil {
 		workers.Go(func() { s.WatchCI(ctx) })
 	}
 	var active sync.Map
 	finished := make(chan struct{}, 1)
-	launch := func(id int64, withdrawn bool) {
+	launch := func(id int64, stop bool) {
 		if _, busy := active.LoadOrStore(id, true); busy {
 			return
 		}
@@ -54,7 +70,7 @@ func (s *Scheduler) Loop(ctx context.Context) {
 			defer func() {
 				active.Delete(id)
 				// Retry unconfirmed starts on the periodic pass.
-				if withdrawn || err != nil {
+				if stop || err != nil {
 					return
 				}
 				// The final store change can arrive while the old worker still owns the slot.
@@ -63,7 +79,7 @@ func (s *Scheduler) Loop(ctx context.Context) {
 				default:
 				}
 			}()
-			if withdrawn {
+			if stop {
 				err = s.Runner.cancelOpen(ctx, id)
 			} else {
 				task, readErr := s.Store.Task(ctx, id)
@@ -81,18 +97,66 @@ func (s *Scheduler) Loop(ctx context.Context) {
 			}
 		})
 	}
+	var reviews sync.Map
+	launchReview := func(r store.PRReview) {
+		if _, busy := reviews.LoadOrStore(r.ID, true); busy {
+			return
+		}
+		workers.Go(func() {
+			err := s.Runner.RunPRReview(ctx, r.ID)
+			reviews.Delete(r.ID)
+			if err != nil {
+				if ctx.Err() == nil && s.Log != nil {
+					s.Log.Warn("advisory review failed", "review", r.ID)
+				}
+				return
+			}
+			select {
+			case finished <- struct{}{}:
+			default:
+			}
+		})
+	}
 	for ctx.Err() == nil {
 		if err := s.schedule(ctx, launch); err != nil && ctx.Err() == nil && s.Log != nil {
 			s.Log.Warn("could not schedule delivery work")
+		}
+		if err := s.scheduleReviews(ctx, launchReview); err != nil && ctx.Err() == nil && s.Log != nil {
+			s.Log.Warn("could not schedule advisory reviews")
 		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-changes:
 		case <-finished:
+		case <-s.released:
 		case <-ticker.C:
 		}
 	}
+}
+
+func (s *Scheduler) scheduleReviews(ctx context.Context, launchReview func(store.PRReview)) error {
+	reviews, err := s.Store.RunningPRReviews(ctx)
+	if err != nil {
+		return err
+	}
+	for _, r := range reviews {
+		launchReview(r)
+	}
+	for ctx.Err() == nil {
+		limits, err := s.Store.Limits(ctx, s.Defaults)
+		if err != nil {
+			return err
+		}
+		s.admission.Lock()
+		review, found, err := s.Store.NextPRReview(ctx, limits.MaxTasks, limits.MaxTasksPerRepo, slices.Collect(maps.Keys(s.refreshing)))
+		s.admission.Unlock()
+		if err != nil || !found {
+			return err
+		}
+		launchReview(review)
+	}
+	return ctx.Err()
 }
 
 func (s *Scheduler) schedule(ctx context.Context, launch func(int64, bool)) error {
@@ -116,7 +180,7 @@ func (s *Scheduler) schedule(ctx context.Context, launch func(int64, bool)) erro
 		if err != nil {
 			return err
 		}
-		if t.Status == "withdrawn" {
+		if needsCancellation(t) && !(t.Status == "error" && step.Status == "cancelled") {
 			launch(t.ID, true)
 		}
 	}
@@ -125,7 +189,9 @@ func (s *Scheduler) schedule(ctx context.Context, launch func(int64, bool)) erro
 		if err != nil {
 			return err
 		}
-		task, ok, err := s.Store.NextDelivery(ctx, limits.MaxTasks, limits.MaxTasksPerRepo, s.Publisher != nil)
+		s.admission.Lock()
+		task, ok, err := s.Store.NextDeliveryWithRefresh(ctx, limits.MaxTasks, limits.MaxTasksPerRepo, s.Publisher != nil, slices.Collect(maps.Keys(s.refreshing)))
+		s.admission.Unlock()
 		if err != nil || !ok {
 			return err
 		}

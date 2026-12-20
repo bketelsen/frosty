@@ -205,3 +205,51 @@ func TestCIWebhookDebounce(t *testing.T) {
 		want(3)
 	})
 }
+
+type refreshRecorder chan int64
+
+func (r refreshRecorder) Refresh(ctx context.Context, id int64) error { r <- id; return nil }
+func TestPushNoticeSchedulesRefresh(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st, p := trackedPR(t)
+		calls := make(refreshRecorder, 4)
+		scheduler := &delivery.Scheduler{Store: st, Updater: calls}
+		h := noticeHandler{st: st, scheduler: scheduler}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go scheduler.Loop(ctx)
+		synctest.Wait()
+		n := webhook.Notice{Event: "push", Repo: p.Repo, Ref: "refs/heads/other"}
+		h.HandleNotice(ctx, n)
+		time.Sleep(time.Minute)
+		n.Ref = "refs/heads/" + p.BaseBranch
+		h.HandleNotice(ctx, n)
+		time.Sleep(20 * time.Second)
+		h.HandleNotice(ctx, n)
+		time.Sleep(29 * time.Second)
+		synctest.Wait()
+		if len(calls) != 0 {
+			t.Fatal("unrelated or premature refresh")
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if len(calls) != 1 || <-calls != p.TaskID {
+			t.Fatal("missing or duplicate refresh")
+		}
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		if len(calls) != 1 || <-calls != p.TaskID {
+			t.Fatal("missing hourly refresh")
+		}
+		p.CIState = "failed"
+		if err := st.RecordCI(ctx, p, "stale_base", "moved", nil); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if len(calls) != 1 || <-calls != p.TaskID {
+			t.Fatal("missing stale base refresh")
+		}
+		cancel()
+		h.wg.Wait()
+	})
+}

@@ -101,7 +101,7 @@ func TestSecondPasskeyNeedsPasskey(t *testing.T) {
 func TestActionRoundTrip(t *testing.T) {
 	s, k := registered(t)
 	ctx := t.Context()
-	a := Action{"approve_pr", []string{"42"}, "abc", "Approve #42"}
+	a := Action{Kind: "approve_pr", Targets: []string{"42"}, Binding: "abc", Summary: "Approve #42"}
 	o, id, err := s.BeginAction(ctx, a)
 	if err != nil {
 		t.Fatal(err)

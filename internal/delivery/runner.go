@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"sync"
 	"time"
 
+	"github.com/bketelsen/frosty/internal/delivery/proof"
 	"github.com/bketelsen/frosty/internal/gitops"
 	"github.com/bketelsen/frosty/internal/redact"
 	"github.com/bketelsen/frosty/internal/stageflow"
@@ -27,73 +29,11 @@ type Runner struct {
 
 const WaitingForCapacity = "Waiting for Stageflow capacity"
 
-func capacityError(err error) bool {
-	var rejected *stageflow.Rejection
-	return errors.As(err, &rejected) && (rejected.Code == "busy_capacity" || rejected.Code == "busy_caller_quota")
-}
-
-var errUnavailable = errors.New("Stageflow unavailable after 10 minutes")
-
-// The retry window starts on failure. Healthy long polls can last for hours.
-func retry[T any](ctx context.Context, call func() (T, error)) (T, error) {
-	var zero T
-	var deadline time.Time
-	delay, capacityDelay := time.Second, 5*time.Second
-	for {
-		if err := ctx.Err(); err != nil {
-			return zero, err
-		}
-		v, err := call()
-		if err == nil {
-			return v, nil
-		}
-		if errors.Is(err, stageflow.ErrInvalidRequest) {
-			return zero, err
-		}
-		var interrupted *stageflow.ErrInterrupted
-		var rejected *stageflow.Rejection
-		if errors.As(err, &interrupted) {
-			return zero, errors.New("Stageflow was restarted and the run was interrupted")
-		}
-		if capacityError(err) {
-			deadline, delay = time.Time{}, time.Second
-			select {
-			case <-ctx.Done():
-				return zero, ctx.Err()
-			case <-time.After(capacityDelay):
-			}
-			capacityDelay = min(time.Minute, capacityDelay*2)
-			continue
-		}
-		if errors.As(err, &rejected) && (rejected.Code == "busy_checkout" || rejected.Status < 500 && rejected.Status != 429) {
-			return zero, errors.New("Stageflow rejected the request")
-		}
-		if deadline.IsZero() {
-			deadline = time.Now().Add(10 * time.Minute)
-		}
-		left := time.Until(deadline)
-		if left <= 0 {
-			return zero, errUnavailable
-		}
-		select {
-		case <-ctx.Done():
-			return zero, ctx.Err()
-		case <-time.After(min(left, delay)):
-		}
-		delay = min(30*time.Second, delay*2)
-		if !time.Now().Before(deadline) {
-			return zero, errUnavailable
-		}
-	}
-}
-
 func (r *Runner) Run(ctx context.Context, taskID int64) error {
 	if _, busy := r.active.LoadOrStore(taskID, true); busy {
 		return nil
 	}
 	defer r.active.Delete(taskID)
-	changes, unsubscribe := r.Store.Changes()
-	defer unsubscribe()
 	t, err := r.Store.Task(ctx, taskID)
 	if err != nil {
 		return err
@@ -111,8 +51,20 @@ func (r *Runner) Run(ctx context.Context, taskID int64) error {
 	if t.Status != "running" {
 		return nil
 	}
-	// A worker shutdown leaves the remote run alone. Only persisted withdrawals
-	// interrupt a long poll and request remote cancellation.
+	return r.runWorker(ctx, t, func(work context.Context) error { return r.deliver(work, &t) })
+}
+
+// Both initial delivery and updates honor withdrawals and resume after shutdown.
+func (r *Runner) runWorker(ctx context.Context, t store.Task, run func(context.Context) error) error {
+	taskID := t.ID
+	changes, unsubscribe := r.Store.Changes()
+	defer unsubscribe()
+	current, err := r.Store.Task(ctx, taskID)
+	if err != nil || current.Status != t.Status {
+		return err
+	}
+	// Interrupt the long poll as soon as the task leaves this worker's
+	// starting state. Shutdown alone leaves the remote run resumable.
 	work, cancel := context.WithCancel(ctx)
 	stopped := make(chan struct{})
 	go func() {
@@ -123,7 +75,7 @@ func (r *Runner) Run(ctx context.Context, taskID int64) error {
 				return
 			case <-changes:
 				current, err := r.Store.Task(work, taskID)
-				if err == nil && current.Status == "withdrawn" {
+				if err == nil && current.Status != t.Status {
 					cancel()
 					return
 				}
@@ -131,7 +83,7 @@ func (r *Runner) Run(ctx context.Context, taskID int64) error {
 		}
 	}()
 	for {
-		err = r.deliver(work, &t)
+		err = run(work)
 		if !errors.Is(err, errNewTry) {
 			break
 		}
@@ -145,14 +97,30 @@ func (r *Runner) Run(ctx context.Context, taskID int64) error {
 	if readErr != nil {
 		return readErr
 	}
-	if current.Status == "withdrawn" {
-		return r.cancelOpen(ctx, taskID)
+	if errors.Is(err, errQuestion) && !needsCancellation(current) {
+		// The worker itself parked this run for an answer.
+		return nil
 	}
-	if err != nil && current.Status == "running" {
+	if current.Status != t.Status {
+		if err == nil && !needsCancellation(current) {
+			return nil
+		}
+		if cancelErr := r.cancelOpen(ctx, taskID); cancelErr != nil {
+			return cancelErr
+		}
+		if errors.Is(err, context.Canceled) || errors.Is(err, store.ErrNotFound) || errors.Is(err, errQuestion) {
+			return nil
+		}
+		return err
+	}
+	if err != nil {
 		current.Status = "error"
 		current.Error = redact.Scrub(err.Error())
 		if saveErr := r.Store.UpdateTask(ctx, current); saveErr != nil {
 			return saveErr
+		}
+		if errors.Is(err, errArtifactQuestion) {
+			return errors.Join(err, r.cancelOpen(ctx, taskID))
 		}
 	}
 	return err
@@ -164,19 +132,38 @@ func (r *Runner) findRun(ctx context.Context, step store.Step) (string, bool, er
 		since = step.StartedAt.Add(-5 * time.Minute)
 	}
 	pipeline := "frosty-dry-run"
-	if step.Name == "review" {
+	if step.Name == "pr_review" {
+		pipeline = "frosty-pr-review"
+	} else if proof.StageID(step.Name) == "review" {
 		pipeline = "frosty-review"
 	}
 	return r.SF.FindRunByTaskID(ctx, step.StageflowTaskID, since, pipeline)
 }
 
+// Recover cancellations even if the worker stopped during dispatch.
+func needsCancellation(t store.Task) bool {
+	switch t.Status {
+	case "withdrawn", "closed", "merged", "error", "denied", "needs_scope", "budget_exhausted", "publish_refused", "reviewed":
+		return true
+	}
+	return false
+}
+
 func (r *Runner) cancelOpen(ctx context.Context, id int64) error {
+	task, err := r.Store.Task(ctx, id)
+	if err != nil || !needsCancellation(task) {
+		return err
+	}
+	status, reason := "cancelled", "task is no longer active"
+	if task.Status == "withdrawn" {
+		status, reason = "withdrawn", "withdrawn by Brian"
+	}
 	steps, err := r.Store.Steps(ctx, id)
 	if err != nil {
 		return err
 	}
 	for _, step := range steps {
-		if step.FinishedAt != nil {
+		if step.FinishedAt != nil || step.StageflowTaskID == "" && step.RunID == "" {
 			continue
 		}
 		if step.RunID == "" {
@@ -193,7 +180,7 @@ func (r *Runner) cancelOpen(ctx context.Context, id int64) error {
 			}
 			step.Outcome = "no run found after 2 minutes"
 		} else {
-			err = r.SF.CancelRun(ctx, step.RunID, "withdrawn by Brian")
+			err = r.SF.CancelRun(ctx, step.RunID, reason)
 			var rejected *stageflow.Rejection
 			switch {
 			case err == nil:
@@ -206,9 +193,14 @@ func (r *Runner) cancelOpen(ctx context.Context, id int64) error {
 				return errors.New("Stageflow cancellation not confirmed")
 			}
 		}
+		if task.Status == "error" && task.Error != store.HeadChanged && task.Error != store.BranchChanged {
+			if err = r.Store.MarkRunCancelled(ctx, step); err != nil && !errors.Is(err, store.ErrNotFound) {
+				return err
+			}
+			continue
+		}
 		now := time.Now().UTC()
-		step.Status = "withdrawn"
-		step.FinishedAt = &now
+		step.Status, step.FinishedAt = status, &now
 		if _, err = r.Store.SaveStep(ctx, step); err != nil {
 			return err
 		}
@@ -227,13 +219,16 @@ func (r *Runner) deliver(ctx context.Context, t *store.Task) error {
 	}
 	// Reconstruct the budget and checkout chain from completed steps, including
 	// the case where Frosty stopped between saving a receipt and updating Task.
-	remaining := p.Budget
-	sha, source, feedback, previous := p.BaseSHA, "", "", ""
-	for round := 1; remaining > 0; round++ {
+	return r.rounds(ctx, t, p, steps, 1, p.Budget, p.BaseSHA, "", nil)
+}
+
+func (r *Runner) rounds(ctx context.Context, t *store.Task, p Plan, steps []store.Step, first, remaining int, sha, feedback string, update map[string]any) error {
+	source, previous := "", ""
+	for round := first; remaining > 0; round++ {
 		// A failed try without a receipt was retired on Retry. Only the
 		// implementation history counts, never its acceptance copy or review.
 		for _, step := range steps {
-			if step.Round == round && step.Name == "implement" && retired(step) {
+			if step.Round == round && step.Name == "implement" && proof.Retired(step) {
 				remaining -= step.Attempts
 			}
 		}
@@ -242,7 +237,9 @@ func (r *Runner) deliver(ctx context.Context, t *store.Task) error {
 			return r.finish(ctx, t, "budget_exhausted", "Implementation attempts exhausted")
 		}
 		extra := map[string]any{}
-		if previous != "" {
+		maps.Copy(extra, update)
+		delete(extra, "owner_feedback")
+		if previous != "" || feedback != "" {
 			extra["feedback"] = feedback
 		}
 		impl, work, err := r.stage(ctx, t, p, steps, round, "implement", source, sha, remaining, extra)
@@ -251,7 +248,7 @@ func (r *Runner) deliver(ctx context.Context, t *store.Task) error {
 		}
 		remaining -= impl.Attempts
 		t.Round, t.AttemptsUsed = round, p.Budget-remaining
-		if findStep(steps, round, "acceptance").ID == 0 {
+		if proof.FindStep(steps, round, "acceptance").ID == 0 {
 			t.Step = "acceptance"
 			if err = r.Store.UpdateTask(ctx, *t); err != nil {
 				return err
@@ -269,10 +266,15 @@ func (r *Runner) deliver(ctx context.Context, t *store.Task) error {
 			return r.finish(ctx, t, "budget_exhausted", "Implementation verification failed")
 		}
 		sha, source = work.Candidate, impl.Checkout
-		t.Candidate = sha
+		t.Candidate, t.Verdict = sha, ""
 		extra = map[string]any{"candidate": sha, "implementation_run": impl.RunID, "attempt": work.Attempt}
+		maps.Copy(extra, update)
+		delete(extra, "conflict_paths")
+		delete(extra, "conflict_paths_omitted")
 		if previous != "" {
 			extra["previous_review"] = previous
+		}
+		if previous != "" || feedback != "" {
 			extra["implementer_claims"] = work.Summary
 		}
 		review, decision, err := r.stage(ctx, t, p, steps, round, "review", source, sha, remaining, extra)
@@ -282,6 +284,9 @@ func (r *Runner) deliver(ctx context.Context, t *store.Task) error {
 		t.Verdict, t.Summary, t.PRSummary = decision.Verdict, decision.Summary, decision.PRSummary
 		switch decision.Verdict {
 		case "approve":
+			if t.Status == "updating" {
+				return nil
+			}
 			return r.finish(ctx, t, "reviewed", "")
 		case "needs_scope":
 			return r.finish(ctx, t, "needs_scope", "")
@@ -299,31 +304,20 @@ func (r *Runner) deliver(ctx context.Context, t *store.Task) error {
 }
 
 func (r *Runner) finish(ctx context.Context, t *store.Task, status, reason string) error {
+	if t.Status == "updating" && status == "budget_exhausted" {
+		status = "needs_scope"
+	}
 	now := time.Now().UTC()
 	t.Status, t.FinishedAt, t.Error = status, &now, reason
 	return r.Store.UpdateTask(ctx, *t)
-}
-
-func findStep(steps []store.Step, round int, name string) store.Step {
-	for i := len(steps) - 1; i >= 0; i-- {
-		s := steps[i]
-		if s.Round == round && s.Name == name {
-			return s
-		}
-	}
-	return store.Step{}
 }
 
 // Rebuild from persisted history after retiring a try. This is also the
 // recovery path if the worker exits before creating its replacement.
 var errNewTry = errors.New("start next try")
 
-func retired(step store.Step) bool {
-	return step.FinishedAt != nil && step.Status == "failed" && step.Outcome == ""
-}
-
 func (r *Runner) getRun(ctx context.Context, id string) (stageflow.Run, error) {
-	return retry(ctx, func() (stageflow.Run, error) { return r.SF.GetRun(ctx, id) })
+	return stageflow.Retry(ctx, func() (stageflow.Run, error) { return r.SF.GetRun(ctx, id) })
 }
 
 // A nil run means the current try is still active and should be waited on.
@@ -346,7 +340,7 @@ func (r *Runner) terminalOnRetry(ctx context.Context, step store.Step) (*stagefl
 	if !interrupted {
 		return nil, nil
 	}
-	_, err = retry(ctx, func() (struct{}, error) {
+	_, err = stageflow.Retry(ctx, func() (struct{}, error) {
 		err := r.SF.CancelRun(ctx, step.RunID, "interrupted; retried by Brian")
 		var rejected *stageflow.Rejection
 		if errors.As(err, &rejected) && rejected.Status == 409 {
@@ -361,14 +355,18 @@ func (r *Runner) terminalOnRetry(ctx context.Context, step store.Step) (*stagefl
 	return &run, err
 }
 
-func (r *Runner) stage(ctx context.Context, t *store.Task, p Plan, steps []store.Step, round int, name, source, sha string, remaining int, extra map[string]any) (store.Step, receipt, error) {
-	step := findStep(steps, round, name)
-	var out receipt
+func (r *Runner) stage(ctx context.Context, t *store.Task, p Plan, steps []store.Step, round int, name, source, sha string, remaining int, extra map[string]any) (store.Step, proof.Receipt, error) {
+	step := proof.FindStep(steps, round, name)
+	var out proof.Receipt
 	nextTry := step.Try + 1
-	if retired(step) {
+	if proof.Retired(step) {
 		step = store.Step{}
 	}
 	if step.FinishedAt != nil {
+		if t.Status == "updating" && step.Status == "succeeded" {
+			out, err := proof.Recheck(ctx, r.SF, *t, p, step, sha, remaining, extra)
+			return step, out, err
+		}
 		err := json.Unmarshal([]byte(step.Outcome), &out)
 		return step, out, err
 	}
@@ -385,7 +383,7 @@ func (r *Runner) stage(ctx context.Context, t *store.Task, p Plan, steps []store
 			return step, out, err
 		}
 	}
-	req, err := request(p, t.PlanDigest, r.ProjectRoot, step, sha, remaining, extra)
+	req, err := proof.Request(p, t.PlanDigest, r.ProjectRoot, step, sha, remaining, extra)
 	if err != nil {
 		return step, out, err
 	}
@@ -426,14 +424,16 @@ func (r *Runner) stage(ctx context.Context, t *store.Task, p Plan, steps []store
 	}
 	// An empty history costs zero attempts. An unreadable history leaves
 	// the try open, so Retry cannot inadvertently restore spent attempts.
-	v, err := retry(ctx, func() (stageflow.Verification, error) { return r.SF.Verification(ctx, step.RunID, step.Name) })
+	v, err := stageflow.Retry(ctx, func() (stageflow.Verification, error) {
+		return r.SF.Verification(ctx, step.RunID, proof.StageID(step.Name))
+	})
 	if err != nil {
 		return step, out, err
 	}
 	step.Attempts = len(v.Attempts)
-	out, err = r.evidence(ctx, step, req, remaining, *terminal, v)
+	out, err = proof.Evidence(ctx, r.SF, step, req, remaining, *terminal, v)
 	if err != nil {
-		if ctx.Err() != nil || errors.Is(err, errUnavailable) {
+		if ctx.Err() != nil || errors.Is(err, stageflow.ErrUnavailable) {
 			return step, out, err
 		}
 		step.Status = "error"
@@ -477,7 +477,19 @@ func (r *Runner) wait(ctx context.Context, t *store.Task, step store.Step, remai
 	done := make(chan error, 1)
 	go func() {
 		for {
-			result, err := retry(waitCtx, func() (stageflow.WaitResult, error) { return r.SF.PollRun(waitCtx, step.RunID, "terminal") })
+			result, err := stageflow.Retry(waitCtx, func() (stageflow.WaitResult, error) { return r.SF.PollRun(waitCtx, step.RunID, "any") })
+			if err == nil && waiting(result) {
+				err = r.recordQuestion(waitCtx, step)
+				if err == nil || errors.Is(err, store.ErrQuestionAnswered) {
+					// wait_run can lag list_waiting or repeat a just-answered prompt.
+					select {
+					case <-time.After(time.Second):
+						continue
+					case <-waitCtx.Done():
+						err = waitCtx.Err()
+					}
+				}
+			}
 			if err != nil || result.Reason != "timeout" {
 				done <- err
 				return
@@ -535,7 +547,7 @@ func implementationProgress(v stageflow.Verification, prior, budget int) (string
 func (r *Runner) start(ctx context.Context, t *store.Task, step *store.Step, p Plan, req stageflow.StartRequest, source string, resume bool) error {
 	var localErr error
 	prepared := false
-	id, err := retry(ctx, func() (string, error) {
+	id, err := stageflow.Retry(ctx, func() (string, error) {
 		if resume {
 			id, found, err := r.findRun(ctx, *step)
 			if err != nil || found {
@@ -565,7 +577,7 @@ func (r *Runner) start(ctx context.Context, t *store.Task, step *store.Step, p P
 			return "", err
 		}
 		result, err := r.SF.StartRun(ctx, req)
-		if capacityError(err) && t.Step != WaitingForCapacity {
+		if stageflow.CapacityError(err) && t != nil && t.Step != WaitingForCapacity {
 			t.Step = WaitingForCapacity
 			if localErr = r.Store.UpdateTask(ctx, *t); localErr != nil {
 				return "", nil
@@ -590,15 +602,27 @@ func (r *Runner) prepare(ctx context.Context, p Plan, req stageflow.StartRequest
 		}
 		return nil
 	}
-	if err := r.Mirrors.Fetch(ctx, p.Repo, p.BaseSHA); err != nil {
-		return errors.New("could not fetch approved base")
+	var additional []string
+	if req.Pipeline["id"] == "frosty-pr-review" {
+		// FetchPull already pinned both inputs. A normal fetch would mirror every branch.
+		if p.BaseSHA != req.GitSHA {
+			additional = append(additional, p.BaseSHA)
+		}
+	} else if req.GitSHA == p.BaseSHA {
+		if err := r.Mirrors.Fetch(ctx, p.Repo, p.BaseSHA); err != nil {
+			return errors.New("could not fetch approved base")
+		}
 	}
-	bundle, err := r.Mirrors.Bundle(ctx, p.Repo, p.BaseSHA)
+	if _, conflict := req.Task.Input["conflict_paths"]; conflict {
+		old, _ := req.Task.Input["original_candidate"].(string)
+		additional = append(additional, old)
+	}
+	bundle, err := r.Mirrors.Bundle(ctx, p.Repo, req.GitSHA, additional...)
 	if err != nil {
 		return errors.New("could not bundle approved base")
 	}
 	defer bundle.Close()
-	if err = r.Helper.Create(ctx, req.Checkout, p.BaseSHA, bundle); err != nil {
+	if err = r.Helper.Create(ctx, req.Checkout, req.GitSHA, bundle); err != nil {
 		return errors.New("could not create stage checkout")
 	}
 	return nil

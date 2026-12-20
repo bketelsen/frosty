@@ -12,20 +12,28 @@ import (
 
 	"github.com/bketelsen/frosty/internal/delivery"
 	"github.com/bketelsen/frosty/internal/github"
+	"github.com/bketelsen/frosty/internal/stageflow"
 	"github.com/bketelsen/frosty/internal/store"
 )
 
 type API struct {
-	st    *store.Store
-	gh    *github.Client
-	users *github.UserTokens
-	login string
-	prMu  sync.Mutex
+	sf      *stageflow.Client
+	answers sync.Mutex
+	st      *store.Store
+	gh      *github.Client
+	users   *github.UserTokens
+	login   string
 }
 
 type Approver struct{ Login, Node, CredentialID string }
 
-func New(st *store.Store, _ *delivery.Scheduler) *API { return &API{st: st} }
+func New(st *store.Store, s *delivery.Scheduler) *API {
+	h := &API{st: st}
+	if s != nil && s.Runner != nil {
+		h.sf = s.Runner.SF
+	}
+	return h
+}
 
 func (h *API) WithGitHub(gh *github.Client, users *github.UserTokens, login string) {
 	h.gh, h.users, h.login = gh, users, login
@@ -135,14 +143,15 @@ func (h *API) ApproveAndMerge(ctx context.Context, id int64, head string, by App
 
 type pull struct {
 	store.PR
-	live github.Pull
-	read github.Token
+	builtBase string
+	live      github.Pull
+	read      github.Token
 }
 
 // PRPreview never authorizes an action. Audit a refused begin even though no
 // passkey assertion will be submitted for it.
 func (h *API) PRPreview(ctx context.Context, kind string, id int64, head string, by Approver) (store.PR, error) {
-	p, err := h.readPR(ctx, id, head)
+	p, err := h.readPR(ctx, id, head, CanApprove)
 	if err != nil {
 		return store.PR{}, h.audit(ctx, kind, id, head, by, func(row int64) error { return err })
 	}
@@ -153,7 +162,7 @@ func CanApprove(task store.Task, pr store.PR, head string) bool {
 	return (task.Status == "your_review" || task.Status == "approved") && task.ID == pr.TaskID && task.Repo == pr.Repo && pr.State == "open" && pr.CIState == "passed" && head != "" && pr.HeadSHA == head
 }
 
-func (h *API) readPR(ctx context.Context, id int64, head string) (pull, error) {
+func (h *API) readPR(ctx context.Context, id int64, head string, allowed func(store.Task, store.PR, string) bool) (pull, error) {
 	var p pull
 	pr, ok, err := h.st.PRByTask(ctx, id)
 	if err != nil {
@@ -169,12 +178,13 @@ func (h *API) readPR(ctx context.Context, id int64, head string) (pull, error) {
 		return p, ErrHeadMoved
 	}
 	task, err := h.st.Task(ctx, id)
-	if err != nil || !CanApprove(task, pr, head) {
+	if err != nil || !allowed(task, pr, head) {
 		return p, refusal("PR unavailable for review")
 	}
-	if h.gh == nil || h.users == nil {
+	if h.gh == nil {
 		return p, errGitHub
 	}
+	p.builtBase = task.BuiltBase()
 	p.PR = pr
 	p.read, err = h.gh.RepoToken(ctx, pr.Repo, github.ReadPermissions)
 	if err != nil {
@@ -201,7 +211,15 @@ func (h *API) refresh(ctx context.Context, p *pull) error {
 		}
 		return ErrHeadMoved
 	}
-	if live.BaseRef != p.BaseBranch || live.HeadRef != p.Branch || live.HeadRepo != "" && live.HeadRepo != p.Repo || live.BaseRepo != "" && live.BaseRepo != p.Repo || p.live.NodeID != "" && (p.live.NodeID != live.NodeID || p.live.BaseSHA != live.BaseSHA) {
+	if live.BaseRef != p.BaseBranch || live.HeadRef != p.Branch || live.HeadRepo != "" && live.HeadRepo != p.Repo || live.BaseRepo != "" && live.BaseRepo != p.Repo || p.live.NodeID != "" && p.live.NodeID != live.NodeID {
+		return refusal("PR target changed")
+	}
+	// Only approval actions refresh a previously read pull. A changed tip
+	// invalidates the binding even if it was a normal fast-forward.
+	if p.live.HeadSHA != "" && p.live.BaseSHA != live.BaseSHA {
+		if err := h.checkBase(ctx, *p, live.BaseSHA); err != nil {
+			return err
+		}
 		return refusal("PR target changed")
 	}
 	p.live, p.Draft = live, live.Draft
@@ -209,6 +227,9 @@ func (h *API) refresh(ctx context.Context, p *pull) error {
 }
 
 func (h *API) userToken(ctx context.Context, repo string) (github.Token, error) {
+	if h.users == nil {
+		return github.Token{}, errGitHub
+	}
 	app, _, err := h.gh.InstallationForRepo(ctx, repo)
 	if err != nil {
 		return github.Token{}, errGitHub
@@ -243,6 +264,23 @@ func (h *API) mergeSettings(ctx context.Context, p pull) (string, error) {
 	return "", refusal("no allowed merge method")
 }
 
+func (h *API) checkBase(ctx context.Context, p pull, tip string) error {
+	if p.builtBase == "" || tip == "" {
+		return errGitHub
+	}
+	contains, err := h.gh.ContainsBase(ctx, p.read, p.Repo, p.builtBase, tip)
+	if err != nil {
+		return errGitHub
+	}
+	if !contains {
+		if err := h.st.MarkBaseRewritten(ctx, p.PR, p.builtBase); err != nil {
+			return errStore
+		}
+		return refusal("base rewritten")
+	}
+	return nil
+}
+
 func (h *API) actPR(ctx context.Context, id int64, head string, merge bool, approvalID int64) (result error) {
 	var posted string
 	defer func() {
@@ -250,9 +288,9 @@ func (h *API) actPR(ctx context.Context, id int64, head string, merge bool, appr
 			result = movedAfterPost(posted)
 		}
 	}()
-	h.prMu.Lock()
-	defer h.prMu.Unlock()
-	p, err := h.readPR(ctx, id, head)
+	unlock := h.st.LockPRDecision()
+	defer unlock()
+	p, err := h.readPR(ctx, id, head, CanApprove)
 	if err != nil {
 		return err
 	}
@@ -281,6 +319,9 @@ func (h *API) actPR(ctx context.Context, id int64, head string, merge bool, appr
 		}
 	}
 	if err = h.refresh(ctx, &p); err != nil {
+		return err
+	}
+	if err = h.checkBase(ctx, p, p.live.BaseSHA); err != nil {
 		return err
 	}
 	if !approved {

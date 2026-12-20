@@ -1,5 +1,6 @@
 {{define "work"}}
 <main class="body" data-init="@get('/live/work')" aria-label="Work">
+  <p id="action-notice" role="status"></p>
   {{template "work-content" .}}
 </main>
 {{end}}
@@ -25,6 +26,26 @@
     <div class="row you">
       <div class="main"><div class="title">Batch #{{.ID}}</div><div class="meta">Awaiting approval</div></div>
       <a class="btn you" href="/batches/{{.ID}}">View batch</a>
+    </div>
+    {{end}}
+    {{range .Questions}}
+    <div class="row you">
+      <div class="main"><div class="title">{{.StageID}} asks · Task #{{.TaskID}}</div>
+        <div>{{if .Message}}{{scrub .Message}}{{else}}{{len .SubQuestions}} questions{{end}}</div></div>
+      <a class="btn you" href="/questions/{{.ID}}">Answer 🔑</a>
+      <button class="btn danger" data-on:click="@post('/work/{{.TaskID}}/withdraw')">Withdraw</button>
+    </div>
+    {{end}}
+    {{range .Reruns}}
+    <div class="row you decision">
+      <div class="main"><div class="summary">{{rerunSummary .}}</div>
+        <div class="meta">Requested by {{.RequestedBy}} · {{scrub .Reason}}</div></div>
+      {{if eq .Status "unknown"}}
+      <span>GitHub may or may not have rerun this; check the run</span>
+      {{else}}
+      <button class="btn you" data-kind="approve_rerun" data-target="{{.ID}}" data-binding="{{.Binding}}">Approve 🔑</button>
+      {{end}}
+      <button class="btn" data-on:click="@post('/reruns/{{.ID}}/dismiss')">Dismiss</button>
     </div>
     {{end}}
     {{range .Needs}}
@@ -74,7 +95,8 @@
       </div>
       <div class="steps">{{range .Segments}}<div class="step {{.State}}"><i></i>{{.Label}}</div>{{end}}</div>
       <a class="btn" href="/tasks/{{.ID}}">Details</a>
-      {{if eq .Status "running"}}<button class="btn danger" data-on:click="@post('/work/{{.ID}}/stop')">Stop</button>{{end}}
+      {{if and (eq .Status "updating") (eq .Step "publish")}}<span>the PR is being updated; try again in a moment</span>
+      {{else if or (eq .Status "running") (eq .Status "updating")}}<button class="btn danger" data-on:click="@post('/work/{{.ID}}/stop')">Stop</button>{{end}}
     </div>
     {{else}}<div class="row empty">Nothing running.</div>{{end}}
   </section>

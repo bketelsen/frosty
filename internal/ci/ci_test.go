@@ -507,3 +507,18 @@ func TestCheckPersistentAPIErrors(t *testing.T) {
 	outage.Store(true)
 	poll(12*time.Minute, false)
 }
+
+func TestCIComparesReplayedBase(t *testing.T) {
+	w, pr := watchTask(t, time.Minute)
+	task, err := w.Store.Task(t.Context(), pr.TaskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task.UpdateBase = baseSHA
+	task.PlanJSON = `{"base_sha":"cccccccccccccccccccccccccccccccccccccccc"}`
+	w.GitHub = fakeGitHub(t, nil, greenRun, nil, "diverged")
+	d, err := w.checkHead(t.Context(), task, pr, time.Minute)
+	if err != nil || d.status != "stale_base" {
+		t.Fatal(d, err)
+	}
+}

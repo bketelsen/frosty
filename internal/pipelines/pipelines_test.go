@@ -180,3 +180,27 @@ func TestPipelineInterpolation(t *testing.T) {
 		}
 	}
 }
+
+func TestReplayReviewUsesApprovedChecks(t *testing.T) {
+	p := params()
+	p.Check = "printf '%s' ok\ntrue"
+	r := stage(t, ReplayReview, p)
+	checks := r["verify"].([]any)
+	if len(checks) != 3 || checks[1].(object)["id"] != "decision" || !strings.Contains(checks[1].(object)["run"].(string), "completion-candidate-envelope.json") || !reflect.DeepEqual(checks[2], stage(t, Implement, p)["verify"].([]any)[2]) {
+		t.Fatal(checks)
+	}
+	r["verify"] = checks[:1]
+	if !reflect.DeepEqual(r, stage(t, Review, p)) {
+		t.Fatal("replay changed the independent review")
+	}
+}
+
+func TestPRReviewStageTimeout(t *testing.T) {
+	body, err := PRReview("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := body["stages"].([]any)[0].(map[string]any)["timeout_ms"]; got != 1800000 {
+		t.Fatal(got)
+	}
+}
