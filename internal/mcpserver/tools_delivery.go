@@ -92,13 +92,14 @@ func deliveryTools(s *mcp.Server, a *agentapi.API) {
 		}
 		return jsonResult(1)(preview, nil)
 	})
-	add(s, "list_work", "List delivery tasks with PR and CI status, optionally filtered by task status.", func(ctx context.Context, in struct {
+	add(s, "list_work", "List delivery tasks as compact rows (status, step, attempts, PR number and URL, CI state, error), optionally filtered by task status. Rows leave out the plan, spec, review summaries and feedback; get_work has the full record.", func(ctx context.Context, in struct {
 		paging
 		Status string `json:"status,omitempty"`
 	}) (string, error) {
 		tasks, err := a.ListWork(ctx, in.Status)
 		for i := range tasks {
-			wrapWorkText(&tasks[i])
+			t := &tasks[i]
+			t.Error = workText(&agentapi.WorkTask{Task: store.Task{Repo: t.Repo}, HeadSHA: t.HeadSHA}, t.Step, t.Error)
 		}
 		return jsonResult(in.Page)(tasks, err)
 	})

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/bketelsen/frosty/internal/config"
 	"github.com/bketelsen/frosty/internal/delivery"
@@ -193,13 +194,39 @@ func workTask(t store.Task, pr store.PR) WorkTask {
 	return WorkTask{Task: t, PRURL: pr.URL, HeadSHA: pr.HeadSHA, CIState: pr.CIState}
 }
 
+// WorkSummary is the compact row list_work returns. It leaves out the plan,
+// spec, review summaries and feedback; get_work has the full record. HeadSHA
+// is not encoded; callers use it to label the error text's source.
+type WorkSummary struct {
+	ID           int64      `json:"id"`
+	BatchID      int64      `json:"batch_id"`
+	Position     int        `json:"position"`
+	Name         string     `json:"name"`
+	Title        string     `json:"title"`
+	Repo         string     `json:"repo"`
+	Status       string     `json:"status"`
+	Step         string     `json:"step"`
+	Round        int        `json:"round"`
+	AttemptsUsed int        `json:"attempts_used"`
+	Budget       int        `json:"budget"`
+	PRNumber     int        `json:"pr_number,omitempty"`
+	PRURL        string     `json:"pr_url,omitempty"`
+	CIState      string     `json:"ci_state,omitempty"`
+	Error        string     `json:"error"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
+	StartedAt    *time.Time `json:"started_at"`
+	FinishedAt   *time.Time `json:"finished_at"`
+	HeadSHA      string     `json:"-"`
+}
+
 type Work struct {
 	Task      WorkTask         `json:"task"`
 	Steps     []store.Step     `json:"steps"`
 	Questions []store.Question `json:"questions,omitempty"`
 }
 
-func (a *API) ListWork(ctx context.Context, status string) ([]WorkTask, error) {
+func (a *API) ListWork(ctx context.Context, status string) ([]WorkSummary, error) {
 	var filters []string
 	if strings.TrimSpace(status) != "" {
 		filters = append(filters, status)
@@ -216,9 +243,16 @@ func (a *API) ListWork(ctx context.Context, status string) ([]WorkTask, error) {
 	for _, pr := range prs {
 		byTask[pr.TaskID] = pr.PR
 	}
-	out := make([]WorkTask, len(tasks))
+	out := make([]WorkSummary, len(tasks))
 	for i, t := range tasks {
-		out[i] = workTask(t, byTask[t.ID])
+		pr := byTask[t.ID]
+		out[i] = WorkSummary{
+			ID: t.ID, BatchID: t.BatchID, Position: t.Position, Name: t.Name, Title: t.Title, Repo: t.Repo,
+			Status: t.Status, Step: t.Step, Round: t.Round, AttemptsUsed: t.AttemptsUsed, Budget: t.Budget,
+			PRNumber: pr.Number, PRURL: pr.URL, CIState: pr.CIState, Error: t.Error,
+			CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, StartedAt: t.StartedAt, FinishedAt: t.FinishedAt,
+			HeadSHA: pr.HeadSHA,
+		}
 	}
 	return out, nil
 }

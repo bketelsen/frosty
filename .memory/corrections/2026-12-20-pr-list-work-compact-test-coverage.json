@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-20",
+  "scope": "internal/mcpserver tests",
+  "correction": "A test for a projection must assert every retained field, the omitted ones against a populated record, a filter with matching and non-matching rows, and a page that crosses the 59000-character boundary; one fixture row proves none of that.",
+  "evidence": "Review of candidate 6c374ad on bketelsen/frosty mcp-compact-work: the list_work test checked only PR metadata and omitted keys, had a single task so the status filter was untested, and no test read a later page",
+  "promoted_to": "internal/mcpserver/mcpserver_test.go"
+}
