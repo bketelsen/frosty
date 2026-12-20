@@ -111,10 +111,25 @@ func (s *Store) OpenPRs(ctx context.Context) ([]PR, error) {
 	return collect(ctx, s, scanPR, "SELECT "+prCols+" FROM pull_requests WHERE state='open' ORDER BY task_id")
 }
 
-// PendingCI excludes open PRs already waiting on the owner or stopped by a
-// head change. Only these PRs need poll timers and webhook wakeups.
-func (s *Store) PendingCI(ctx context.Context) ([]PR, error) {
-	return collect(ctx, s, scanPR, "SELECT "+prCols+" FROM pull_requests WHERE state='open' AND task_id IN (SELECT id FROM tasks WHERE status='ci') ORDER BY task_id")
+type PendingPR struct {
+	TaskID        int64
+	Repo, HeadSHA string
+	Number        int
+	Merging       bool
+	StartedAt     time.Time
+}
+
+// PendingCI schedules every merging task for reconciliation. Only a recorded
+// wait authorizes a mutation. Never use the PR creation time for a merge.
+func (s *Store) PendingCI(ctx context.Context) ([]PendingPR, error) {
+	return collect(ctx, s, func(r scanner) (PendingPR, error) {
+		var p PendingPR
+		err := r.Scan(&p.TaskID, &p.Repo, &p.HeadSHA, &p.Number, &p.Merging, (*timestamp)(&p.StartedAt))
+		return p, err
+	}, `SELECT p.task_id,p.repo,p.head_sha,p.number,t.status='merging',
+ CASE WHEN t.status='merging' THEN COALESCE(m.started_at,t.updated_at) ELSE p.created_at END
+ FROM pull_requests p JOIN tasks t ON t.id=p.task_id LEFT JOIN merge_waits m ON m.task_id=p.task_id
+ WHERE p.state='open' AND t.status IN ('ci','merging') ORDER BY p.task_id`)
 }
 
 func (s *Store) PRDetailsByTask(ctx context.Context, id int64) (PRDetails, bool, error) {
@@ -183,9 +198,9 @@ func (s *Store) RecordCI(ctx context.Context, p PR, status, summary string, fail
 const HeadChanged = "PR head changed outside Frosty"
 
 // ApplyPRNotice updates the PR and stops any in-flight wait in one transaction.
-// Ignore unrelated repositories, duplicate closes and unchanged synchronizations.
+// Ignore unrelated repositories, duplicate closes and unchanged synchronizations outside merge waits.
 func (s *Store) ApplyPRNotice(ctx context.Context, repo string, number int, action, head string, merged bool) error {
-	if action != "closed" && (action != "synchronize" || head == "") {
+	if action != "closed" && action != "base_changed" && (action != "synchronize" || head == "") {
 		return nil
 	}
 	err := s.deliveryWrite(ctx, "updated PR", func(tx *sql.Tx) (string, error) {
@@ -198,12 +213,27 @@ func (s *Store) ApplyPRNotice(ctx context.Context, repo string, number int, acti
 				status = "merged"
 			}
 			err = tx.QueryRowContext(ctx, `UPDATE pull_requests SET state=?,updated_at=? WHERE repo=? AND number=? AND state='open' RETURNING task_id`, status, now, repo, number).Scan(&taskID)
+		} else if action == "base_changed" {
+			status, reason = "stale_base", "PR base changed before merge"
+			err = tx.QueryRowContext(ctx, `UPDATE pull_requests SET ci_state='pending',ci_summary=?,failures='[]',updated_at=?
+ WHERE repo=? AND number=? AND state='open' AND task_id IN (SELECT id FROM tasks WHERE status IN ('merging','your_review','approved')) RETURNING task_id`, reason, now, repo, number).Scan(&taskID)
 		} else {
 			status, reason = "error", HeadChanged
 			err = tx.QueryRowContext(ctx, `UPDATE pull_requests SET head_sha=?,ci_state='pending',ci_summary='',failures='[]',updated_at=?
- WHERE repo=? AND number=? AND state='open' AND head_sha<>? RETURNING task_id`, head, now, repo, number, head).Scan(&taskID)
+ WHERE repo=? AND number=? AND state='open' AND (head_sha<>? OR task_id IN (SELECT task_id FROM merge_waits)) RETURNING task_id`, head, now, repo, number, head).Scan(&taskID)
 		}
 		if err != nil {
+			return "", err
+		}
+		if action != "closed" {
+			// Audit the canceled authorization with its original owner and binding.
+			if _, err = tx.ExecContext(ctx, `INSERT INTO approvals(kind,targets,binding,login,node,credential_id,outcome,at)
+ SELECT a.kind,a.targets,m.head,a.login,a.node,a.credential_id,'refused: head moved before merge',?
+ FROM merge_waits m JOIN approvals a ON a.id=m.approval_id WHERE m.task_id=?`, now, taskID); err != nil {
+				return "", err
+			}
+		}
+		if _, err = tx.ExecContext(ctx, "DELETE FROM merge_waits WHERE task_id=?", taskID); err != nil {
 			return "", err
 		}
 		if _, err = tx.ExecContext(ctx, `UPDATE tasks SET status=?,error=?,updated_at=?,finished_at=? WHERE id=?`, status, reason, now, now, taskID); err != nil {

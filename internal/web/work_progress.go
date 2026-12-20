@@ -103,6 +103,10 @@ func (s *Server) readWork(ctx context.Context) (workPage, error) {
 		switch task.Status {
 		case "needs_scope", "budget_exhausted", "error", "your_review", "ci_failed", "publish_refused", "stale_base":
 			p.Needs = append(p.Needs, task)
+		case "approved", "merging":
+			row := progress(task)
+			row.Segments = []segment{{task.Status, "now"}}
+			p.Running = append(p.Running, row)
 		case "running", "publishing", "ci":
 			if task.Step == delivery.WaitingForCapacity {
 				task.Step = stages[task.ID]

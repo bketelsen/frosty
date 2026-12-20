@@ -23,7 +23,7 @@ func TestApproveBatchRejectsStaleDigest(t *testing.T) {
 	}
 	d, _ := delivery.BatchDigest([]delivery.Plan{p})
 	h := New(st, nil)
-	by := Approver{Login: "owner", Node: "desktop"}
+	by := Approver{Login: "owner", Node: "desktop", CredentialID: "key"}
 	for _, changed := range []bool{false, true} {
 		if changed {
 			p.Spec = "changed"
