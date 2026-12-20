@@ -85,6 +85,20 @@ func (s *Scheduler) watchUpdates(ctx context.Context) {
 	defer sweep.Stop()
 	timer := time.NewTimer(time.Hour)
 	defer timer.Stop()
+	// Due refreshes live only in memory, so a restart (every deploy) drops
+	// them. Sweep once at start rather than waiting an hour for the ticker;
+	// Refresh does nothing for a PR that already contains its base.
+	sweepOpen := func() {
+		prs, err := s.Store.OpenPRs(ctx)
+		if err == nil {
+			for _, p := range prs {
+				pending[p.TaskID] = true
+			}
+		} else if s.Log != nil && ctx.Err() == nil {
+			s.Log.Warn("could not list PRs for refresh")
+		}
+	}
+	sweepOpen()
 	for ctx.Err() == nil {
 		now := time.Now()
 		wake, next := s.refreshes.drain(now, pending)
@@ -198,14 +212,7 @@ func (s *Scheduler) watchUpdates(ctx context.Context) {
 			default:
 			}
 		case <-sweep.C:
-			prs, err := s.Store.OpenPRs(ctx)
-			if err == nil {
-				for _, p := range prs {
-					pending[p.TaskID] = true
-				}
-			} else if s.Log != nil && ctx.Err() == nil {
-				s.Log.Warn("could not list PRs for refresh")
-			}
+			sweepOpen()
 		}
 	}
 }

@@ -248,3 +248,23 @@ func TestWaitingRefreshHoldsNextSlot(t *testing.T) {
 		return current.Status == "running"
 	})
 }
+
+// Due refreshes are kept only in memory, so a fresh start must find open PRs
+// that need bringing up to date without waiting for a base push or the
+// hourly sweep.
+func TestRefreshSweepsOpenPRsAtStart(t *testing.T) {
+	f := newUpdate(t, 3, successful)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	b := blockingRefresh{make(chan struct{}), make(chan struct{})}
+	s := &Scheduler{Store: f.Store, Updater: b, Defaults: config.Limits{MaxTasks: 2, MaxTasksPerRepo: 1}, released: make(chan struct{}, 1)}
+	done := make(chan struct{})
+	go func() { defer close(done); s.watchUpdates(ctx) }()
+	defer func() { cancel(); <-done }()
+	select {
+	case <-b.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("open PR was not refreshed at start")
+	}
+	close(b.release)
+}
