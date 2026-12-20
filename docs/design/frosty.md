@@ -96,6 +96,7 @@ Rules that make this hold:
 
 - Inside `frosty serve`, the MCP handlers receive an **agent interface** that has no human-only methods at all; it is a separate Go type, not a flag. The dashboard handlers use the **human interface**, whose human-only methods require a verified passkey assertion bound to the action (§10). Keep the two in separate packages so an MCP handler cannot import the human side.
 - The webhook process forwards only `{app_id, event, action, delivery_id, installation_id, repo, number or ref}`. The worker re-reads state from GitHub before acting on anything. A forged or replayed delivery can at worst cause an extra refresh. The worker dedupes `X-GitHub-Delivery` ids.
+- A missed delivery is caught by polling. The CI watcher reads the PR of every task waiting for CI or a merge. Every five minutes, a reconciler reads each open PR whose task waits on the owner (Your review, approved, CI failed) and records a merge, a close or a push to its branch outside Frosty, as the `pull_request` webhook would have.
 - GitHub tokens exist only in `frosty serve`'s memory. Never on disk, in git config, in remote URLs, in logs, in Stageflow task input, or in the stage account's environment. Git operations pass tokens per command (for example `http.extraHeader` through `-c`), never persisted.
 - `frosty serve` is the only SQLite writer.
 
