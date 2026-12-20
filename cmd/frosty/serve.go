@@ -183,6 +183,7 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	dashboard.WithHuman(human, keys, cfg.GitHub.UserLogin)
 	collector, api := newMemoryAPI(st, client, cfg.GitHub.APIURL, log)
 	dashboard.WithReader(collector.Reader)
+	dashboard.WithRefresh(collector.Refresh)
 	api.WithLimits(cfg.Limits)
 	api.WithGitHubLogin(cfg.GitHub.UserLogin)
 	mcp := mcpserver.Handler(mcpserver.New(api, version, log), log)

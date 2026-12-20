@@ -14,16 +14,19 @@ import (
 
 type memoryPage struct {
 	pageLayout
-	Watches  []watchRow
-	Findings []findingRow
-	Plans    []planRow
+	Watches []watchRow
+	// CanCheck, CanReview and CanRerun say whether the existing path behind
+	// each snapshot action is available; the buttons render only then.
+	CanCheck, CanReview, CanRerun bool
+	Findings                      []findingRow
+	Plans                         []planRow
 }
 
 func (memoryPage) Title() string { return "Memory" }
 
 type watchRow struct {
 	store.Watch
-	Items []store.SnapshotItem
+	Items []watchItem
 }
 
 type findingRow struct {
@@ -41,6 +44,9 @@ func (s *Server) readMemory(ctx context.Context) (memoryPage, error) {
 	var page memoryPage
 	page.Identity, _ = tsauth.FromContext(ctx)
 	page.GitHubConfigured = s.github != nil
+	page.CanCheck = s.canCheck()
+	page.CanReview = s.canReview()
+	page.CanRerun = s.canRerun()
 	watches, err := s.st.Watches(ctx)
 	if err != nil {
 		return page, err
@@ -50,7 +56,11 @@ func (s *Server) readMemory(ctx context.Context) (memoryPage, error) {
 		if err != nil {
 			return page, err
 		}
-		page.Watches = append(page.Watches, watchRow{w, items})
+		row := watchRow{Watch: w}
+		for _, item := range items {
+			row.Items = append(row.Items, s.watchItem(ctx, w.Repo, item, page))
+		}
+		page.Watches = append(page.Watches, row)
 	}
 	findings, err := s.st.Findings(ctx, "", "")
 	if err != nil {
