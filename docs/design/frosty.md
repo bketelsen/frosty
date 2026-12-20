@@ -304,7 +304,7 @@ Every page ends with a footer reading "Frosty <version>", the value `frosty vers
 
 ### 11.2 Pull requests
 
-- List of Frosty PRs (open first) with CI state, Frosty review verdict, Brian's review state, behind-base indicator.
+- List of Frosty PRs (open first) with CI state, Frosty review verdict, Brian's review state, behind-base indicator. Brian's review state and the behind-base indicator are read live for open PRs only; merged and closed rows show what Frosty stored, with no GitHub request.
 - PR page: title, repo, link to GitHub, base and head SHAs, up-to-date indicator; checks on the exact head including the two Frosty check runs; "How Frosty got here" (spec link, attempts used, review rounds, reviewer notes); file list; unified diff (from the PR files or compare API, read token; large diffs truncated with a link to GitHub; syntax highlighting optional).
 - Action bar: Send back to Frosty, Approve as bketelsen 🔑, Approve and merge 🔑. States clearly that actions apply only to the head shown. If the head changes while the page is open, it reloads to the new head.
 - Also lists advisory reviews of non-Frosty PRs requested through `request_pr_review`.
