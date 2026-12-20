@@ -29,6 +29,7 @@ func New(api *agentapi.API, version string, log *slog.Logger) *mcp.Server {
 	githubTools(srv, api)
 	deliveryTools(srv, api)
 	prTools(srv, api)
+	prompts(srv)
 	return srv
 }
 
