@@ -42,6 +42,9 @@ func TestPromptsListedAndServed(t *testing.T) {
 		"Say how parity is reached", "same pinned version", "Forbid a hand-written replacement",
 		"rather than hunt for edge cases", "real loader or linter", "repository's rule wins",
 		".github/workflows/", "acceptance check command", "leave the approach", "reviewer can run tools the coder doesn't have",
+		"Name the mechanism", "Accepted outcomes", "For the reviewer", "highest-ID step", "Give a rule with a fallback", "out of layout tasks",
+		"Check every claim about today's code", "identifiers keep today's handling", "Make the path rules agree with the tests",
+		"Keep the specs in a batch consistent", "Never build an identifier", "starts from the same base",
 	} {
 		if !strings.Contains(strings.ToLower(draft), strings.ToLower(want)) {
 			t.Errorf("write-draft lacks %q", want)
