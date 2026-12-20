@@ -180,7 +180,10 @@ func (s *Scheduler) schedule(ctx context.Context, launch func(int64, bool)) erro
 		if err != nil {
 			return err
 		}
-		if needsCancellation(t) && !(t.Status == "error" && step.Status == "cancelled") {
+		if t.Status == "error" && step.Status == "cancelled" {
+			continue
+		}
+		if needsCancellation(t) {
 			launch(t.ID, true)
 		}
 	}

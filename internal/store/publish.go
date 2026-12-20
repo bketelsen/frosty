@@ -189,7 +189,7 @@ func (s *Store) RecordCI(ctx context.Context, p PR, status, summary string, fail
  ON CONFLICT(task_id,round,name,try) DO UPDATE SET status=excluded.status,finished_at=excluded.finished_at,outcome=excluded.outcome`, step, stamp(p.CreatedAt), finished, summary, p.TaskID)
 		return fmt.Sprint(p.TaskID), err
 	})
-	if errors.Is(err, sql.ErrNoRows) {
+	if err == sql.ErrNoRows {
 		return nil
 	}
 	return err
@@ -208,16 +208,17 @@ func (s *Store) ApplyPRNotice(ctx context.Context, repo string, number int, acti
 		var taskID int64
 		var err error
 		status, reason := "closed", ""
-		if action == "closed" {
+		switch action {
+		case "closed":
 			if merged {
 				status = "merged"
 			}
 			err = tx.QueryRowContext(ctx, `UPDATE pull_requests SET state=?,updated_at=? WHERE repo=? AND number=? AND state='open' RETURNING task_id`, status, now, repo, number).Scan(&taskID)
-		} else if action == "base_changed" {
+		case "base_changed":
 			status, reason = "stale_base", "PR base changed before merge"
 			err = tx.QueryRowContext(ctx, `UPDATE pull_requests SET ci_state='pending',ci_summary=?,failures='[]',updated_at=?
  WHERE repo=? AND number=? AND state='open' AND task_id IN (SELECT id FROM tasks WHERE status IN ('merging','your_review','approved')) RETURNING task_id`, reason, now, repo, number).Scan(&taskID)
-		} else {
+		default:
 			status, reason = "error", HeadChanged
 			err = tx.QueryRowContext(ctx, `UPDATE pull_requests SET head_sha=?,ci_state='pending',ci_summary='',failures='[]',updated_at=?
  WHERE repo=? AND number=? AND state='open' AND (head_sha<>? OR task_id IN (SELECT task_id FROM merge_waits))
@@ -253,7 +254,7 @@ func (s *Store) ApplyPRNotice(ctx context.Context, repo string, number int, acti
 		_, err = tx.ExecContext(ctx, `UPDATE steps SET status=?,outcome=?,finished_at=? WHERE task_id=? AND name IN ('ci','publish') AND finished_at=''`, status, reason, now, taskID)
 		return fmt.Sprint(taskID), err
 	})
-	if errors.Is(err, sql.ErrNoRows) {
+	if err == sql.ErrNoRows {
 		return nil
 	}
 	return err

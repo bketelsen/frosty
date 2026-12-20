@@ -65,28 +65,30 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	}
 	return true
 }
-func sendPrompt(w http.ResponseWriter, o json.RawMessage, id, summary string) {
+func (s *Server) sendPrompt(w http.ResponseWriter, o json.RawMessage, id, summary string) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{"options": o, "challenge_id": id, "summary": summary})
+	if err := json.NewEncoder(w).Encode(map[string]any{"options": o, "challenge_id": id, "summary": summary}); err != nil {
+		s.log.Error("send passkey prompt")
+	}
 }
 func passkeyError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, passkey.ErrNeedsPasskey):
-		http.Error(w, "Register a passkey in Settings first.", 409)
+		http.Error(w, "Register a passkey in Settings first.", http.StatusConflict)
 	case errors.Is(err, passkey.ErrSetup):
-		http.Error(w, "Check the setup code printed at startup. After five failed attempts, wait 15 minutes.", 403)
+		http.Error(w, "Check the setup code printed at startup. After five failed attempts, wait 15 minutes.", http.StatusForbidden)
 	default:
-		http.Error(w, "Passkey verification failed or expired. Try again.", 403)
+		http.Error(w, "Passkey verification failed or expired. Try again.", http.StatusForbidden)
 	}
 }
 func decisionError(w http.ResponseWriter, err error) {
 	if errors.Is(err, humanapi.ErrHeadMoved) {
 		w.Header().Set("Frosty-Head-Changed", "true")
-		http.Error(w, "New commits; review the new head", 409)
+		http.Error(w, "New commits; review the new head", http.StatusConflict)
 		return
 	}
-	http.Error(w, err.Error(), 409)
+	http.Error(w, err.Error(), http.StatusConflict)
 }
 
 func (s *Server) beginRegistration(w http.ResponseWriter, r *http.Request) {
@@ -101,7 +103,7 @@ func (s *Server) beginRegistration(w http.ResponseWriter, r *http.Request) {
 		passkeyError(w, err)
 		return
 	}
-	sendPrompt(w, o, id, "Register your first passkey")
+	s.sendPrompt(w, o, id, "Register your first passkey")
 }
 
 type finishRequest struct {
@@ -218,7 +220,7 @@ func (s *Server) beginAction(w http.ResponseWriter, r *http.Request) {
 		passkeyError(w, err)
 		return
 	}
-	sendPrompt(w, o, id, a.Summary)
+	s.sendPrompt(w, o, id, a.Summary)
 }
 func approver(r *http.Request, credential string) humanapi.Approver {
 	owner, _ := tsauth.FromContext(r.Context())
@@ -239,7 +241,7 @@ func (s *Server) finishPasskeyAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.Kind == "add_passkey" {
-		sendPrompt(w, cred.Registration, cred.RegistrationID, a.Summary)
+		s.sendPrompt(w, cred.Registration, cred.RegistrationID, a.Summary)
 		return
 	}
 	if a.Kind == "remove_passkey" {

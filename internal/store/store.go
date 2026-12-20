@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -54,6 +55,14 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		return nil, fmt.Errorf("open database %q: %w", path, err)
 	}
 	return s, nil
+}
+
+// Defer rollback after BeginTx. A commit or automatic rollback on context
+// cancellation leaves the transaction done. Preserve any other failure.
+func rollback(tx *sql.Tx, result *error) {
+	if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+		*result = errors.Join(*result, fmt.Errorf("rollback: %w", err))
+	}
 }
 
 func (s *Store) Close() error                       { return s.db.Close() }

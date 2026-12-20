@@ -172,7 +172,10 @@ func TestApproveRerunRechecksAttempt(t *testing.T) {
 func TestRerunWritesUnknownBeforePost(t *testing.T) {
 	f := reruns(t, "", true)
 	r := f.request(t)
-	if f.approve(t, r) == nil || f.approve(t, r) == nil || f.posts.Load() != 1 {
+	if f.approve(t, r) == nil {
+		t.Fatal("expected the first approval to fail")
+	}
+	if f.approve(t, r) == nil || f.posts.Load() != 1 {
 		t.Fatal("unsafe retry")
 	}
 	if row, _ := f.Rerun(t.Context(), r.ID); row.Status != "unknown" {

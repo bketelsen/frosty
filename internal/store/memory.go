@@ -311,7 +311,7 @@ func (s *Store) UpdateWatchResult(ctx context.Context, repo string, lastSuccess,
 	return s.change(ctx, `UPDATE watches SET last_success=?,next_due=?,attention=?,error=?,updated_at=? WHERE repo=?`, stamp(lastSuccess), stamp(nextDue), attention, errText, stamp(time.Now()), repo)
 }
 
-func (s *Store) SaveSnapshot(ctx context.Context, snap Snapshot, items []SnapshotItem) error {
+func (s *Store) SaveSnapshot(ctx context.Context, snap Snapshot, items []SnapshotItem) (err error) {
 	repo, err := repository(snap.Repo)
 	if err != nil {
 		return err
@@ -334,7 +334,7 @@ func (s *Store) SaveSnapshot(ctx context.Context, snap Snapshot, items []Snapsho
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer rollback(tx, &err)
 	if _, err = tx.ExecContext(ctx, `INSERT INTO snapshots(id,repo,observed_at,snapshot,items) VALUES(?,?,?,?,?)`, snap.ID, repo, stamp(snap.ObservedAt), string(data), string(evidence)); err != nil {
 		return err
 	}

@@ -203,7 +203,7 @@ func bundle(ctx context.Context, command func(context.Context, string, ...string
 	pins := make(map[string]string)
 	cleanup := func() {
 		for ref, sha := range pins {
-			command(context.WithoutCancel(ctx), dir, "update-ref", "-d", ref, sha).Run()
+			_ = command(context.WithoutCancel(ctx), dir, "update-ref", "-d", ref, sha).Run()
 		}
 	}
 	for _, sha := range append([]string{head}, additional...) {

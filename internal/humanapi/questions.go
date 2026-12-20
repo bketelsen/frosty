@@ -88,7 +88,7 @@ func (h *API) AnswerQuestion(ctx context.Context, id int64, answer Answer, by Ap
 		if answerErr != nil {
 			waiting, _, checkErr := h.sf.CheckPrompt(ctx, q.RunID, q.StageID, q.PromptID)
 			if checkErr != nil || waiting {
-				return errors.New("Stageflow did not confirm the answer")
+				return errors.New("could not confirm the answer with Stageflow")
 			}
 		}
 		if err := h.st.CompleteQuestion(ctx, id); err != nil && !errors.Is(err, store.ErrNotFound) {

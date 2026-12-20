@@ -210,7 +210,10 @@ func NewWithStatus(t *testing.T, owner string, linked bool, status string) *Fixt
 			fmt.Fprintf(w, `{"status":"diverged","merge_base_commit":{"sha":%q}}`, MergeBase)
 		case root + "/compare/" + MergeBase + "..." + f.Head:
 			f.Compared = true
-			json.NewEncoder(w).Encode(map[string]any{"files": []github.PullFile{{Filename: "main.go", Status: "modified", Additions: 1, Deletions: 1, Patch: f.Patch}}})
+			files := []github.PullFile{{Filename: "main.go", Status: "modified", Additions: 1, Deletions: 1, Patch: f.Patch}}
+			if err := json.NewEncoder(w).Encode(map[string]any{"files": files}); err != nil {
+				t.Errorf("write comparison response: %v", err)
+			}
 		default:
 			t.Error("unexpected path", path)
 			http.NotFound(w, r)

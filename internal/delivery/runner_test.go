@@ -441,7 +441,7 @@ func TestRunnerInterruptedIsRetryable(t *testing.T) {
 		t.Fatal("interrupted wait stuck")
 	}
 	got, err := f.Store.Task(t.Context(), f.task.ID)
-	if err != nil || got.Status != "error" || !strings.Contains(got.Error, "Stageflow was restarted and the run was interrupted") {
+	if err != nil || got.Status != "error" || !strings.Contains(got.Error, "the run was interrupted when Stageflow restarted") {
 		t.Fatal(got, err)
 	}
 	if err = f.Store.RetryTask(t.Context(), got.ID); err != nil {

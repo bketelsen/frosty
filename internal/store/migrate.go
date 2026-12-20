@@ -57,7 +57,7 @@ func (s *Store) migrate(ctx context.Context) error {
 	return nil
 }
 
-func (s *Store) applyMigration(ctx context.Context, version int, name string) error {
+func (s *Store) applyMigration(ctx context.Context, version int, name string) (err error) {
 	script, err := migrations.ReadFile("migrations/" + name)
 	if err != nil {
 		return err
@@ -66,7 +66,7 @@ func (s *Store) applyMigration(ctx context.Context, version int, name string) er
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer rollback(tx, &err)
 	if _, err := tx.ExecContext(ctx, string(script)); err != nil {
 		return err
 	}

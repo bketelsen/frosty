@@ -11,7 +11,7 @@ func CapacityError(err error) bool {
 	return errors.As(err, &rejected) && (rejected.Code == "busy_capacity" || rejected.Code == "busy_caller_quota")
 }
 
-var ErrUnavailable = errors.New("Stageflow unavailable after 10 minutes")
+var ErrUnavailable = errors.New("cannot reach Stageflow after 10 minutes")
 
 // The retry window starts on failure. Healthy long polls can last for hours.
 func Retry[T any](ctx context.Context, call func() (T, error)) (T, error) {
@@ -32,7 +32,7 @@ func Retry[T any](ctx context.Context, call func() (T, error)) (T, error) {
 		var interrupted *ErrInterrupted
 		var rejected *Rejection
 		if errors.As(err, &interrupted) {
-			return zero, errors.New("Stageflow was restarted and the run was interrupted")
+			return zero, errors.New("the run was interrupted when Stageflow restarted")
 		}
 		if CapacityError(err) {
 			deadline, delay = time.Time{}, time.Second
@@ -45,7 +45,7 @@ func Retry[T any](ctx context.Context, call func() (T, error)) (T, error) {
 			continue
 		}
 		if errors.As(err, &rejected) && (rejected.Code == "busy_checkout" || rejected.Status < 500 && rejected.Status != 429) {
-			return zero, errors.New("Stageflow rejected the request")
+			return zero, errors.New("the request was rejected by Stageflow")
 		}
 		if deadline.IsZero() {
 			deadline = time.Now().Add(10 * time.Minute)

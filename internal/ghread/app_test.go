@@ -43,7 +43,7 @@ func TestAppReads(t *testing.T) {
 			}
 			json.NewEncoder(w).Encode(map[string]any{"token": token, "expires_at": time.Now().Add(time.Hour)})
 		default:
-			http.Error(w, `{"message":"`+token+`"}`, 503)
+			http.Error(w, `{"message":"`+token+`"}`, http.StatusServiceUnavailable)
 		}
 	}))
 	defer auth.Close()
@@ -60,11 +60,11 @@ func TestAppReads(t *testing.T) {
 			w.Header().Set("Link", `<next>; rel="next"`)
 			fmt.Fprint(w, `{"n":1}`)
 		case "/repos/a/private/log", "/repos/a/public/log":
-			http.Redirect(w, r, "/download", 302)
+			http.Redirect(w, r, "/download", http.StatusFound)
 		case "/download":
 			fmt.Fprint(w, "log")
 		case "/repos/a/private/error":
-			http.Error(w, token, 403)
+			http.Error(w, token, http.StatusForbidden)
 		default:
 			t.Error("unexpected API request", r.URL.Path)
 			http.NotFound(w, r)

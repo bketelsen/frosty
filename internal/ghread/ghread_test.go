@@ -44,7 +44,7 @@ func TestAnonymousTextFollowsRedirect(t *testing.T) {
 		w.Write([]byte("log"))
 	}))
 	defer dst.Close()
-	src := httptest.NewServer(http.RedirectHandler(dst.URL, 302))
+	src := httptest.NewServer(http.RedirectHandler(dst.URL, http.StatusFound))
 	defer src.Close()
 	got, err := (Anonymous{APIURL: src.URL}).Text(t.Context(), "a/b", "/log")
 	if err != nil || got != "log" {
