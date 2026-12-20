@@ -205,6 +205,10 @@ func (s *Store) RecordCI(ctx context.Context, p PR, status, summary string, fail
 
 const HeadChanged = "PR head changed outside Frosty"
 
+// BaseChangedCarried is the task error when a base change canceled a merge
+// wait and its approval carries to a same-patch replay (ADR-0024).
+const BaseChangedCarried = "PR base changed before merge; the approval carries to a same-patch replay"
+
 // ApplyPRNotice updates the PR and stops any in-flight wait in one transaction.
 // Ignore unrelated repositories, duplicate closes and unchanged synchronizations outside merge waits.
 func (s *Store) ApplyPRNotice(ctx context.Context, repo string, number int, action, head string, merged bool) error {
@@ -245,11 +249,34 @@ func (s *Store) ApplyPRNotice(ctx context.Context, repo string, number int, acti
 				reason = BranchChanged
 			}
 		}
+		carried := false
+		if action == "base_changed" {
+			// Only the base moved: keep the approval for a clean same-patch
+			// replay of the approved head (ADR-0024). External tasks are never
+			// replayed, so their approvals are not carried.
+			res, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO carried_approvals(task_id,approval_id,head,method,replay_commit,approved_at,created_at)
+ SELECT m.task_id,m.approval_id,m.head,m.method,'',a.at,? FROM merge_waits m JOIN approvals a ON a.id=m.approval_id JOIN tasks t ON t.id=m.task_id
+ WHERE m.task_id=? AND t.external=0`, now, taskID)
+			if err != nil {
+				return "", err
+			}
+			n, err := res.RowsAffected()
+			if err != nil {
+				return "", err
+			}
+			carried = n > 0
+		} else if _, err = tx.ExecContext(ctx, "DELETE FROM carried_approvals WHERE task_id=?", taskID); err != nil {
+			return "", err
+		}
 		if action != "closed" {
 			// Audit the canceled authorization with its original owner and binding.
+			outcome := "refused: head moved before merge"
+			if carried {
+				outcome = "carried: base moved before merge; waiting for a same-patch replay"
+			}
 			if _, err = tx.ExecContext(ctx, `INSERT INTO approvals(kind,targets,binding,login,node,credential_id,outcome,at)
- SELECT a.kind,a.targets,m.head,a.login,a.node,a.credential_id,'refused: head moved before merge',?
- FROM merge_waits m JOIN approvals a ON a.id=m.approval_id WHERE m.task_id=?`, now, taskID); err != nil {
+ SELECT a.kind,a.targets,m.head,a.login,a.node,a.credential_id,?,?
+ FROM merge_waits m JOIN approvals a ON a.id=m.approval_id WHERE m.task_id=?`, outcome, now, taskID); err != nil {
 				return "", err
 			}
 		}
@@ -264,7 +291,11 @@ func (s *Store) ApplyPRNotice(ctx context.Context, repo string, number int, acti
 			// A finished task stays finished; the PR row and wait cleanup above still apply.
 			return fmt.Sprint(taskID), nil
 		}
-		if _, err = tx.ExecContext(ctx, `UPDATE tasks SET status=?,error=?,updated_at=?,finished_at=? WHERE id=?`, status, reason, now, now, taskID); err != nil {
+		taskError := reason
+		if carried {
+			taskError = BaseChangedCarried
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE tasks SET status=?,error=?,updated_at=?,finished_at=? WHERE id=?`, status, taskError, now, now, taskID); err != nil {
 			return "", err
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE steps SET status=?,outcome=?,finished_at=? WHERE task_id=? AND name IN ('ci','publish') AND finished_at=''`, status, reason, now, taskID)

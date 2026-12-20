@@ -56,11 +56,74 @@ func (s *Store) RecordPRDecision(ctx context.Context, p PR, wait *MergeWait) err
 		if err := changed(tx.ExecContext(ctx, `UPDATE tasks SET status=?,updated_at=?,finished_at='',error='' WHERE id=? AND status IN ('your_review','approved')`, status, now, p.TaskID)); err != nil {
 			return "", err
 		}
+		// A fresh passkey decision replaces any approval carried from an
+		// earlier head (ADR-0024).
+		if _, err := tx.ExecContext(ctx, "DELETE FROM carried_approvals WHERE task_id=?", p.TaskID); err != nil {
+			return "", err
+		}
 		if wait != nil {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO merge_waits(task_id,approval_id,head,base_sha,method,workflow_since,started_at)
  VALUES(?,?,?,?,?,?,?)`, p.TaskID, wait.ApprovalID, wait.Head, wait.BaseSHA, wait.Method, stamp(wait.WorkflowSince), stamp(wait.StartedAt)); err != nil {
 				return "", err
 			}
+		}
+		return fmt.Sprint(p.TaskID), nil
+	})
+}
+
+// CarriedApproval is an owner's merge approval whose wait ended only because
+// the base moved (ADR-0024). It can become a merge wait again only for the
+// clean same-patch replay of Head that BeginUpdate recorded in ReplayCommit.
+type CarriedApproval struct {
+	TaskID, ApprovalID         int64
+	Head, Method, ReplayCommit string
+	ApprovedAt, CreatedAt      time.Time
+}
+
+func (s *Store) CarriedApproval(ctx context.Context, taskID int64) (CarriedApproval, bool, error) {
+	var c CarriedApproval
+	err := s.db.QueryRowContext(ctx, `SELECT task_id,approval_id,head,method,replay_commit,approved_at,created_at FROM carried_approvals WHERE task_id=?`, taskID).
+		Scan(&c.TaskID, &c.ApprovalID, &c.Head, &c.Method, &c.ReplayCommit, (*timestamp)(&c.ApprovedAt), (*timestamp)(&c.CreatedAt))
+	if errors.Is(err, sql.ErrNoRows) {
+		return CarriedApproval{}, false, nil
+	}
+	return c, err == nil, err
+}
+
+// DropCarriedApproval deletes exactly the carry that was read, so a stale
+// caller never removes a newer one.
+func (s *Store) DropCarriedApproval(ctx context.Context, c CarriedApproval) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM carried_approvals WHERE task_id=? AND approval_id=? AND head=? AND replay_commit=?`,
+		c.TaskID, c.ApprovalID, c.Head, c.ReplayCommit)
+	return err
+}
+
+// CarryToMergeWait turns a carried approval into a merge wait for the replayed
+// head, with the same guards RecordPRDecision applies to a wait. The wait keeps
+// the original approval's ID; a separate approvals row audits the carry. Any
+// guard miss returns ErrNotFound and changes nothing.
+func (s *Store) CarryToMergeWait(ctx context.Context, p PR, c CarriedApproval, wait MergeWait) error {
+	if wait.Head != p.HeadSHA || wait.ApprovalID != c.ApprovalID || c.TaskID != p.TaskID || wait.BaseSHA == "" || wait.StartedAt.IsZero() || wait.WorkflowSince.IsZero() {
+		return errors.New("invalid merge wait")
+	}
+	return s.deliveryWrite(ctx, "merging task", func(tx *sql.Tx) (string, error) {
+		now := stamp(time.Now())
+		if err := changed(tx.ExecContext(ctx, `DELETE FROM carried_approvals WHERE task_id=? AND replay_commit=? AND approval_id=?`, p.TaskID, p.HeadSHA, c.ApprovalID)); err != nil {
+			return "", err
+		}
+		if err := changed(tx.ExecContext(ctx, `UPDATE pull_requests SET draft=0,ci_state='pending',ci_summary='Waiting for required merge checks',updated_at=? WHERE task_id=? AND repo=? AND number=? AND state='open' AND head_sha=? AND ci_state='passed' AND base_branch=?`, now, p.TaskID, p.Repo, p.Number, p.HeadSHA, p.BaseBranch)); err != nil {
+			return "", err
+		}
+		if err := changed(tx.ExecContext(ctx, `UPDATE tasks SET status='merging',updated_at=?,finished_at='',error='' WHERE id=? AND status='your_review'`, now, p.TaskID)); err != nil {
+			return "", err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO merge_waits(task_id,approval_id,head,base_sha,method,workflow_since,started_at)
+ VALUES(?,?,?,?,?,?,?)`, p.TaskID, wait.ApprovalID, wait.Head, wait.BaseSHA, wait.Method, stamp(wait.WorkflowSince), stamp(wait.StartedAt)); err != nil {
+			return "", err
+		}
+		if err := changed(tx.ExecContext(ctx, `INSERT INTO approvals(kind,targets,binding,login,node,credential_id,outcome,at)
+ SELECT kind,targets,?,login,node,credential_id,?,? FROM approvals WHERE id=?`, wait.Head, fmt.Sprintf("carried from %.7s (same patch); merging", c.Head), now, c.ApprovalID)); err != nil {
+			return "", err
 		}
 		return fmt.Sprint(p.TaskID), nil
 	})

@@ -62,6 +62,18 @@ func (s *Store) BeginUpdate(ctx context.Context, id int64, r Replay) error {
 		if err != nil {
 			return "", err
 		}
+		// A carried approval survives only a clean same-patch replay of the
+		// head it covered (ADR-0024). Every other update drops it.
+		if r.Kind == "needs_verification" && r.SamePatch && r.Commit != "" {
+			if _, err = tx.ExecContext(ctx, "DELETE FROM carried_approvals WHERE task_id=? AND head<>?", id, r.Old); err != nil {
+				return "", err
+			}
+			if _, err = tx.ExecContext(ctx, "UPDATE carried_approvals SET replay_commit=? WHERE task_id=? AND head=?", r.Commit, id, r.Old); err != nil {
+				return "", err
+			}
+		} else if _, err = tx.ExecContext(ctx, "DELETE FROM carried_approvals WHERE task_id=?", id); err != nil {
+			return "", err
+		}
 		if r.Kind != "already_included" {
 			r.Base = base
 		}
@@ -132,11 +144,17 @@ func (s *Store) MarkBaseRewritten(ctx context.Context, pr PR, base string) error
  AND EXISTS (SELECT 1 FROM pull_requests WHERE task_id=tasks.id AND state='open' AND head_sha=? AND base_branch=?)`, reason, now, now, pr.TaskID, pr.HeadSHA, pr.BaseBranch)); err != nil {
 			return "", err
 		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM carried_approvals WHERE task_id=?", pr.TaskID); err != nil {
+			return "", err
+		}
 		_, err := tx.ExecContext(ctx, `UPDATE steps SET status='failed',outcome=?,finished_at=? WHERE task_id=? AND name='ci' AND finished_at=''`, reason, now, pr.TaskID)
 		return fmt.Sprint(pr.TaskID), err
 	})
 	if err == ErrNotFound {
-		return nil
+		// A task already in stale_base, as after a base change that saved a
+		// carry, misses the guard above. A rewritten base still never carries
+		// an approval (ADR-0024).
+		_, err = s.db.ExecContext(ctx, "DELETE FROM carried_approvals WHERE task_id=?", pr.TaskID)
 	}
 	return err
 }

@@ -196,6 +196,15 @@ func (w *Watcher) Check(ctx context.Context, taskID int64) (bool, error) {
 		// A concurrent close, merge or head change won the guarded update.
 		return true, nil
 	}
+	if err == nil && d.status == "your_review" {
+		// The scheduler cancels ctx once the task leaves ci, which this
+		// write just did. Give the carry its own bounded context.
+		carryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		defer cancel()
+		if cerr := w.carryApproval(carryCtx, task, pr); cerr != nil && w.Log != nil {
+			w.Log.Warn("could not carry the merge approval", "task", taskID)
+		}
+	}
 	return err == nil && d.status != "ci", err
 }
 

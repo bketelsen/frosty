@@ -36,6 +36,7 @@ Docs are split by the question they answer:
 - [0021 — Make reviews converge and scope replay reviews to the replay](adr/0021-make-reviews-converge-and-scope-replay-reviews-to-the-replay.md)
 - [0022 — Keep host problems from spending attempts](adr/0022-keep-host-problems-from-spending-attempts.md)
 - [0023 — Keep bases fresh and let the owner order the queue](adr/0023-keep-bases-fresh-and-let-the-owner-order-the-queue.md)
+- [0024 — Carry a merge approval across a same-patch replay](adr/0024-carry-a-merge-approval-across-a-same-patch-replay.md)
 
 ### Org-wide decisions
 

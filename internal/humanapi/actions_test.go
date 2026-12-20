@@ -421,8 +421,13 @@ func TestMergeWaitInvalidatedByPushOrBaseChange(t *testing.T) {
 			if _, err := w.Check(ctx, f.PR.TaskID); err != nil {
 				t.Fatal(err)
 			}
+			// A moved base carries the approval to a same-patch replay (ADR-0024).
+			outcome := "carried: base moved before merge; waiting for a same-patch replay"
+			if want == "error" {
+				outcome = "refused: head moved before merge"
+			}
 			rows, err := f.Approvals(ctx)
-			if err != nil || len(rows) != 2 || rows[1].Binding != prtest.Head || rows[1].Kind != "approve_merge" || rows[1].Login != brian.Login || rows[1].Outcome != "refused: head moved before merge" {
+			if err != nil || len(rows) != 2 || rows[1].Binding != prtest.Head || rows[1].Kind != "approve_merge" || rows[1].Login != brian.Login || rows[1].Outcome != outcome {
 				t.Error(rows, err)
 			}
 			checkStatus(t, f, want)
