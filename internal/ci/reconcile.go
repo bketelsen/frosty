@@ -16,7 +16,8 @@ import (
 const ReconcileInterval = 5 * time.Minute
 
 // Reconciler is the fallback for a missed pull_request webhook. For each open
-// PR whose task waits on the owner (store.OwnerWaitPRs) it reads the PR from
+// PR whatever its task's status (store.OwnerWaitPRs; tasks in ci or merging
+// are left to the CI watcher) it reads the PR from
 // GitHub and applies what a webhook would have: a merge, a close, or a push
 // to the branch outside Frosty. It never writes to GitHub.
 type Reconciler struct {
