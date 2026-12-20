@@ -215,7 +215,7 @@ Entities (names indicative; the builder owns the schema):
 A task moves through these steps; each is a segment of its progress bar:
 
 1. **Draft**: Claude writes the spec (`save_draft`). Each draft needs an acceptance check command and a Conventional Commits title of at most 72 characters. The title becomes the PR title and the commit message.
-2. **Awaiting approval**: Claude submits drafts as a batch (`submit_batch`). Appears in Needs you.
+2. **Awaiting approval**: Claude submits drafts as a batch (`submit_batch`). Appears in Needs you. When Brian approves the batch, Frosty deletes the drafts it was built from, unless one was saved again after submission; each task keeps its own copy of the approved plan. A denied or withdrawn batch keeps its drafts for revision.
 3. **Queued**: Brian approved; waits for a slot. Two configurable limits (owner decision): `max_tasks` (running tasks overall, default **4**) and `max_tasks_per_repo` (default **2**). Both live in config and in the settings table, editable from the dashboard settings page; a change applies to the next task picked, never stops a running one. Each task has its own checkout and branch, so two tasks on one repository don't share state; when one merges, the other's PR shows as behind and §9.5 updates it.
 4. **Implement** (attempt n of budget).
 5. **Acceptance**.

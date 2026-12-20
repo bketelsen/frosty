@@ -2,6 +2,7 @@ package store
 
 import (
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -32,6 +33,56 @@ func TestDecideBatchRequiresMatchingDigest(t *testing.T) {
 	got, tasks, err := s.Batch(ctx, b.ID)
 	if err != nil || got.DecidedAt == nil || got.DecidedBy != "owner" || len(tasks) != 1 || tasks[0].Status != "queued" || tasks[0].Repo != "a/a" {
 		t.Fatal(got, tasks, err)
+	}
+}
+
+// Approving a batch deletes the drafts it was built from, so a later agent
+// session doesn't find drafts whose work already ran. A draft edited after
+// the batch was submitted is newer work and stays.
+func TestApprovedBatchDeletesItsDrafts(t *testing.T) {
+	for _, decision := range []string{"approved", "denied", "withdrawn"} {
+		t.Run(decision, func(t *testing.T) {
+			s, ctx := deliveryStore(t), t.Context()
+			draft := func(name string) Draft {
+				return Draft{Name: name, Title: "feat: " + name, Repo: "a/a", BaseBranch: "main", Spec: "spec", Check: "true", Coder: "a/coder", Reviewer: "b/reviewer", Budget: 3}
+			}
+			for _, name := range []string{"one", "two", "other"} {
+				if err := s.SaveDraft(ctx, draft(name)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			b, err := s.CreateBatch(ctx, "digest", []Task{{Repo: "a/a", Name: "one", Budget: 3}, {Repo: "a/a", Name: "two", Budget: 3}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			edited := draft("two")
+			edited.Spec = "revised after submission"
+			if err = s.SaveDraft(ctx, edited); err != nil {
+				t.Fatal(err)
+			}
+			// Saved after submission, whatever the clock's resolution.
+			if _, err = s.db.ExecContext(ctx, "UPDATE drafts SET updated_at=? WHERE name='two'", stamp(b.CreatedAt.Add(time.Second))); err != nil {
+				t.Fatal(err)
+			}
+			if err = s.DecideBatch(ctx, b.ID, b.Digest, decision, "owner"); err != nil {
+				t.Fatal(err)
+			}
+			drafts, err := s.Drafts(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var names []string
+			for _, d := range drafts {
+				names = append(names, d.Name)
+			}
+			want := []string{"one", "other", "two"}
+			if decision == "approved" {
+				want = []string{"other", "two"}
+			}
+			if !slices.Equal(names, want) {
+				t.Fatalf("drafts after %s: %v, want %v", decision, names, want)
+			}
+		})
 	}
 }
 
