@@ -91,6 +91,16 @@ func (w *Watcher) pollMerge(ctx context.Context, p store.PR, m store.MergeWait, 
 		case live.Draft || live.HeadRef != p.Branch || !external && live.HeadRepo != "" && live.HeadRepo != p.Repo || live.NodeID == "" || node != "" && node != live.NodeID:
 			return true, w.Store.EndMergeWait(ctx, p, m.ApprovalID, "PR changed while waiting to merge")
 		}
+		// Like GitHub's "require branches to be up to date": merge only a
+		// head that contains the base branch's current tip. Compare with the
+		// branch, not a recorded SHA, since GitHub can report base.sha late.
+		current, err := w.GitHub.ContainsBase(ctx, tok, p.Repo, p.BaseBranch, m.Head)
+		if err != nil {
+			return false, err
+		}
+		if !current {
+			return true, w.Store.ApplyPRNotice(ctx, p.Repo, p.Number, "base_changed", live.HeadSHA, false)
+		}
 		node = live.NodeID
 		return false, nil
 	}
@@ -147,6 +157,15 @@ func (w *Watcher) pollMerge(ctx context.Context, p store.PR, m store.MergeWait, 
 	if err != nil {
 		return false, err
 	}
+	// Two waits in one repository must not both pass the final reconcile
+	// before either merges: the second must see the tip the first made.
+	slot := w.mergeSlot(p.Repo)
+	select {
+	case slot <- struct{}{}:
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+	defer func() { <-slot }()
 	if done, err := reconcile(); done || err != nil {
 		return done, err
 	}
