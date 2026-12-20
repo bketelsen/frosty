@@ -13,7 +13,7 @@
 {{define "task-content"}}
 <div id="task-content">
   <a href="/">← Work</a> · <a href="/batches/{{.Task.BatchID}}">Batch #{{.Task.BatchID}}</a>
-  <h1>{{.Task.Name}} <span class="badge b-ice">{{.Task.Status}}</span></h1>
+  <h1>{{if .Task.Title}}{{scrub .Task.Title}}{{else}}{{.Task.Name}}{{end}} <span class="task-id">#{{.Task.ID}}</span> <span class="badge b-ice">{{.Task.Status}}</span></h1>
   {{with .Task.Error}}<p class="row b-warn">{{scrub .}}</p>{{end}}
   <div id="task-actions" class="row">{{template "task-actions" (taskActions .Task .PR .ActiveRun)}}</div>
   {{/* Sections carry ids so Datastar's morph pairs them by identity: without
@@ -29,7 +29,7 @@
   {{end}}
   <section id="task-plan" class="panel">
     <h2>Plan</h2>
-    <p class="repo">{{.Task.Repo}} · {{.Plan.BaseBranch}} · <code class="sha">{{.Plan.BaseSHA}}</code></p>
+    <p class="repo">{{.Task.Name}} · {{.Task.Repo}} · {{.Plan.BaseBranch}} · <code class="sha">{{.Plan.BaseSHA}}</code></p>
     <details id="task-spec" open data-preserve-attr="open"><summary>Specification</summary><pre>{{.Plan.Spec}}</pre></details>
     <h2>Acceptance check</h2><pre>{{.Plan.Check}}</pre>
     <p>Coder <code>{{.Plan.Coder}}</code> · Reviewer <code>{{.Plan.Reviewer}}</code></p>

@@ -41,7 +41,7 @@ type Server struct {
 func New(st *store.Store, log *slog.Logger) (*Server, error) {
 	s := &Server{st: st, log: log}
 	templates, err := template.New("").Funcs(template.FuncMap{
-		"scrub": redact.Scrub, "rerunSummary": rerunSummary, "taskActions": s.actionsWithGrant,
+		"scrub": redact.Scrub, "rerunSummary": rerunSummary, "taskActions": s.actionsWithGrant, "clampArg": clampArg,
 		"version":       func() string { return s.version },
 		"versionCommit": func() bool { return isCommitPrefix(s.version) },
 	}).ParseFS(assets, "templates/*.html")
@@ -131,3 +131,11 @@ func (s *Server) Handler() http.Handler {
 		mux.ServeHTTP(w, r)
 	})
 }
+
+// clampText is the argument of the "clamped" template.
+type clampText struct {
+	ID   int64
+	Text string
+}
+
+func clampArg(id int64, text string) clampText { return clampText{ID: id, Text: text} }

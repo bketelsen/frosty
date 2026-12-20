@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-20",
+  "scope": "internal/web tests",
+  "correction": "Assert page content inside the parsed element that owns it, not with strings.Contains on the whole body: a raw search for #1 also matched the Batch #1 link, so removing the task ID from the heading would still pass.",
+  "evidence": "Review of candidate 92d545a on bketelsen/frosty work-titles: work_titles_test.go:90-92 searched the raw task page for #1; Work test counted labels instead of checking each row",
+  "promoted_to": "internal/web/work_titles_test.go"
+}
