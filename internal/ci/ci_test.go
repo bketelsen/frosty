@@ -522,3 +522,58 @@ func TestCIComparesReplayedBase(t *testing.T) {
 		t.Fatal(d, err)
 	}
 }
+
+// pullWithMergeable is the PR GET body for the tracked head with the given
+// raw mergeable value.
+func pullWithMergeable(mergeable string) string {
+	return fmt.Sprintf(`{"number":7,"state":"open","draft":true,"head":{"sha":%q},"base":{"ref":"main"},"mergeable":%s}`, headSHA, mergeable)
+}
+
+// GitHub runs no pull_request workflows for a PR with a merge conflict, so a
+// conflicting PR goes to stale_base for a replay on the first poll, whether
+// or not any checks were reported.
+func TestCheckConflictingPRIsStaleBase(t *testing.T) {
+	for _, elapsed := range []time.Duration{time.Second, 2 * time.Minute} {
+		t.Run(elapsed.String(), func(t *testing.T) {
+			w, pr := watchTask(t, elapsed)
+			w.GitHub = fakeGitHub(t, nil, "", nil, "", pullWithMergeable("false"))
+			got := checkState(t, w, pr.TaskID, "stale_base", "failed")
+			if got.CISummary != "The PR conflicts with its base branch" {
+				t.Error(got.CISummary)
+			}
+		})
+	}
+}
+
+// While GitHub is still computing mergeability, polling continues and the
+// usual no-checks rule still applies.
+func TestCheckMergeableUnknownKeepsPolling(t *testing.T) {
+	t.Run("waiting", func(t *testing.T) {
+		w, pr := watchTask(t, time.Second)
+		w.GitHub = fakeGitHub(t, nil, "", nil, "", pullWithMergeable("null"))
+		checkState(t, w, pr.TaskID, "ci", "pending")
+	})
+	t.Run("no checks", func(t *testing.T) {
+		w, pr := watchTask(t, 2*time.Minute)
+		w.GitHub = fakeGitHub(t, nil, "", nil, "", pullWithMergeable("null"))
+		if got := checkState(t, w, pr.TaskID, "ci_failed", "failed"); got.CISummary != "No checks reported" {
+			t.Error(got.CISummary)
+		}
+	})
+}
+
+// Pull requests Frosty did not create are never replayed (ADR-0019), so a
+// conflict leaves them on the usual checks path.
+func TestCheckConflictingExternalPRKeepsChecksPath(t *testing.T) {
+	w, pr := watchTask(t, 2*time.Minute)
+	task, err := w.Store.Task(t.Context(), pr.TaskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task.External = true
+	w.GitHub = fakeGitHub(t, nil, "", nil, "", pullWithMergeable("false"))
+	d, err := w.checkHead(t.Context(), task, pr, 2*time.Minute)
+	if err != nil || d.status != "ci_failed" || d.summary != "No checks reported" {
+		t.Fatal(d, err)
+	}
+}
