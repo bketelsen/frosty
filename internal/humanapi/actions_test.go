@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -97,6 +98,27 @@ func TestApproveAndMergeHappyPath(t *testing.T) {
 	f.Mu.Unlock()
 	pollMerge(t, w, f, "approve,ready,merge")
 	checkStatus(t, f, "merged")
+	if f.MergeMessage != nil {
+		t.Fatal("rebase merge sent a commit message", f.MergeMessage)
+	}
+}
+
+// GitHub's default squash message adds Co-authored-by for every commit author
+// other than the merger, including Frosty's own App bot.
+func TestSquashMergeUsesApprovedTitle(t *testing.T) {
+	ctx := t.Context()
+	f := prtest.New(t, "frostyard", true)
+	if err := actions(f).ApproveAndMerge(ctx, f.PR.TaskID, prtest.Head, brian); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := mergeWatcher(t, f)
+	f.Mu.Lock()
+	f.Green = true
+	f.Mu.Unlock()
+	pollMerge(t, w, f, "approve,ready,merge")
+	if want := map[string]string{"headline": "feat: sled (#42)", "body": ""}; !maps.Equal(f.MergeMessage, want) {
+		t.Fatalf("merge message %q, want %q", f.MergeMessage, want)
+	}
 }
 func mergeWatcher(t *testing.T, f *prtest.Fixture) (*ci.Watcher, store.MergeWait) {
 	t.Helper()
