@@ -84,6 +84,13 @@ func candidate(a stageflow.Attempt) (string, error) {
 // Stored in Step.Outcome before advancing the task. Replaying these receipts
 // after a restart doesn't depend on the Host retaining old artifacts.
 type receipt struct {
+	Approval       string `json:"approval,omitempty"`
+	Checked        string `json:"checked,omitempty"`
+	Reviewed       string `json:"reviewed,omitempty"`
+	RunStatus      string `json:"run_status,omitempty"`
+	Verification   string `json:"verification,omitempty"`
+	EnvelopeStatus string `json:"envelope_status,omitempty"`
+
 	Attempt    int    `json:"attempt"`
 	Candidate  string `json:"candidate,omitempty"`
 	Summary    string `json:"summary,omitempty"`
@@ -92,7 +99,9 @@ type receipt struct {
 	Acceptance string `json:"acceptance,omitempty"`
 }
 
-func (r *Runner) evidence(ctx context.Context, step store.Step, req stageflow.StartRequest, remaining int, run stageflow.Run, v stageflow.Verification) (receipt, error) {
+// verifiedReceipt is shared by the runner and the pre-push recheck. It only
+// needs the run projection and verification, never an expiring artifact.
+func verifiedReceipt(step store.Step, req stageflow.StartRequest, remaining int, run stageflow.Run, v stageflow.Verification) (receipt, error) {
 	var out receipt
 	if err := verifyManifest(run, step.RunID, req); err != nil {
 		return out, err
@@ -118,29 +127,45 @@ func (r *Runner) evidence(ctx context.Context, step store.Step, req stageflow.St
 	if run.Status != "succeeded" || a.Outcome != "passed" || len(run.Stages) != 1 || run.Stages[0].ID != step.Name || run.Stages[0].Envelope == nil || run.Stages[0].Envelope.Status != "success" {
 		return out, errors.New("Stageflow run, verification or envelope did not succeed")
 	}
-	env, err := retry(ctx, func() (stageflow.Envelope, error) { return r.SF.Envelope(ctx, step.RunID, step.Name, a.Attempt) })
-	if err != nil {
-		return out, err
-	}
-	if env.Status != "success" || !matches(env, run.Stages[0].Envelope) {
-		return out, errors.New("latest attempt does not match the successful envelope")
-	}
+	env := run.Stages[0].Envelope
+	out.Approval, _ = req.Task.Input["approval"].(string)
+	out.RunStatus, out.Verification, out.EnvelopeStatus = run.Status, a.Outcome, env.Status
 	out.Summary = redact.Scrub(env.Summary)
 	if step.Name == "implement" {
-		out.Candidate, err = candidate(a)
+		sha, err := candidate(a)
+		out.Candidate, out.Checked = sha, sha
 		return out, err
 	}
 	reviewed, ok := a.PassedStdout("reviewed")
 	if !ok || reviewed != req.GitSHA {
 		return out, errors.New("reviewed commit differs from candidate")
 	}
+	out.Reviewed = reviewed
 	out.Verdict, _ = env.Payload["verdict"].(string)
 	switch out.Verdict {
 	case "approve", "changes_requested", "needs_scope":
 	default:
 		return out, errors.New("invalid review verdict")
 	}
-	path := fmt.Sprintf("stages/review/attempts/%d/artifacts/pr-summary.md", a.Attempt)
+	return out, nil
+}
+
+func (r *Runner) evidence(ctx context.Context, step store.Step, req stageflow.StartRequest, remaining int, run stageflow.Run, v stageflow.Verification) (receipt, error) {
+	out, err := verifiedReceipt(step, req, remaining, run, v)
+	if err != nil || run.Status != "succeeded" {
+		return out, err
+	}
+	env, err := retry(ctx, func() (stageflow.Envelope, error) { return r.SF.Envelope(ctx, step.RunID, step.Name, out.Attempt) })
+	if err != nil {
+		return out, err
+	}
+	if env.Status != "success" || !matches(env, run.Stages[0].Envelope) {
+		return out, errors.New("latest attempt does not match the successful envelope")
+	}
+	if step.Name == "implement" {
+		return out, nil
+	}
+	path := fmt.Sprintf("stages/review/attempts/%d/artifacts/pr-summary.md", out.Attempt)
 	if slices.Contains(env.Artifacts, path) {
 		summary, err := retry(ctx, func() (string, error) { return r.SF.Artifact(ctx, step.RunID, path) })
 		if err != nil {

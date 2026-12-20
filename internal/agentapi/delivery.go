@@ -174,16 +174,46 @@ type WorkRef struct {
 	BatchID int64 `json:"batch_id,omitempty"`
 }
 
+// WorkTask preserves the task fields in both work tools. Expose only the
+// PR metadata callers need, keeping GitHub check text out of the result.
+type WorkTask struct {
+	store.Task
+	PRURL   string `json:"pr_url,omitempty"`
+	HeadSHA string `json:"head_sha,omitempty"`
+	CIState string `json:"ci_state,omitempty"`
+}
+
+func workTask(t store.Task, pr store.PR) WorkTask {
+	return WorkTask{Task: t, PRURL: pr.URL, HeadSHA: pr.HeadSHA, CIState: pr.CIState}
+}
+
 type Work struct {
-	Task  store.Task   `json:"task"`
+	Task  WorkTask     `json:"task"`
 	Steps []store.Step `json:"steps"`
 }
 
-func (a *API) ListWork(ctx context.Context, status string) ([]store.Task, error) {
-	if strings.TrimSpace(status) == "" {
-		return a.st.TasksByStatus(ctx)
+func (a *API) ListWork(ctx context.Context, status string) ([]WorkTask, error) {
+	var filters []string
+	if strings.TrimSpace(status) != "" {
+		filters = append(filters, status)
 	}
-	return a.st.TasksByStatus(ctx, status)
+	tasks, err := a.st.TasksByStatus(ctx, filters...)
+	if err != nil {
+		return nil, err
+	}
+	prs, err := a.st.PRs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	byTask := make(map[int64]store.PR, len(prs))
+	for _, pr := range prs {
+		byTask[pr.TaskID] = pr.PR
+	}
+	out := make([]WorkTask, len(tasks))
+	for i, t := range tasks {
+		out[i] = workTask(t, byTask[t.ID])
+	}
+	return out, nil
 }
 
 func (a *API) GetWork(ctx context.Context, id int64) (Work, error) {
@@ -191,8 +221,12 @@ func (a *API) GetWork(ctx context.Context, id int64) (Work, error) {
 	if err != nil {
 		return Work{}, err
 	}
+	pr, _, err := a.st.PRByTask(ctx, id)
+	if err != nil {
+		return Work{}, err
+	}
 	steps, err := a.st.Steps(ctx, id)
-	return Work{Task: t, Steps: steps}, err
+	return Work{Task: workTask(t, pr), Steps: steps}, err
 }
 
 func (a *API) Withdraw(ctx context.Context, ref WorkRef) error {

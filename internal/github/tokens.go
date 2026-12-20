@@ -19,6 +19,10 @@ var ReadPermissions = Permissions{
 	"checks": "read", "statuses": "read", "metadata": "read",
 }
 
+var PublishPermissions = Permissions{
+	"contents": "write", "pull_requests": "write", "checks": "write",
+}
+
 type Token struct {
 	Value     string
 	ExpiresAt time.Time

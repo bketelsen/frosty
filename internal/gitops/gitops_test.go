@@ -349,3 +349,61 @@ exit 42
 		})
 	}
 }
+
+func TestVerifyCandidateRejectsMerge(t *testing.T) {
+	m, _, base := fixture(t)
+	if err := m.Fetch(t.Context(), repo, base); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(m.Dir, repo+".git")
+	makeCommit := func(parents ...string) string {
+		args := []string{"commit-tree", base + "^{tree}", "-m", "candidate"}
+		for _, parent := range parents {
+			args = append(args, "-p", parent)
+		}
+		sha := gitTest(t, dir, args...)
+		gitTest(t, dir, "update-ref", "refs/frosty/candidates/"+sha, sha)
+		return sha
+	}
+	single := makeCommit(base)
+	if err := m.VerifyCandidate(t.Context(), repo, base, single); err != nil {
+		t.Fatal(err)
+	}
+	merge := makeCommit(base, single)
+	if m.VerifyCandidate(t.Context(), repo, base, merge) == nil {
+		t.Fatal("accepted a second parent")
+	}
+}
+
+func TestGitNetworkEnvironment(t *testing.T) {
+	m, _, base := fixture(t)
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	t.Setenv("REAL_GIT", real)
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	t.Setenv("MARKER", filepath.Join(bin, "calls"))
+	t.Setenv("GIT_HTTP_LOW_SPEED_LIMIT", "0")
+	t.Setenv("GIT_HTTP_LOW_SPEED_TIME", "0")
+	const script = `#!/bin/sh
+case "$1" in
+  fetch|push|ls-remote) echo "$1 $GIT_HTTP_LOW_SPEED_LIMIT $GIT_HTTP_LOW_SPEED_TIME" >>"$MARKER" ;;
+esac
+exec "$REAL_GIT" "$@"
+`
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Fetch(t.Context(), repo, base); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Push(t.Context(), repo, base, "frosty/0123456789abcdef", "test-token"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(os.Getenv("MARKER"))
+	if err != nil || string(got) != "fetch 1000 60\nls-remote 1000 60\npush 1000 60\nls-remote 1000 60\n" {
+		t.Errorf("git command environment %q, %v", got, err)
+	}
+}

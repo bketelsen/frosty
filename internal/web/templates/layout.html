@@ -5,7 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{.Title}} · Frosty</title>
   <link rel="stylesheet" href="/static/app.css">
-  {{if and (not .Settings) (ne .Title "Batch")}}
+  {{$live := or (eq .Title "Work") (eq .Title "Memory")}}
+  {{if $live}}
   <script type="module" src="/static/datastar.js"></script>
   {{end}}
 </head>
@@ -21,11 +22,11 @@
           {{if .GitHubConfigured}}<a href="/settings/github"{{if .Settings}} class="on" aria-current="page"{{end}}>Settings</a>{{end}}
         </nav>
         <div class="who">
-          {{if and (not .Settings) (ne .Title "Batch")}}<span id="live" role="status">Connecting…</span>{{end}}
+          {{if $live}}<span id="live" role="status">Connecting…</span>{{end}}
           <span>{{.Identity.Login}} · {{.Identity.Node}}</span>
         </div>
       </header>
-      {{if .Settings}}{{template "settings_github" .}}{{else if eq .Title "Memory"}}{{template "memory" .}}{{else if eq .Title "Batch"}}{{template "batch" .}}{{else}}{{template "work" .}}{{end}}
+      {{if .Settings}}{{template "settings_github" .}}{{else if eq .Title "Memory"}}{{template "memory" .}}{{else if eq .Title "Batch"}}{{template "batch" .}}{{else if eq .Title "Task"}}{{template "task" .}}{{else}}{{template "work" .}}{{end}}
     </div>
   </div>
 </body>

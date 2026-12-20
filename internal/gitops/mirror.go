@@ -14,9 +14,11 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 )
 
 type Mirrors struct {
+	WebURL string
 	Dir    string
 	Tokens func(ctx context.Context, repo string) (string, error)
 }
@@ -70,32 +72,24 @@ func (m *Mirrors) Fetch(ctx context.Context, repo string, shas ...string) error 
 	} else if err != nil {
 		return err
 	}
-	var auth []string
+	var token string
 	if m.Tokens != nil {
-		token, err := m.Tokens(ctx, repo)
+		token, err = m.Tokens(ctx, repo)
 		if err != nil {
 			return errors.New("get mirror credential failed")
 		}
-		if strings.ContainsAny(token, "\r\n\x00") {
-			return errors.New("invalid mirror credential")
-		}
-		if token != "" {
-			// Never pass the credential as an argument: every user on the
-			// machine, including the stage account, can read process arguments.
-			// The environment is readable only by Frosty's own user.
-			basic := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + token))
-			auth = []string{"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.extraHeader", "GIT_CONFIG_VALUE_0=Authorization: Basic " + basic}
-		}
 	}
-	args := []string{"fetch", "--no-tags", "--no-write-fetch-head", "--prune", "https://github.com/" + repo + ".git", "+refs/heads/*:refs/heads/*"}
+	auth, err := gitAuth(token)
+	if err != nil {
+		return err
+	}
+	args := []string{"fetch", "--no-tags", "--no-write-fetch-head", "--prune", m.remote(repo), "+refs/heads/*:refs/heads/*"}
 	for _, sha := range shas {
 		// Keep the approved object reachable even across pruning and force pushes.
 		args = append(args, "+"+sha+":refs/frosty/approved/"+sha)
 	}
-	cmd := git(ctx, dir, args...)
-	cmd.Env = append(cmd.Env, auth...)
 	// Git diagnostics may contain credentials.
-	if err := cmd.Run(); err != nil {
+	if _, err := networkGit(ctx, dir, auth, nil, args...); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -179,4 +173,136 @@ func stream(cmd *exec.Cmd, cleanup func()) (io.ReadCloser, error) {
 		w.CloseWithError(stderr.wrap(err))
 	}()
 	return r, nil
+}
+
+func (m *Mirrors) remote(repo string) string {
+	base := strings.TrimRight(m.WebURL, "/")
+	if base == "" {
+		base = "https://github.com"
+	}
+	return base + "/" + repo + ".git"
+}
+
+// Arguments and remote URLs are visible to other accounts. Keep credentials
+// in the child environment only, and discard authenticated git diagnostics.
+func networkGit(ctx context.Context, dir string, auth []string, stderr io.Writer, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	cmd := git(ctx, dir, args...)
+	cmd.Env = append(cmd.Env, auth...)
+	cmd.Env = append(cmd.Env, "GIT_HTTP_LOW_SPEED_LIMIT=1000", "GIT_HTTP_LOW_SPEED_TIME=60")
+	cmd.Stderr = stderr
+	// A remote helper may still hold the pipes open after git is killed.
+	cmd.WaitDelay = 5 * time.Second
+	return cmd.Output()
+}
+
+func gitAuth(token string) ([]string, error) {
+	if strings.ContainsAny(token, "\r\n\x00") {
+		return nil, errors.New("invalid git credential")
+	}
+	if token == "" {
+		return nil, nil
+	}
+	basic := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + token))
+	return []string{"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.extraHeader", "GIT_CONFIG_VALUE_0=Authorization: Basic " + basic}, nil
+}
+
+func (m *Mirrors) ImportBundle(ctx context.Context, repo string, r io.Reader, sha string) error {
+	dir, err := m.path(strings.ToLower(repo))
+	if err != nil {
+		return err
+	}
+	if !commitID.MatchString(sha) {
+		return errors.New("invalid candidate SHA")
+	}
+	cmd := git(ctx, dir, "bundle", "unbundle", "-")
+	cmd.Stdin = r
+	out, err := cmd.Output()
+	fields := strings.Fields(string(out))
+	if err != nil || len(fields) != 2 || fields[0] != sha {
+		return errors.New("bundle did not supply the reviewed candidate")
+	}
+	kind, err := git(ctx, dir, "cat-file", "-t", sha).Output()
+	if err != nil || strings.TrimSpace(string(kind)) != "commit" {
+		return errors.New("candidate is not a commit")
+	}
+	return git(ctx, dir, "update-ref", "refs/frosty/candidates/"+sha, sha).Run()
+}
+
+func (m *Mirrors) VerifyCandidate(ctx context.Context, repo, base, sha string) error {
+	dir, err := m.path(strings.ToLower(repo))
+	if err != nil {
+		return err
+	}
+	if !commitID.MatchString(sha) || !commitID.MatchString(base) {
+		return errors.New("invalid candidate range")
+	}
+	ref := "refs/frosty/candidates/" + sha
+	out, err := git(ctx, dir, "rev-parse", "--verify", ref).Output()
+	if err != nil || strings.TrimSpace(string(out)) != sha {
+		return errors.New("reviewed candidate missing from mirror")
+	}
+	out, err = git(ctx, dir, "rev-list", "--parents", "-n", "1", sha).Output()
+	if err != nil || strings.TrimSpace(string(out)) != sha+" "+base {
+		return errors.New("candidate parent differs from approved base")
+	}
+	return nil
+}
+
+type PushResult struct{ Workflow string }
+
+var publishBranch = regexp.MustCompile(`^frosty/[0-9a-f]{16}$`)
+var workflowRefusal = regexp.MustCompile("refusing to allow a GitHub App to create or update workflow `(\\.github/workflows/[^`\\r\\n]+)` without `workflows` permission")
+
+func (m *Mirrors) Push(ctx context.Context, repo, sha, branch, token string) (PushResult, error) {
+	repo = strings.ToLower(repo)
+	dir, err := m.path(repo)
+	if err != nil {
+		return PushResult{}, err
+	}
+	if !commitID.MatchString(sha) || !publishBranch.MatchString(branch) || token == "" {
+		return PushResult{}, errors.New("invalid publish request")
+	}
+	auth, err := gitAuth(token)
+	if err != nil {
+		return PushResult{}, err
+	}
+	ref, remote := "refs/heads/"+branch, m.remote(repo)
+	tip := func() (string, error) {
+		out, err := networkGit(ctx, dir, auth, nil, "ls-remote", "--refs", remote, ref)
+		if err != nil {
+			return "", errors.New("could not verify remote branch")
+		}
+		if len(out) == 0 {
+			return "", nil
+		}
+		fields := strings.Fields(string(out))
+		if len(fields) != 2 || fields[1] != ref || !commitID.MatchString(fields[0]) {
+			return "", errors.New("invalid remote branch response")
+		}
+		return fields[0], nil
+	}
+	current, err := tip()
+	if err != nil || current == sha {
+		return PushResult{}, err
+	}
+	if current != "" {
+		return PushResult{}, errors.New("publish branch already has a different tip")
+	}
+	var stderr diagnostic
+	if _, err := networkGit(ctx, dir, auth, &stderr, "push", "--force-with-lease="+ref+":", remote, sha+":"+ref); err != nil {
+		// Only the named workflow may cross the credential boundary.
+		if match := workflowRefusal.FindSubmatch(stderr); match != nil {
+			file := string(match[1])
+			if !strings.Contains(file, token) && !strings.Contains(file, strings.TrimPrefix(auth[2], "GIT_CONFIG_VALUE_0=Authorization: Basic ")) {
+				return PushResult{Workflow: file}, errors.New("workflow push refused")
+			}
+		}
+		return PushResult{}, errors.New("git push failed")
+	}
+	if current, err = tip(); err != nil || current != sha {
+		return PushResult{}, errors.New("remote branch does not match reviewed candidate")
+	}
+	return PushResult{}, nil
 }

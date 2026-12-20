@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/bketelsen/frosty/internal/redact"
 	"github.com/bketelsen/frosty/internal/store"
 	"github.com/bketelsen/frosty/internal/tsauth"
 )
@@ -28,7 +29,7 @@ type Server struct {
 }
 
 func New(st *store.Store, log *slog.Logger) (*Server, error) {
-	templates, err := template.ParseFS(assets, "templates/*.html")
+	templates, err := template.New("").Funcs(template.FuncMap{"scrub": redact.Scrub}).ParseFS(assets, "templates/*.html")
 	if err != nil {
 		return nil, err
 	}
@@ -42,6 +43,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /{$}", s.work)
 	mux.HandleFunc("GET /live/work", s.liveWork)
 	mux.HandleFunc("GET /batches/{id}", s.batch)
+	mux.HandleFunc("GET /tasks/{id}", s.task)
 	mux.Handle("/work/{id}/{action}", protect(http.HandlerFunc(s.workAction)))
 	mux.HandleFunc("GET /memory", s.memory)
 	mux.HandleFunc("GET /live/memory", s.liveMemory)

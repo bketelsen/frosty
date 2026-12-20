@@ -9,6 +9,7 @@ import (
 )
 
 type Notice struct {
+	Merged         bool   `json:"merged,omitempty"`
 	AppID          int64  `json:"app_id"`
 	Event          string `json:"event"`
 	Action         string `json:"action,omitempty"`
@@ -37,7 +38,8 @@ func ParseNotice(appID int64, event, deliveryID string, body []byte) (Notice, er
 			ID int64 `json:"id"`
 		} `json:"installation"`
 		PullRequest struct {
-			Number int `json:"number"`
+			Merged bool `json:"merged"`
+			Number int  `json:"number"`
 			Head   struct {
 				SHA string `json:"sha"`
 			} `json:"head"`
@@ -63,6 +65,7 @@ func ParseNotice(appID int64, event, deliveryID string, body []byte) (Notice, er
 	}
 	switch event {
 	case "pull_request", "pull_request_review":
+		n.Merged = payload.PullRequest.Merged
 		n.Number = payload.Number
 		if n.Number == 0 {
 			n.Number = payload.PullRequest.Number

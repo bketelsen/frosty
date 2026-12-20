@@ -15,13 +15,18 @@ import (
 
 type workPage struct {
 	pageLayout
-	Configured              bool
-	NeedCount               int
-	Batches                 []store.Batch
-	Needs, Queued, Finished []store.Task
-	Running                 []runningRow
-	Events                  []store.Event
-	ActiveRuns              map[int64]bool
+	Configured                         bool
+	NeedCount, OpenPRs, MergedThisWeek int
+	PRs                                map[int64]*store.PRDetails
+	Batches                            []store.Batch
+	Needs, Queued, Finished            []store.Task
+	Running                            []runningRow
+	Events                             []store.Event
+	ActiveRuns                         map[int64]bool
+}
+
+func (workPage) CanRetry(task store.Task) bool {
+	return task.Status == "error" && task.Error != store.HeadChanged
 }
 
 type runningRow struct {
@@ -41,11 +46,11 @@ func progress(t store.Task) runningRow {
 	} else {
 		row.Elapsed = "0s"
 	}
-	current := max(0, slices.Index([]string{"implement", "acceptance", "review"}, t.Step))
+	current := max(0, slices.Index([]string{"implement", "acceptance", "review", "publish", "ci"}, t.Step))
 	if current == 0 {
 		row.Attempt = min(t.Budget, t.AttemptsUsed+1)
 	}
-	for i, label := range []string{"Implement", "Acceptance", "Review"} {
+	for i, label := range []string{"Implement", "Acceptance", "Review", "Publish", "CI"} {
 		state := ""
 		if i < current {
 			state = "done"
@@ -71,6 +76,18 @@ func (s *Server) readWork(ctx context.Context) (workPage, error) {
 	if err != nil {
 		return p, err
 	}
+	prs, err := s.st.PRs(ctx)
+	if err != nil {
+		return p, err
+	}
+	p.PRs = make(map[int64]*store.PRDetails, len(prs))
+	for i := range prs {
+		pr := &prs[i]
+		p.PRs[pr.TaskID] = pr
+		if pr.State == "open" {
+			p.OpenPRs++
+		}
+	}
 	open, err := s.st.OpenSteps(ctx)
 	if err != nil {
 		return p, err
@@ -81,11 +98,12 @@ func (s *Server) readWork(ctx context.Context) (workPage, error) {
 		p.ActiveRuns[step.TaskID] = step.Status == "running" && step.RunID != ""
 		stages[step.TaskID] = step.Name
 	}
+	year, week := time.Now().UTC().ISOWeek()
 	for _, task := range tasks {
 		switch task.Status {
-		case "needs_scope", "budget_exhausted", "error":
+		case "needs_scope", "budget_exhausted", "error", "your_review", "ci_failed", "publish_refused", "stale_base":
 			p.Needs = append(p.Needs, task)
-		case "running":
+		case "running", "publishing", "ci":
 			if task.Step == delivery.WaitingForCapacity {
 				task.Step = stages[task.ID]
 				row := progress(task)
@@ -94,9 +112,14 @@ func (s *Server) readWork(ctx context.Context) (workPage, error) {
 			} else {
 				p.Running = append(p.Running, progress(task))
 			}
-		case "queued":
+		case "queued", "reviewed":
 			p.Queued = append(p.Queued, task)
-		case "reviewed", "withdrawn", "denied":
+		case "merged", "closed", "withdrawn", "denied":
+			if task.Status == "merged" && task.FinishedAt != nil {
+				if y, w := task.FinishedAt.UTC().ISOWeek(); y == year && w == week {
+					p.MergedThisWeek++
+				}
+			}
 			p.Finished = append(p.Finished, task)
 		}
 	}

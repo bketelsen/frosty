@@ -16,8 +16,8 @@
     <div class="counter you"><div class="n">{{.NeedCount}}</div><div class="t">Need you</div></div>
     <div class="counter"><div class="n">{{len .Running}}</div><div class="t">Running</div></div>
     <div class="counter"><div class="n">{{len .Queued}}</div><div class="t">Queued</div></div>
-    <div class="counter" title="Publishing is not available yet"><div class="n">—</div><div class="t">Open PRs</div></div>
-    <div class="counter" title="Publishing is not available yet"><div class="n">—</div><div class="t">Merged this week</div></div>
+    <div class="counter"><div class="n">{{.OpenPRs}}</div><div class="t">Open PRs</div></div>
+    <div class="counter"><div class="n">{{.MergedThisWeek}}</div><div class="t">Merged this week</div></div>
   </div>
   <section id="needs-you">
     <h2>Needs you <span class="count">{{.NeedCount}}</span></h2>
@@ -30,9 +30,27 @@
     {{range .Needs}}
     <div class="row you">
       {{template "task-label" .}}
-      <span class="badge b-warn">{{.Status}}</span>
+      {{$pr := index $.PRs .ID}}
+      {{if eq .Status "your_review"}}
+        <span class="badge b-you">Your review</span>
+        {{with $pr}}
+          {{if eq .CIState "passed"}}<span class="badge b-ok">CI passed on {{printf "%.7s" .HeadSHA}}</span>{{end}}
+          {{if and .CISummary (ne .CISummary "CI passed")}}<span>{{scrub .CISummary}}</span>{{end}}
+        {{end}}
+      {{else if eq .Status "ci_failed"}}
+        <span class="badge b-bad">CI failed</span>
+        {{if $pr}}
+          {{if and (not .Error) $pr.CISummary}}<span>{{scrub $pr.CISummary}}</span>{{end}}
+          {{template "failing-checks" $pr}}
+        {{end}}
+      {{else if eq .Status "publish_refused"}}
+        <span class="badge b-bad">Publish refused</span>
+      {{else}}<span class="badge b-warn">{{.Status}}</span>{{end}}
+      {{with $pr}}{{template "pr-link" .}}{{end}}
       {{if eq .Status "error"}}
+        {{if $.CanRetry .}}
         <button class="btn" data-on:click="@post('/work/{{.ID}}/retry')">Retry</button>
+        {{end}}
         <button class="btn" data-on:click="@post('/work/{{.ID}}/withdraw')">Withdraw</button>
         {{if index $.ActiveRuns .ID}}
         <button class="btn danger" data-on:click="@post('/work/{{.ID}}/stop')" title="Stop the Stageflow run and withdraw this task">Stop</button>
@@ -46,12 +64,13 @@
     <h2>Running <span class="count">{{len .Running}}</span></h2>
     {{range .Running}}
     <div class="row">
-      <div class="main"><div class="title">{{.Name}}</div><div class="repo">{{.Repo}}</div>
+      <div class="main"><div class="title">{{.Name}}</div><div class="repo">{{.Repo}}{{with index $.PRs .ID}} · {{template "pr-link" .}}{{end}}</div>
         <div class="meta">attempt {{.Attempt}} of {{.Budget}} · round {{.Round}} · {{.Elapsed}} elapsed</div>
+        {{with index $.PRs .ID}}{{with .CISummary}}<div class="meta">{{scrub .}}</div>{{end}}{{end}}
       </div>
       <div class="steps">{{range .Segments}}<div class="step {{.State}}"><i></i>{{.Label}}</div>{{end}}</div>
-      <a class="btn" href="/batches/{{.BatchID}}">Details</a>
-      <button class="btn danger" data-on:click="@post('/work/{{.ID}}/stop')">Stop</button>
+      <a class="btn" href="/tasks/{{.ID}}">Details</a>
+      {{if eq .Status "running"}}<button class="btn danger" data-on:click="@post('/work/{{.ID}}/stop')">Stop</button>{{end}}
     </div>
     {{else}}<div class="row empty">Nothing running.</div>{{end}}
   </section>
@@ -59,14 +78,15 @@
     <h2>Queued <span class="count">{{len .Queued}}</span></h2>
     {{range .Queued}}
     <div class="row">{{template "task-label" .}}
-      <button class="btn" data-on:click="@post('/work/{{.ID}}/withdraw')">Withdraw</button>
+      {{if eq .Status "reviewed"}}<span class="badge b-ice">Waiting to publish</span>
+      {{else}}<button class="btn" data-on:click="@post('/work/{{.ID}}/withdraw')">Withdraw</button>{{end}}
     </div>
     {{else}}<div class="row empty">Nothing queued.</div>{{end}}
   </section>
   <section id="finished">
     <h2>Recently finished</h2>
     {{range .Finished}}
-    <div class="row">{{template "task-label" .}}<span class="badge b-ice">{{.Status}}</span></div>
+    <div class="row">{{template "task-label" .}}{{with index $.PRs .ID}}{{template "pr-link" .}}{{end}}<span class="badge b-ice">{{.Status}}</span></div>
     {{else}}<div class="row empty">No finished tasks yet.</div>{{end}}
   </section>
   {{template "activity" .Events}}
@@ -75,9 +95,9 @@
 
 {{define "task-label"}}
 <div class="main">
-  <a class="title" href="/batches/{{.BatchID}}">{{.Name}}</a>
+  <a class="title" href="/tasks/{{.ID}}">{{.Name}}</a>
   <div class="repo">{{.Repo}}{{if .Step}} · {{.Step}} round {{.Round}}{{end}}</div>
-  {{if .Error}}<div>{{.Error}}</div>{{else if .Summary}}<div>{{.Summary}}</div>{{end}}
+  {{if .Error}}<div>{{scrub .Error}}</div>{{else if and .Summary (ne .Status "ci_failed") (ne .Status "your_review")}}<div>{{scrub .Summary}}</div>{{end}}
 </div>
 {{end}}
 

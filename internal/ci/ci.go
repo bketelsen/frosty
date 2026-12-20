@@ -1,0 +1,309 @@
+// Package ci watches the exact commit published to a draft pull request.
+package ci
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/bketelsen/frosty/internal/github"
+	"github.com/bketelsen/frosty/internal/redact"
+	"github.com/bketelsen/frosty/internal/store"
+	"github.com/bketelsen/frosty/internal/webhook"
+)
+
+type Result struct {
+	State            string
+	Missing, Failing []string
+	Summary          string
+}
+
+// Evaluate applies the pull request registration and readiness rules to one
+// snapshot. A passing report cannot hide another pending or failed job of the
+// same name, even when one is a check run and the other is a commit status.
+func Evaluate(required []string, runs []github.CheckRunState, statuses []github.StatusState, elapsed time.Duration, frostyApps []*github.App) Result {
+	result, _ := evaluate(required, runs, statuses, elapsed, frostyApps)
+	return result
+}
+
+func evaluate(required []string, runs []github.CheckRunState, statuses []github.StatusState, elapsed time.Duration, frostyApps []*github.App) (Result, []store.CheckFailure) {
+	result := Result{State: "pending", Summary: "Waiting for pull request checks"}
+	var failures []store.CheckFailure
+	registered := elapsed >= time.Minute
+	passed := make(map[string]bool)
+	pending := false
+	report := func(name, event, state, url string) {
+		if event != "" && event != "pull_request" || len(required) > 0 && !slices.Contains(required, name) {
+			return
+		}
+		registered = registered || event == "pull_request"
+		switch state {
+		case "success":
+			passed[name] = true
+		case "skipped", "neutral":
+		case "failure", "error", "cancelled", "timed_out", "action_required", "startup_failure", "stale":
+			if !slices.Contains(result.Failing, name) {
+				result.Failing = append(result.Failing, name)
+				failures = append(failures, store.CheckFailure{Name: name, URL: url})
+			}
+		default:
+			pending = true
+		}
+	}
+	for _, run := range runs {
+		// A required Frosty check counts, but our publication checks alone
+		// must not make a repository without CI appear green.
+		if len(required) == 0 && slices.ContainsFunc(frostyApps, run.FromApp) {
+			continue
+		}
+		state := run.Conclusion
+		if run.Status != "" && run.Status != "completed" {
+			state = "pending"
+		}
+		report(run.Name, run.Event, state, run.HTMLURL)
+	}
+	for _, status := range statuses {
+		report(status.Context, "", status.State, status.TargetURL)
+	}
+	for _, name := range required {
+		if !passed[name] {
+			result.Missing = append(result.Missing, name)
+		}
+	}
+	switch {
+	case len(result.Failing) > 0:
+		result.State, result.Summary = "failed", "CI did not pass: "+strings.Join(result.Failing, ", ")
+	case registered && len(passed) > 0 && len(result.Missing) == 0 && !pending:
+		result.State, result.Summary = "passed", "CI passed"
+	case len(passed) == 0 && !pending && elapsed >= 2*time.Minute:
+		result.State, result.Summary = "failed", "No checks reported"
+	case len(result.Missing) > 0:
+		result.Summary = "Awaiting " + strings.Join(result.Missing, ", ")
+	}
+	return result, failures
+}
+
+const DefaultTimeout = 45 * time.Minute
+
+type Watcher struct {
+	Store   *store.Store
+	GitHub  *github.Client
+	Timeout time.Duration
+	Log     *slog.Logger
+	now     func() time.Time
+
+	mu          sync.Mutex
+	wake        chan struct{}
+	pending     []int64
+	apiFailures sync.Map // task ID to first consecutive API failure time
+}
+
+// Check runs one poll. The original creation time survives restarts and is
+// unaffected by pending updates or webhook deliveries.
+func (w *Watcher) Check(ctx context.Context, taskID int64) (bool, error) {
+	task, err := w.Store.Task(ctx, taskID)
+	if err != nil {
+		return false, err
+	}
+	if task.Status != "ci" {
+		return true, nil
+	}
+	pr, ok, err := w.Store.PRByTask(ctx, taskID)
+	if err != nil {
+		return false, err
+	}
+	if !ok {
+		return false, errors.New("ci: no recorded PR")
+	}
+	if pr.State != "open" {
+		return true, nil
+	}
+	if pr.Repo != task.Repo || pr.HeadSHA == "" || task.Candidate != "" && pr.HeadSHA != task.Candidate {
+		return false, errors.New("ci: PR does not match the published candidate")
+	}
+
+	now := w.now
+	if now == nil {
+		now = time.Now
+	}
+	timeout := w.Timeout
+	if timeout == 0 {
+		timeout = DefaultTimeout
+	}
+	elapsed := now().Sub(pr.CreatedAt)
+	poll, cancel := context.WithTimeout(ctx, timeout-elapsed)
+	defer cancel()
+	var d decision
+	if elapsed < timeout {
+		d, err = w.checkHead(poll, task, pr, elapsed)
+	}
+	var api *github.APIError
+	if !errors.As(err, &api) || poll.Err() != nil {
+		w.apiFailures.Delete(taskID)
+	}
+	switch {
+	case ctx.Err() != nil:
+		return false, ctx.Err()
+	case poll.Err() != nil || now().Sub(pr.CreatedAt) >= timeout:
+		d = decision{status: "ci_failed", state: "failed", summary: "Timed out waiting for CI"}
+	case api != nil:
+		// APIError.Error includes the response message. Keep it out of
+		// both logs and persisted poll diagnostics.
+		if w.Log != nil {
+			w.Log.Warn("GitHub CI poll failed", "task", taskID, "status", api.Status)
+		}
+		first, _ := w.apiFailures.LoadOrStore(taskID, now())
+		if now().Sub(first.(time.Time)) < 10*time.Minute {
+			return false, nil
+		}
+		d = decision{status: "ci", state: "pending", summary: fmt.Sprintf("GitHub API error (%d) polling CI for at least 10 minutes. Retrying.", api.Status)}
+	case err != nil:
+		return false, err
+	case d.status == "stopped":
+		return true, nil
+	}
+
+	pr.CIState = d.state
+	err = w.Store.RecordCI(ctx, pr, d.status, d.summary, d.failures)
+	if errors.Is(err, store.ErrNotFound) {
+		// A concurrent close, merge or head change won the guarded update.
+		return true, nil
+	}
+	return err == nil && d.status != "ci", err
+}
+
+type decision struct {
+	status, state, summary string
+	failures               []store.CheckFailure
+}
+
+func (w *Watcher) checkHead(ctx context.Context, task store.Task, pr store.PR, elapsed time.Duration) (decision, error) {
+	tok, err := w.GitHub.RepoToken(ctx, pr.Repo, github.ReadPermissions)
+	if err != nil {
+		return decision{}, err
+	}
+	// A close or synchronize during publication or downtime could precede
+	// registration of the PR in the local store. Reconcile it before polling.
+	current, err := w.GitHub.GetPull(ctx, tok, pr.Repo, pr.Number)
+	if err != nil {
+		return decision{}, err
+	}
+	switch {
+	case current.State == "closed":
+		return decision{status: "stopped"}, w.Store.ApplyPRNotice(ctx, pr.Repo, pr.Number, "closed", current.HeadSHA, current.Merged)
+	case current.HeadSHA != pr.HeadSHA:
+		return decision{status: "stopped"}, w.Store.ApplyPRNotice(ctx, pr.Repo, pr.Number, "synchronize", current.HeadSHA, false)
+	case current.BaseRef != pr.BaseBranch:
+		return decision{state: "failed", status: "stale_base", summary: "The PR target differs from the approved base branch"}, nil
+	}
+	required, err := w.GitHub.RequiredChecks(ctx, tok, pr.Repo, pr.BaseBranch)
+	if err != nil {
+		return decision{}, err
+	}
+	runs, err := w.GitHub.CIRuns(ctx, tok, pr.Repo, pr.HeadSHA)
+	if err != nil {
+		return decision{}, err
+	}
+	statuses, err := w.GitHub.CombinedStatus(ctx, tok, pr.Repo, pr.HeadSHA)
+	if err != nil {
+		return decision{}, err
+	}
+	result, failures := evaluate(required.Names, runs, statuses, elapsed, w.GitHub.Apps())
+	status := "ci"
+	switch result.State {
+	case "failed":
+		status = "ci_failed"
+	case "passed":
+		var plan struct {
+			BaseSHA string `json:"base_sha"`
+		}
+		if json.Unmarshal([]byte(task.PlanJSON), &plan) != nil || plan.BaseSHA == "" {
+			return decision{}, errors.New("ci: missing approved base")
+		}
+		comparison, err := w.GitHub.Compare(ctx, tok, pr.Repo, plan.BaseSHA, pr.BaseBranch)
+		if err != nil {
+			return decision{}, err
+		}
+		status = "your_review"
+		if comparison != "identical" && comparison != "ahead" {
+			status = "stale_base"
+			result.Summary = "The target branch no longer contains the approved base"
+		}
+	}
+	for _, warning := range required.Warnings {
+		result.Summary += ". " + warning
+	}
+	// Names and links are supplied by external jobs.
+	scrub := func(s string) string { return redact.Scrub(strings.ReplaceAll(s, tok.Value, "[redacted]")) }
+	result.Summary = scrub(result.Summary)
+	for i := range failures {
+		failures[i].Name = scrub(failures[i].Name)
+		if scrub(failures[i].URL) != failures[i].URL {
+			failures[i].URL = ""
+		}
+	}
+	return decision{status: status, state: result.State, summary: result.Summary, failures: failures}, nil
+}
+
+// Notice coalesces deliveries for the same task. The scheduler handles the
+// network work and polls periodically even if a notice is lost.
+func (w *Watcher) Notice(n webhook.Notice) {
+	switch n.Event {
+	case "check_run", "check_suite", "status", "workflow_run", "pull_request":
+	default:
+		return
+	}
+	if n.HeadSHA == "" || n.Repo == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	prs, err := w.Store.PendingCI(ctx)
+	if err != nil {
+		if w.Log != nil {
+			w.Log.Warn("could not match CI webhook to open PRs")
+		}
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, pr := range prs {
+		if pr.Repo != n.Repo || pr.HeadSHA != n.HeadSHA || n.Event == "pull_request" && n.Number != pr.Number {
+			continue
+		}
+		if !slices.Contains(w.pending, pr.TaskID) {
+			w.pending = append(w.pending, pr.TaskID)
+			select {
+			case w.wakeLocked() <- struct{}{}:
+			default:
+			}
+		}
+	}
+}
+
+func (w *Watcher) wakeLocked() chan struct{} {
+	if w.wake == nil {
+		w.wake = make(chan struct{}, 1)
+	}
+	return w.wake
+}
+
+func (w *Watcher) Wake() <-chan struct{} {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.wakeLocked()
+}
+
+func (w *Watcher) TakePending() []int64 {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	ids := w.pending
+	w.pending = nil
+	return ids
+}

@@ -217,3 +217,12 @@ func TestValidateWebhook(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadCITimeoutMinimum(t *testing.T) {
+	if _, err := loadText(t, minimal+"[limits]\nci_timeout = \"4m59s\""); err == nil || !strings.Contains(err.Error(), "limits.ci_timeout") {
+		t.Errorf("expected minimum timeout error, got %v", err)
+	}
+	if _, err := loadText(t, minimal+"[limits]\nci_timeout = \"5m\""); err != nil {
+		t.Errorf("minimum timeout failed: %v", err)
+	}
+}
