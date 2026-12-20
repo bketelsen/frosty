@@ -255,9 +255,11 @@ func TestSettingsPageRenders(t *testing.T) {
 
 func TestSettingsNavigationCurrentOnAllSettingsPages(t *testing.T) {
 	d := humanDashboardWithScheduler(t, prtest.New(t, "frostyard", true), &delivery.Scheduler{Defaults: testDefaults})
-	for _, path := range []string{"/settings", "/settings/passkeys", "/settings/github"} {
+	// The link is highlighted on every settings page; aria-current is "page"
+	// only on /settings itself and "true" (current section) on the others.
+	for path, current := range map[string]string{"/settings": "page", "/settings/passkeys": "true", "/settings/github": "true"} {
 		body := get(d, path).Body.String()
-		if !strings.Contains(body, `<a href="/settings" class="on" aria-current="page">Settings</a>`) {
+		if !strings.Contains(body, `<a href="/settings" class="on" aria-current="`+current+`">Settings</a>`) {
 			t.Errorf("%s: Settings not current", path)
 		}
 	}

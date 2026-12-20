@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 
@@ -82,6 +83,8 @@ type planPreview struct {
 }
 
 func (batchPage) Title() string { return "Batch" }
+
+func (p batchPage) DocTitle() string { return fmt.Sprintf("Batch #%d", p.Batch.ID) }
 
 func (s *Server) batch(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)

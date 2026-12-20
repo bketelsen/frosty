@@ -41,7 +41,7 @@ type Server struct {
 func New(st *store.Store, log *slog.Logger) (*Server, error) {
 	s := &Server{st: st, log: log}
 	templates, err := template.New("").Funcs(template.FuncMap{
-		"scrub": redact.Scrub, "rerunSummary": rerunSummary, "taskActions": s.actionsWithGrant, "clampArg": clampArg, "refHref": refHref,
+		"scrub": redact.Scrub, "shortSHA": shortSHA, "shortDigest": shortDigest, "rerunSummary": rerunSummary, "taskActions": s.actionsWithGrant, "clampArg": clampArg, "refHref": refHref,
 		"version":       func() string { return s.version },
 		"versionCommit": func() bool { return isCommitPrefix(s.version) },
 	}).ParseFS(assets, "templates/*.html")
@@ -139,3 +139,20 @@ type clampText struct {
 }
 
 func clampArg(id int64, text string) clampText { return clampText{ID: id, Text: text} }
+
+// shortSHA is the 7-character form of a commit SHA; pages put the full value
+// in a title attribute.
+func shortSHA(s string) string { return truncate(s, 7) }
+
+// shortDigest is the 12-character form of a plan or batch fingerprint.
+func shortDigest(s string) string { return truncate(s, 12) }
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n]
+}
+
+// DocTitle lives here, not in passkeys.go, which this change leaves alone.
+func (passkeyPage) DocTitle() string { return "Passkeys" }

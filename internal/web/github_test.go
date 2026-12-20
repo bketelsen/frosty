@@ -125,6 +125,14 @@ func TestSettingsPageListsApps(t *testing.T) {
 			t.Errorf("missing %q in settings", want)
 		}
 	}
+	doc := a11yCheckPage(t, body, "GitHub settings", "Settings")
+	for _, a := range a11yAll(doc, "nav") {
+		for _, l := range a11yAll(a, "a") {
+			if text(l) == "Settings" && (attr(l, "href") != "/settings" || attr(l, "aria-current") != "true") {
+				t.Errorf("settings link %q aria-current=%q", attr(l, "href"), attr(l, "aria-current"))
+			}
+		}
+	}
 	if strings.Contains(body, "fixture-user-refresh") {
 		t.Error("settings exposed the refresh token")
 	}

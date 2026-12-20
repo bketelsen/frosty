@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{{.Title}} · Frosty</title>
+  <title>{{.DocTitle}} · Frosty</title>
   <link rel="stylesheet" href="/static/app.css">
   {{$live := or (eq .Title "Work") (eq .Title "Memory") (eq .Title "Pull request") (eq .Title "Task")}}
   {{if or $live (eq .Title "Batch")}}
@@ -23,12 +23,12 @@
   <div class="dashboard">
     <div class="frame">
       <header class="top">
-        <span class="brand">❄ Frosty</span>
+        <a class="brand" href="/">❄ Frosty</a>
         <nav class="nav">
           <a href="/"{{if eq .Title "Work"}} class="on" aria-current="page"{{end}}>Work</a>
-          <a href="/prs"{{if or (eq .Title "Pull requests") (eq .Title "Pull request")}} class="on"{{end}}>Pull requests</a>
+          <a href="/prs"{{if or (eq .Title "Pull requests") (eq .Title "Pull request")}} class="on" aria-current="{{if eq .Title "Pull requests"}}page{{else}}true{{end}}"{{end}}>Pull requests</a>
           <a href="/memory"{{if eq .Title "Memory"}} class="on" aria-current="page"{{end}}>Memory</a>
-          <a href="/settings"{{if .Settings}} class="on" aria-current="page"{{end}}>Settings</a>
+          <a href="/settings"{{if .Settings}} class="on" aria-current="{{if eq .Title "Settings"}}page{{else}}true{{end}}"{{end}}>Settings</a>
         </nav>
         <div class="who">
           {{if $live}}<span id="live" role="status">Connecting…</span>{{end}}

@@ -2,7 +2,7 @@
 <main class="body batch">
   <a href="/">← Work</a>
   <h1>Batch #{{.Batch.ID}} <span id="batch-status" class="badge b-you">{{.Batch.Status}}</span></h1>
-  <p>Batch fingerprint <code class="sha">{{.Batch.Digest}}</code></p>
+  <p>Batch fingerprint <code class="sha" title="{{.Batch.Digest}}">{{shortDigest .Batch.Digest}}</code></p>
   <table class="batch-summary">
     <thead><tr><th>#</th><th>Title</th><th>Repository</th><th>Budget</th><th>Check</th>{{if .Approved}}<th>Task</th><th>PR</th>{{end}}</tr></thead>
     <tbody>
@@ -28,12 +28,12 @@
   {{range .Plans}}
   <section class="panel">
     <h2>{{or .Title .Name}}</h2>
-    <p class="repo">{{if .Title}}{{.Name}} · {{end}}{{.Repo}} · {{.BaseBranch}} · <code class="sha">{{.BaseSHA}}</code></p>
+    <p class="repo">{{if .Title}}{{.Name}} · {{end}}{{.Repo}} · {{.BaseBranch}} · <code class="sha" title="{{.BaseSHA}}">{{shortSHA .BaseSHA}}</code></p>
     <details class="spec"><summary>Specification</summary><pre>{{.Spec}}</pre></details>
     <h2>Acceptance check</h2><pre>{{.Check}}</pre>
     <p>Coder <code>{{.Coder}}</code> · Reviewer <code>{{.Reviewer}}</code> · Budget {{.Budget}} attempts</p>
     <p>Publication target · Draft PR on {{.Repo}} against {{.BaseBranch}}</p>
-    <p>Plan fingerprint <code class="sha">{{.Fingerprint}}</code></p>
+    <p>Plan fingerprint <code class="sha" title="{{.Fingerprint}}">{{shortDigest .Fingerprint}}</code></p>
   </section>
   {{end}}
 </main>

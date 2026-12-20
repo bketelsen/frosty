@@ -4,23 +4,23 @@
   <header class="pr-head">
     <div class="main">
       <div class="repo">{{.Repo}} · <a href="{{.URL}}">#{{.Number}} on GitHub ↗</a> · {{if and .Draft (eq .State "open")}}Draft{{else}}{{.State}}{{end}}</div>
-      <h2>{{or .Task.Title .Name}}</h2>
+      <h1>{{or .Task.Title .Name}}</h1>
       {{if .Task.Title}}<div class="repo">{{.Task.Name}}</div>{{end}}
-      <div>Base <code class="sha">{{.BaseBranch}} @ {{.BaseSHA}}</code><br>Head <code class="sha">{{.HeadSHA}}</code></div>
+      <div>Base <code class="sha">{{.BaseBranch}} @ <span title="{{.BaseSHA}}">{{shortSHA .BaseSHA}}</span></code><br>Head <code class="sha" title="{{.HeadSHA}}">{{shortSHA .HeadSHA}}</code></div>
     </div>
     <span class="badge b-ice">{{.BaseStatus}}</span>
   </header>
   <div class="grid2">
     <aside class="side">
-      <h5>Checks on {{printf "%.7s" .HeadSHA}}</h5>
+      <h2>Checks on {{printf "%.7s" .HeadSHA}}</h2>
       {{range .Checks}}<div class="check"><span>{{.Name}}</span><span class="badge {{if eq .State "success"}}b-ok{{else if eq .State "failure"}}b-bad{{else}}b-warn{{end}}">{{.State}}</span></div>
       {{else}}No checks yet.{{end}}
       {{if .Task.External}}
-      <h5>Not created by Frosty</h5>
+      <h2>Not created by Frosty</h2>
       <p>Approved from its advisory review; the same approval and merge rules apply.</p>
       <div>{{.Login}} · {{.Review}}</div>
       {{else}}
-      <h5>How Frosty got here</h5>
+      <h2>How Frosty got here</h2>
       <a href="/tasks/{{.TaskID}}">Read the spec</a> · <a href="/batches/{{.Task.BatchID}}">Batch #{{.Task.BatchID}}</a>
       <p>{{.Task.AttemptsUsed}} of {{.Task.Allowed}} attempts used{{with .Task.Granted}} ({{.}} granted){{end}} · {{.Task.Round}} review rounds</p>
       <div>Frosty review · {{.Task.Verdict}}</div>
@@ -29,7 +29,7 @@
 {{scrub .Task.Feedback}}
 {{scrub .Task.PRSummary}}</pre></details>
       {{end}}
-      <h5>Files</h5>
+      <h2>Files</h2>
       <div class="files">{{range $i,$f := .Files}}<div><a href="#file-{{$i}}">{{$f.Name}}</a> <span class="counts"><span class="add">+{{$f.Additions}}</span> <span class="del">−{{$f.Deletions}}</span></span></div>{{end}}</div>
     </aside>
     <div class="patches">

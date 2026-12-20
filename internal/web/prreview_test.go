@@ -9,6 +9,7 @@ import (
 	"golang.org/x/net/html"
 
 	"github.com/bketelsen/frosty/internal/delivery"
+	"github.com/bketelsen/frosty/internal/redact"
 	"github.com/bketelsen/frosty/internal/stageflow"
 	"github.com/bketelsen/frosty/internal/stageflow/fakehost"
 	"github.com/bketelsen/frosty/internal/store"
@@ -35,6 +36,7 @@ func TestAdvisoryReviewPages(t *testing.T) {
 		t.Fatal("unsafe or missing review list")
 	}
 	page := get(d, "/pr-reviews/1").Body.String()
+	a11yCheckPage(t, page, "Advisory review owner/repo#8 · "+redact.Scrub("<script>title</script>"), "")
 	for _, v := range []string{"&lt;body&gt;", "&lt;summary&gt;", "&lt;findings&gt;", "needs_context"} {
 		if !strings.Contains(page, v) {
 			t.Fatal("missing", v)

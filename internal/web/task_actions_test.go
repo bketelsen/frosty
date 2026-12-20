@@ -81,7 +81,7 @@ func TestTaskPageOffersTheWorkRowActions(t *testing.T) {
 			if err := st.SavePR(t.Context(), taskPR(*task)); err != nil {
 				t.Fatal(err)
 			}
-		}, []string{"Review diff", "Approve 🔑", "Approve and merge 🔑"}},
+		}, []string{"Review diff", "Review and approve →", "Review and merge →"}},
 		{"merged", nil, nil},
 	} {
 		t.Run(tc.status, func(t *testing.T) {

@@ -1,5 +1,6 @@
 {{define "work"}}
 <main class="body" data-init="@get('/live/work')" aria-label="Work">
+  <h1>Work</h1>
   <p id="action-notice" role="status"></p>
   {{template "work-content" .}}
 </main>
@@ -14,11 +15,11 @@
 <div id="work-content">
   {{if not .Configured}}<p class="row b-warn">Stageflow is not configured. Drafts and batches are saved, but tasks cannot run.</p>{{end}}
   <div class="counters">
-    <div class="counter you"><div class="n">{{.NeedCount}}</div><div class="t">Need you</div></div>
-    <div class="counter"><div class="n">{{len .Running}}</div><div class="t">Running</div></div>
-    <div class="counter"><div class="n">{{len .Queued}}</div><div class="t">Queued</div></div>
-    <div class="counter"><div class="n">{{.OpenPRs}}</div><div class="t">Open PRs</div></div>
-    <div class="counter"><div class="n">{{.MergedThisWeek}}</div><div class="t">Merged this week</div></div>
+    <a class="counter you" href="#needs-you"><div class="n">{{.NeedCount}}</div><div class="t">Need you</div></a>
+    <a class="counter" href="#running"><div class="n">{{len .Running}}</div><div class="t">Running</div></a>
+    <a class="counter" href="#queued"><div class="n">{{len .Queued}}</div><div class="t">Queued</div></a>
+    <a class="counter" href="/prs"><div class="n">{{.OpenPRs}}</div><div class="t">Open PRs</div></a>
+    <a class="counter" href="#finished"><div class="n">{{.MergedThisWeek}}</div><div class="t">Merged this week</div></a>
   </div>
   <section id="needs-you">
     <h2>Needs you <span class="count">{{.NeedCount}}</span></h2>
@@ -114,8 +115,8 @@
 {{define "task-actions"}}
 {{if .Review}}<a class="btn" href="/prs/{{.PR.Repo}}/{{.PR.Number}}">Review diff</a>{{end}}
 {{if .Approve}}
-<a class="btn you" href="/prs/{{.PR.Repo}}/{{.PR.Number}}#approve">Approve 🔑</a>
-<a class="btn you" href="/prs/{{.PR.Repo}}/{{.PR.Number}}#merge">Approve and merge 🔑</a>
+<a class="btn" href="/prs/{{.PR.Repo}}/{{.PR.Number}}#approve">Review and approve →</a>
+<a class="btn" href="/prs/{{.PR.Repo}}/{{.PR.Number}}#merge">Review and merge →</a>
 {{end}}
 {{if .Retry}}<button class="btn" data-on:click="@post('/work/{{.ID}}/retry')">Retry</button>{{end}}
 {{if .Grant}}<div class="decision"><span class="summary">{{.Grant}}</span> <button type="button" class="btn you" data-kind="grant_attempt" data-target="{{.ID}}" data-binding="{{.GrantBinding}}">Give 1 more attempt 🔑</button></div>{{end}}

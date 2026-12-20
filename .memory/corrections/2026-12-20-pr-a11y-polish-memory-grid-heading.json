@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-20",
+  "scope": "internal/web memory page layout",
+  "correction": "When adding an element as a direct child of a CSS grid container, make it span all columns (grid-column: 1 / -1) or the grid places it in a panel's cell; the Memory h1 pushed Findings to the next row.",
+  "evidence": "Review of candidate 10c5c08 on bketelsen/frosty a11y-polish: h1 in memory.html is a direct child of the two-column .mem grid",
+  "promoted_to": "internal/web/a11y_test.go"
+}
