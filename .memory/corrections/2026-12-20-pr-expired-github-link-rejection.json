@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-20",
+  "scope": "internal/github user token refresh and GitHub settings",
+  "correction": "When GitHub rejects a stored credential (bad_refresh_token, in any HTTP status), record the rejection in the store so every page that reads the stored state shows it; do not rely on the stored expiry date alone, and test expiry with injected clocks and fixed dates instead of time.Now.",
+  "evidence": "Review of candidate 50a5cd8 on bketelsen/frosty expired-github-link: Settings still said Linked after a rejected refresh with a future expiry; HTTP 400 bad_refresh_token returned the generic error; no expired-link humanapi test.",
+  "promoted_to": "internal/web/github_test.go"
+}

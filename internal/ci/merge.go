@@ -50,6 +50,9 @@ func (w *Watcher) checkMerge(ctx context.Context, t store.Task) (bool, error) {
 		poll, cancel := context.WithTimeout(ctx, left)
 		defer cancel()
 		done, err := w.pollMerge(poll, p, m, elapsed, squashHeadline(t, p), t.External)
+		if errors.Is(err, github.ErrUserNotLinked) && ctx.Err() == nil {
+			return true, w.Store.EndMergeWait(ctx, p, m.ApprovalID, "GitHub link expired: link your GitHub account again in Settings")
+		}
 		if done || ctx.Err() != nil || poll.Err() == nil && w.now().Before(m.StartedAt.Add(w.MergeTimeout())) {
 			return done, err
 		}

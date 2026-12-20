@@ -8,7 +8,11 @@
     <div class="row">
       <div class="main">
         {{if .Linked}}
+        {{if .RefreshExpired}}
+        <div class="title expired">GitHub link expired: relink {{.Login}} to approve and merge</div>
+        {{else}}
         <div class="title">Linked as {{.Login}}</div>
+        {{end}}
         <div class="meta">
           Refresh token {{if .RefreshExpired}}expired{{else}}expires{{end}}
           <time datetime="{{.RefreshExpiresAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.RefreshExpiresAt.Format "2006-01-02 15:04 MST"}}</time>

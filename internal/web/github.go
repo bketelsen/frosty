@@ -20,6 +20,8 @@ type GitHubDeps struct {
 	Users   *github.UserTokens
 	Store   *store.Store
 	BaseURL string
+	// Now is the clock for link expiry; nil means time.Now.
+	Now func() time.Time
 }
 
 type githubSettings struct {
@@ -67,6 +69,9 @@ func (s *Server) settingsGitHub(w http.ResponseWriter, r *http.Request) {
 		appRepos[repo.App] = append(appRepos[repo.App], repo)
 	}
 	now := time.Now()
+	if s.github.Now != nil {
+		now = s.github.Now()
+	}
 	for _, app := range s.github.Client.Apps() {
 		tok, linked, err := s.github.Store.GitHubUserToken(ctx, app.Name)
 		if err != nil {

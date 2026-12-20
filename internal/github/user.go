@@ -70,9 +70,7 @@ func (c *Client) requestUserToken(ctx context.Context, app *App, form url.Values
 		return UserToken{}, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return UserToken{}, fmt.Errorf("github: OAuth token endpoint returned HTTP %d", resp.StatusCode)
-	}
+	ok := resp.StatusCode >= 200 && resp.StatusCode < 300
 	var payload struct {
 		Access           string          `json:"access_token"`
 		AccessExpiresIn  int64           `json:"expires_in"`
@@ -81,13 +79,26 @@ func (c *Client) requestUserToken(ctx context.Context, app *App, form url.Values
 		Error            json.RawMessage `json:"error"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&payload); err != nil {
+		if !ok {
+			return UserToken{}, fmt.Errorf("github: OAuth token endpoint returned HTTP %d", resp.StatusCode)
+		}
 		if ctx.Err() != nil {
 			return UserToken{}, ctx.Err()
 		}
 		return UserToken{}, errors.New("github: could not decode OAuth token response")
 	}
 	if len(payload.Error) != 0 {
+		var code string
+		if json.Unmarshal(payload.Error, &code) == nil && code == "bad_refresh_token" {
+			return UserToken{}, fmt.Errorf("github: refresh token was rejected: %w", ErrUserNotLinked)
+		}
+		if !ok {
+			return UserToken{}, fmt.Errorf("github: OAuth token endpoint returned HTTP %d", resp.StatusCode)
+		}
 		return UserToken{}, errors.New("github: OAuth token request was rejected")
+	}
+	if !ok {
+		return UserToken{}, fmt.Errorf("github: OAuth token endpoint returned HTTP %d", resp.StatusCode)
 	}
 	const maxExpirySeconds = int64((1<<63 - 1) / time.Second)
 	if payload.Access == "" || payload.Refresh == "" ||
@@ -253,12 +264,23 @@ func (u *UserTokens) Access(ctx context.Context, app *App) (string, error) {
 	if !linked || stored.Refresh == "" || stored.Login == "" || !strings.EqualFold(u.expectedLogin, stored.Login) {
 		return "", ErrUserNotLinked
 	}
+	if !stored.RefreshExpiresAt.IsZero() && !u.client.now().Before(stored.RefreshExpiresAt) {
+		return "", fmt.Errorf("github: refresh token expired: %w", ErrUserNotLinked)
+	}
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
 	// GitHub may consume the old refresh token as soon as it receives the request.
 	// Keep the HTTP client's timeout and finish saving if the caller cancels.
 	token, err := u.client.RefreshUserToken(context.WithoutCancel(ctx), app, stored.Refresh)
+	if errors.Is(err, ErrUserNotLinked) {
+		// Record the rejection so Settings shows the link as expired without asking GitHub.
+		stored.RefreshExpiresAt, stored.UpdatedAt = u.client.now().UTC(), u.client.now().UTC()
+		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+		defer cancel()
+		_ = u.store.SaveGitHubUserToken(saveCtx, stored)
+		return "", err
+	}
 	if err != nil {
 		return "", err
 	}
