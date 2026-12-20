@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+
+	"github.com/bketelsen/frosty/internal/redact"
 )
 
 type PRReview struct {
@@ -25,15 +27,16 @@ type PRReview struct {
 	Verdict         string    `json:"verdict"`
 	Summary         string    `json:"summary"`
 	Findings        string    `json:"findings"`
+	Error           string    `json:"error,omitempty"`
 	StartedAt       time.Time `json:"-"`
 	StopRequestedAt time.Time `json:"-"`
 }
 
-const reviewCols = "id,repo,number,focus,reviewer,title,body,branch,head_sha,base_sha,merge_base,run_id,status,verdict,summary,findings,started_at,stop_requested_at"
+const reviewCols = "id,repo,number,focus,reviewer,title,body,branch,head_sha,base_sha,merge_base,run_id,status,verdict,summary,findings,error,started_at,stop_requested_at"
 
 func scanPRReview(row scanner) (PRReview, error) {
 	var r PRReview
-	err := row.Scan(&r.ID, &r.Repo, &r.Number, &r.Focus, &r.Reviewer, &r.Title, &r.Body, &r.Branch, &r.HeadSHA, &r.BaseSHA, &r.MergeBase, &r.RunID, &r.Status, &r.Verdict, &r.Summary, &r.Findings, (*timestamp)(&r.StartedAt), (*timestamp)(&r.StopRequestedAt))
+	err := row.Scan(&r.ID, &r.Repo, &r.Number, &r.Focus, &r.Reviewer, &r.Title, &r.Body, &r.Branch, &r.HeadSHA, &r.BaseSHA, &r.MergeBase, &r.RunID, &r.Status, &r.Verdict, &r.Summary, &r.Findings, &r.Error, (*timestamp)(&r.StartedAt), (*timestamp)(&r.StopRequestedAt))
 	return r, err
 }
 
@@ -41,7 +44,7 @@ func (s *Store) QueuePRReview(ctx context.Context, r PRReview) (int64, error) {
 	// SQLite serializes writers. Check both limits in the INSERT so
 	// concurrent requests cannot all observe the last free slot.
 	const duplicate = `SELECT id FROM pr_reviews WHERE repo=? AND number=? AND head_sha=?
- AND (status IN ('queued','running','cancelling') OR finished_at>=?) ORDER BY id DESC LIMIT 1`
+ AND (status IN ('queued','running','cancelling') OR (status='done' AND finished_at>=?)) ORDER BY id DESC LIMIT 1`
 	cutoff := stamp(time.Now().Add(-24 * time.Hour))
 	var id int64
 	err := s.db.QueryRowContext(ctx, `INSERT INTO pr_reviews(repo,number,focus,reviewer,title,body,branch,head_sha,base_sha,status)
@@ -112,6 +115,6 @@ func (s *Store) FinishPRReview(ctx context.Context, r PRReview, status string) e
 		from = "cancelling"
 	}
 	return s.deliveryWrite(ctx, "finished advisory review", func(tx *sql.Tx) (string, error) {
-		return r.Repo, changed(tx.ExecContext(ctx, `UPDATE pr_reviews SET status=?,verdict=?,summary=?,findings=?,finished_at=? WHERE id=? AND status=?`, status, r.Verdict, r.Summary, r.Findings, stamp(time.Now()), r.ID, from))
+		return r.Repo, changed(tx.ExecContext(ctx, `UPDATE pr_reviews SET status=?,verdict=?,summary=?,findings=?,error=?,finished_at=? WHERE id=? AND status=?`, status, r.Verdict, r.Summary, r.Findings, redact.Scrub(r.Error), stamp(time.Now()), r.ID, from))
 	})
 }

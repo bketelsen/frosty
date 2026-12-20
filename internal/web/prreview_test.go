@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/net/html"
+
 	"github.com/bketelsen/frosty/internal/delivery"
 	"github.com/bketelsen/frosty/internal/stageflow"
 	"github.com/bketelsen/frosty/internal/stageflow/fakehost"
@@ -109,5 +111,43 @@ func TestStopAdvisoryReview(t *testing.T) {
 				t.Fatal("stopped finished review")
 			}
 		})
+	}
+}
+
+func TestFailedAdvisoryReviewPageShowsReason(t *testing.T) {
+	d := humanDashboard(t, nil)
+	ctx := t.Context()
+	if _, err := d.st.QueuePRReview(ctx, store.PRReview{Repo: "owner/repo", Number: 8, Title: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	r, _, err := d.st.NextPRReview(ctx, 1, 1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Error = "the verification did not match <b>"
+	if err = d.st.FinishPRReview(ctx, r, "error"); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := html.Parse(strings.NewReader(get(d, "/pr-reviews/1").Body.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found string
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		if n.Type == html.ElementNode && n.Data == "p" {
+			for _, a := range n.Attr {
+				if a.Key == "class" && a.Val == "review-error" {
+					found = nodeText(n)
+				}
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(doc)
+	if found != "the verification did not match <b>" {
+		t.Fatalf("reason = %q", found)
 	}
 }
