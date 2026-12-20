@@ -65,6 +65,16 @@ type Fixture struct {
 	// requests.
 	HeadComparison  string
 	HeadComparisons int
+	// ProtectionStatus, when set, is the HTTP status the branch protection
+	// read returns (403 gives RequiredChecks a warning, 500 an error).
+	// BlockStatus makes the combined status read wait until its request ends;
+	// StatusReads counts those reads.
+	ProtectionStatus int
+	BlockStatus      bool
+	// StatusError makes the combined status read fail; NoRequired makes the
+	// branch report an empty required list.
+	StatusError, NoRequired bool
+	StatusReads             int
 }
 
 func New(t *testing.T, owner string, linked bool) *Fixture {
@@ -290,6 +300,14 @@ func build(t *testing.T, owner string, linked bool, status string, external bool
 			}
 			fmt.Fprintf(w, `{"workflow_runs":[%s]}`, f.Workflows)
 		case root + "/branches/main":
+			if f.ProtectionStatus != 0 {
+				http.Error(w, `{"message":"secret-body"}`, f.ProtectionStatus)
+				return
+			}
+			if f.NoRequired {
+				fmt.Fprint(w, `{"protection":{"required_status_checks":{"contexts":[]}}}`)
+				return
+			}
 			fmt.Fprint(w, `{"protection":{"required_status_checks":{"contexts":["ready-check"]}}}`)
 		case root + "/rules/branches/main":
 			fmt.Fprint(w, "[]")
@@ -307,6 +325,17 @@ func build(t *testing.T, owner string, linked bool, status string, external bool
 			}
 			fmt.Fprintf(w, `{"check_runs":[{"name":"ready-check","status":%q,"conclusion":"success"},{"name":"Frosty review","status":"completed","conclusion":"success"}]}`, state)
 		case root + "/commits/" + Head + "/status", root + "/commits/" + f.Head + "/status":
+			f.StatusReads++
+			if f.StatusError {
+				http.Error(w, "boom", http.StatusInternalServerError)
+				return
+			}
+			if f.BlockStatus {
+				f.Mu.Unlock()
+				<-r.Context().Done()
+				f.Mu.Lock()
+				return
+			}
 			fmt.Fprintf(w, `{"statuses":[%s]}`, f.Statuses)
 		case root + "/compare/" + MergeBase + "..." + f.Base:
 			if f.BaseComparison == "missing" {
