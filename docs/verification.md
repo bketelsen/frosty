@@ -68,11 +68,12 @@ Status: **partly run, 2026-12-20**, on the first deployment (Debian 13, systemd 
 
 ## Updates
 
+`deploy/update/frosty_update_test.go` runs the update script against fakes: it refuses unverified builds, never moves to an older commit, and restores a build that does not start. These checks cover the parts only the server has: the release job, GitHub's attestation service and the unit's sandbox.
+
 | # | Check | Expected | Result |
 |---|---|---|---|
 | U1 | Merge a change to `main` | The `release` job publishes `dev`; within five minutes `journalctl -u frosty-update` shows "installed <commit>" and `frosty version` reports it | |
-| U2 | Upload a hand-built binary over the `dev` asset, then `systemctl start frosty-update` | "refused …: its build provenance did not verify"; the installed binary is unchanged | |
-| U3 | Install a binary that exits at once, then let the timer run | "restoring <commit>"; both services run the previous binary | |
+| U2 | `systemctl start frosty-update` right after U1 | Exits without output and without restarting either service: the release is already installed | |
 
 ## Backups
 

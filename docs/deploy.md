@@ -148,7 +148,7 @@ A snapshot contains GitHub refresh tokens and passkey public keys. Keep it owner
 
 ## 10. Updates
 
-`frosty-update.timer` keeps the Stageflow VM on the newest build of `main` ([ADR-0017](adr/0017-deploy-main-from-a-verified-rolling-dev-release.md)). Every five minutes it reads the `dev` prerelease of the repository named in the unit's `FROSTY_UPDATE_REPO`. When the release targets another commit, it downloads the binary and verifies its build provenance offline: CI's `.github/workflows/ci.yml` on `refs/heads/main` must have built it. It installs the build only if the attested commit is ahead of the installed one, then restarts `frosty-serve` and `frosty-webhook`. If either is not running 20 seconds later, it restores the previous binary.
+`frosty-update.timer` keeps the Stageflow VM on the newest build of `main` ([ADR-0017](adr/0017-deploy-main-from-a-verified-rolling-dev-release.md)). Every five minutes it reads the `dev` prerelease of the repository named in the unit's `FROSTY_UPDATE_REPO`. When the release targets another commit, it downloads the binary and verifies its build provenance offline: CI's `.github/workflows/ci.yml` on `refs/heads/main` must have built it. It installs the build only if the attested commit is ahead of the installed one, then restarts `frosty-serve` and `frosty-webhook`. If either is not running 20 seconds later, it restores the previous binary and skips that commit from then on; the next merge to `main` is tried as usual.
 
 ```sh
 sudo install -o root -g root -m 0755 deploy/update/frosty-update /usr/local/libexec/frosty-update

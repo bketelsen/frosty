@@ -38,13 +38,14 @@ authentication.
   installed one, the script downloads the binary and fetches its attestation
   bundle from the public API. It runs
   `gh attestation verify --bundle` offline, requiring the repository's
-  `.github/workflows/ci.yml` on `refs/heads/main` as the signer. It reads the
+  `.github/workflows/ci.yml` on `refs/heads/main` as the signer and a
+  GitHub-hosted runner. It reads the
   commit from the verified provenance, and installs only when that commit is
   the release target and is ahead of the installed commit.
 - **Restart:** it keeps the previous binary, replaces `/usr/local/bin/frosty`
   atomically, and restarts `frosty-serve` and `frosty-webhook`. If either is
-  not active 20 seconds later, it puts the previous binary back and restarts
-  both again.
+  not active 20 seconds later, it puts the previous binary back, restarts
+  both again, and records the commit so that it is not tried again.
 
 ## Consequences
 

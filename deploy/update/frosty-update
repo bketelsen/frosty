@@ -7,11 +7,14 @@
 # the attested commit is newer than the installed one. It needs no GitHub
 # credentials: the repository is public, and the attestation is verified
 # offline with `gh attestation verify --bundle`. If either service is not
-# active after the restart, it puts the previous binary back.
+# active after the restart, it puts the previous binary back and never tries
+# that commit again.
 set -euo pipefail
 
 repo=${FROSTY_UPDATE_REPO:?set FROSTY_UPDATE_REPO to the source repository, owner/name}
 bin=${FROSTY_UPDATE_BIN:-/usr/local/bin/frosty}
+# systemd's StateDirectory= sets STATE_DIRECTORY.
+failed_file=${STATE_DIRECTORY:-/var/lib/frosty-update}/failed
 services=(frosty-serve frosty-webhook)
 asset=frosty-linux-amd64
 workflow=.github/workflows/ci.yml
@@ -33,6 +36,10 @@ hint=$(jq -r '.target_commitish' <<<"$release")
 if [[ $hint == "$installed"* ]]; then
 	exit 0
 fi
+# A build that did not start stays skipped until main moves on.
+if [[ -f $failed_file && $hint == "$(<"$failed_file")" ]]; then
+	exit 0
+fi
 url=$(jq -r --arg name "$asset" '.assets[] | select(.name == $name) | .browser_download_url' <<<"$release")
 [[ $url == https://github.com/* ]] || { log "the dev release has no $asset"; exit 1; }
 
@@ -40,12 +47,15 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 curl -fsSL --max-time 300 -o "$work/frosty" "$url"
 digest=$(sha256sum "$work/frosty" | cut -d' ' -f1)
-api "/repos/$repo/attestations/sha256:$digest" | jq -c '.attestations[].bundle' >"$work/bundle.jsonl"
-[[ -s $work/bundle.jsonl ]] || { log "no attestation for sha256:$digest"; exit 1; }
+if ! api "/repos/$repo/attestations/sha256:$digest" | jq -c '.attestations[].bundle' >"$work/bundle.jsonl" ||
+	[[ ! -s $work/bundle.jsonl ]]; then
+	log "refused sha256:$digest: it has no attestation"
+	exit 1
+fi
 # gh refuses to start without a token; verifying a local bundle never uses it.
 if ! HOME=$work GH_TOKEN=unused gh attestation verify "$work/frosty" --bundle "$work/bundle.jsonl" \
 	--repo "$repo" --signer-workflow "$repo/$workflow" --source-ref refs/heads/main \
-	--format json >"$work/verified.json" 2>"$work/verify.err"; then
+	--deny-self-hosted-runners --format json >"$work/verified.json" 2>"$work/verify.err"; then
 	log "refused sha256:$digest: its build provenance did not verify"
 	sed 's/^/frosty-update:   /' "$work/verify.err"
 	exit 1
@@ -74,7 +84,8 @@ if systemctl is-active --quiet "${services[@]}"; then
 	log "installed $commit"
 	exit 0
 fi
-log "a service is not active after installing $commit; restoring $installed"
+log "a service is not active after installing $commit; restoring $installed and skipping $commit from now on"
 mv -f "$bin.prev" "$bin"
+echo "$commit" >"$failed_file"
 systemctl restart "${services[@]}"
 exit 1
