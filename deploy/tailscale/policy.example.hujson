@@ -1,0 +1,26 @@
+// Tailscale policy for Frosty. Merge these entries into your tailnet policy
+// and replace the example login and tags. Frosty also checks identity on
+// every request (WhoIs), so the policy is a second fence, not the only one.
+{
+	"tagOwners": {
+		// The two tsnet nodes Frosty runs (auth keys created with these tags).
+		"tag:frosty":       ["you@github"],
+		"tag:frosty-hooks": ["you@github"],
+		// Servers. Tag every machine that runs model-written code or proxies
+		// the internet, so a shell on it never carries your identity.
+		"tag:stageflow":    ["you@github"],
+		"tag:caddy":        ["you@github"],
+	},
+	"grants": [
+		// Your own devices reach the dashboard and /mcp. Frosty itself admits
+		// only untagged devices owned by owner_login, and /mcp only from
+		// [mcp].allowed_nodes.
+		{"src": ["you@github"], "dst": ["tag:frosty"], "ip": ["tcp:443"]},
+		// Only the Caddy VM reaches the webhook receiver.
+		{"src": ["tag:caddy"], "dst": ["tag:frosty-hooks"], "ip": ["tcp:443"]},
+		// Keep your existing grants for administering the VMs (for example
+		// SSH from your devices to tag:stageflow and tag:caddy). Grant
+		// nothing from tag:stageflow to tag:frosty: Frosty's worker reaches
+		// the Stageflow Host over loopback, not the tailnet.
+	],
+}

@@ -1,0 +1,42 @@
+# frosty webhook: the only internet-facing process. Holds the webhook secrets
+# and its own Tailscale node, accepts traffic only from the Caddy node, and
+# forwards minimal notices to frosty serve over /run/frosty/events.sock.
+[Unit]
+Description=Frosty webhook receiver
+Wants=network-online.target
+After=network-online.target frosty-serve.service
+
+[Service]
+User=frosty-hooks
+Group=frosty-hooks
+SupplementaryGroups=frosty
+ExecStart=/usr/local/bin/frosty webhook -config /etc/frosty/frosty.toml
+Restart=on-failure
+RestartSec=5s
+
+StateDirectory=frosty-hooks
+StateDirectoryMode=0700
+
+LoadCredential=hooks-auth-key:/etc/frosty/credentials/hooks-auth-key
+LoadCredential=frostyard-webhook-secret:/etc/frosty/credentials/frostyard-webhook-secret
+LoadCredential=personal-webhook-secret:/etc/frosty/credentials/personal-webhook-secret
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+# /run/frosty stays read-only here on purpose: connecting to the socket needs
+# no write access to the mount, and a bind mount would go stale whenever
+# frosty-serve restarts and recreates its runtime directory.
+ReadWritePaths=/var/lib/frosty-hooks
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

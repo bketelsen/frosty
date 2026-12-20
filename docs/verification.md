@@ -1,0 +1,62 @@
+# Verification on a real deployment
+
+The test suite uses fakes for the tailnet, GitHub, the Stageflow Host, sudo and passkeys. These checks cover what only a real deployment can show. Run them after [deploying](deploy.md), against a **sandbox repository** with both Apps installed, and record each result here: the date, what you saw, and the exact error text where one is expected. Record no hostnames, IDs, tokens or other details of your own setup.
+
+Status: **not yet run.**
+
+## Identity and network
+
+| # | Check | Expected | Result |
+|---|---|---|---|
+| N1 | Open the dashboard from your own untagged device | Work page; header shows your login and device | |
+| N2 | `curl https://frosty.<tailnet>.ts.net/` from a shell on the tagged Stageflow VM | Refused (403) | |
+| N3 | Connect Claude Code to `/mcp` from a device in `[mcp].allowed_nodes`, then from one that is not | First lists tools; second is refused | |
+| N4 | `curl -X POST https://frosty-hooks.<tailnet>.ts.net/github/webhook` from your device | 404 | |
+| N5 | GitHub App → Advanced → Redeliver a recent delivery | 2xx in GitHub's log; event in Frosty's activity | |
+| N6 | `curl -X POST https://<public hook host>/github/webhook` from outside GitHub's ranges | Refused by Caddy | |
+| N7 | `systemctl start frosty-caddy-ips` on the Caddy VM twice | First run writes the snippet and reloads; second reports no change | |
+
+## GitHub Apps (design §18 items 1–4)
+
+| # | Check | Expected | Result |
+|---|---|---|---|
+| G1 | Push a commit adding `.github/workflows/probe.yml` with a narrowed `contents: write` installation token | Refused; record the exact error | |
+| G2 | Read `GET /repos/<public repo without the App>/issues` with an installation token | Record the status | |
+| G3 | Which permission reading required status checks needs: branch protection vs rulesets on the sandbox | Record which endpoint worked with the App's permissions | |
+| G4 | Dismiss a review with the App token (`PUT …/reviews/{id}/dismissals`) | Record the status | |
+| G5 | Link both Apps on the Settings page | Both show as linked to `github.user_login` | |
+
+## Stageflow Host and checkouts
+
+| # | Check | Expected | Result |
+|---|---|---|---|
+| S1 | `sudo -u frosty sudo -n -l` | Lists only `frosty stagehelper *` as the stage account | |
+| S2 | Ask Claude to submit one small task on the sandbox; approve the batch | Task runs: Implement → Acceptance → Review, progress on the Work page | |
+| S3 | During S2, `ls -l <project root>/.frosty/` | Checkout owned by the stage account; no GitHub credential in its `.git/config` | |
+| S4 | Restart `stageflow` while a task is running | Task reports the interruption and retries within its budget, or stops with a clear error | |
+| S5 | Restart `frosty-serve` while a task is running | Task resumes from its stored step | |
+
+## Publishing and CI
+
+| # | Check | Expected | Result |
+|---|---|---|---|
+| P1 | S2's task after review | Draft PR by the App on `frosty/<approval>`; Frosty's two check runs on the head | |
+| P2 | CI on that head | Frosty waits for the required checks on the exact head, then lists the PR under Needs you as "Your review" | |
+| P3 | Push a commit to the PR branch by hand | Frosty marks the head as changed; approval buttons refuse the old head | |
+
+## Passkeys and merging (design §18 item 5)
+
+| # | Check | Expected | Result |
+|---|---|---|---|
+| K1 | Register a passkey on a phone with the setup code, then a security key | Both listed; the setup code no longer works | |
+| K2 | Approve a sandbox batch | Prompt names the batch and its fingerprint; tasks queue | |
+| K3 | Approve and merge a sandbox PR | Approved as `github.user_login`; marked ready; merged only after checks started by "ready" pass | |
+| K4 | An authenticator that skips user verification, if you have one | Refused | |
+| K5 | Five wrong setup codes before any passkey exists (fresh database on a test instance) | Locked out for 15 minutes; the code itself is unchanged | |
+
+## Backups
+
+| # | Check | Expected | Result |
+|---|---|---|---|
+| B1 | `systemctl start frosty-backup` | Snapshot in `/var/lib/frosty/backups/`, mode 0600 | |
+| B2 | Restore a snapshot on a test instance | Frosty starts with the same tasks, settings and linked Apps | |
