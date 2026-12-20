@@ -17,6 +17,9 @@ type Replay struct {
 	Paths                             []string
 	PathsOmitted                      int `json:",omitempty"`
 	Used                              int
+	// SamePatch says a clean replay's patch equals the reviewed one
+	// (equal git patch-id), so its review need not judge the code again.
+	SamePatch bool `json:",omitempty"`
 }
 
 func (s *Store) SendBack(ctx context.Context, id int64, head, comments string) error {

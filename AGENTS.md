@@ -95,6 +95,9 @@ targeted test that fails without the fix (preferred), or an `AGENTS.md` rule
 when no test can catch it. The same PR adds 1 record file under
 `.memory/corrections/` (name `<date>-pr-<N>-<words>.json`; `evidence`: the PR
 and the review; `promoted_to`: the test or the rule). See `.memory/README.md`.
+Frosty's own review rounds and conflict corrections are not reviews here
+(ADR-0021): they add no corrections record, and a reviewer never asks for
+one. An owner send-back is an owner review.
 
 **Risk paths.** `.github/risk-paths.json` gives each glob a level, from `L1`
 (read every line) to `L4` (title and CI); `L1` and `L2` also add `risk:high`,

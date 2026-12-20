@@ -221,15 +221,18 @@ func (r *Runner) deliver(ctx context.Context, t *store.Task) error {
 	}
 	// Reconstruct the budget and checkout chain from completed steps, including
 	// the case where Frosty stopped between saving a receipt and updating Task.
-	return r.rounds(ctx, t, p, steps, 1, p.Budget, p.Budget, p.BaseSHA, "", nil)
+	return r.rounds(ctx, t, p, steps, 1, p.Budget, p.Budget, 0, p.BaseSHA, "", nil)
 }
 
 // rounds runs implement and review rounds from first. budget is the number of
 // attempts allowed before first (the approved budget plus earlier grants) and
 // remaining is what is left of it. Attempts the owner granted for a round
-// become available when that round starts (ADR-0020).
-func (r *Runner) rounds(ctx context.Context, t *store.Task, p Plan, steps []store.Step, first, budget, remaining int, sha, feedback string, update map[string]any) error {
-	source, previous := "", ""
+// become available when that round starts (ADR-0020). free of the remaining
+// attempts are a conflict allowance (ADR-0021): they are spent first and never
+// count as attempts used.
+func (r *Runner) rounds(ctx context.Context, t *store.Task, p Plan, steps []store.Step, first, budget, remaining, free int, sha, feedback string, update map[string]any) error {
+	source, previous, reviewed := "", "", ""
+	start := budget - remaining
 	for round := first; ; round++ {
 		granted := proof.Granted(steps, round)
 		budget, remaining = budget+granted, remaining+granted
@@ -240,7 +243,7 @@ func (r *Runner) rounds(ctx context.Context, t *store.Task, p Plan, steps []stor
 				remaining -= step.Attempts
 			}
 		}
-		t.AttemptsUsed = budget - remaining
+		t.AttemptsUsed = proof.Charged(start, free, budget, remaining)
 		if remaining <= 0 {
 			return r.finish(ctx, t, "budget_exhausted", store.AttemptsExhausted)
 		}
@@ -255,7 +258,7 @@ func (r *Runner) rounds(ctx context.Context, t *store.Task, p Plan, steps []stor
 			return err
 		}
 		remaining -= impl.Attempts
-		t.Round, t.AttemptsUsed = round, budget-remaining
+		t.Round, t.AttemptsUsed = round, proof.Charged(start, free, budget, remaining)
 		if proof.FindStep(steps, round, "acceptance").ID == 0 {
 			t.Step = "acceptance"
 			if err = r.Store.UpdateTask(ctx, *t); err != nil {
@@ -290,6 +293,7 @@ func (r *Runner) rounds(ctx context.Context, t *store.Task, p Plan, steps []stor
 		if previous != "" || feedback != "" {
 			extra["implementer_claims"] = work.Summary
 		}
+		proof.ReviewInput(p, extra, reviewed, feedback, remaining)
 		review, decision, err := r.stage(ctx, t, p, steps, round, "review", source, sha, remaining, extra)
 		if err != nil {
 			return err
@@ -304,7 +308,7 @@ func (r *Runner) rounds(ctx context.Context, t *store.Task, p Plan, steps []stor
 		case "needs_scope":
 			return r.finish(ctx, t, "needs_scope", "")
 		case "changes_requested":
-			feedback, previous = decision.Summary, review.RunID
+			feedback, previous, reviewed = decision.Summary, review.RunID, sha
 			t.Feedback = feedback
 			if remaining+proof.Granted(steps, round+1) == 0 {
 				return r.finish(ctx, t, "budget_exhausted", "")

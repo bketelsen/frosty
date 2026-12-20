@@ -180,6 +180,7 @@ func TestRefreshReplayNeedsCorrection(t *testing.T) {
 }
 
 func TestRefreshConflictNoBudget(t *testing.T) {
+	legacyPipelines(t) // version 1 has a conflict allowance: see converge_test.go
 	f := newUpdate(t, 1, successful)
 	f.move(t, "hello.txt", "conflict")
 	task := f.refresh(t, "needs_scope")
@@ -189,6 +190,7 @@ func TestRefreshConflictNoBudget(t *testing.T) {
 }
 
 func TestRefreshConflictCorrection(t *testing.T) {
+	legacyPipelines(t) // version 1 has a conflict allowance: see converge_test.go
 	f := newUpdate(t, 2, successful)
 	base := f.move(t, "hello.txt", "conflict")
 	task := f.refresh(t, "ci")

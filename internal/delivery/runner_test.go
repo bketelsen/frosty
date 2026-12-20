@@ -20,6 +20,7 @@ import (
 	"github.com/bketelsen/frosty/internal/delivery/proof"
 	"github.com/bketelsen/frosty/internal/digest"
 	"github.com/bketelsen/frosty/internal/gitops"
+	"github.com/bketelsen/frosty/internal/pipelines"
 	"github.com/bketelsen/frosty/internal/stageflow"
 	"github.com/bketelsen/frosty/internal/stageflow/fakehost"
 	"github.com/bketelsen/frosty/internal/store"
@@ -101,10 +102,20 @@ func fixtureWithDraft(t *testing.T, d store.Draft, script fakehost.Script) *fixt
 	return &fixture{Runner: r, host: h, task: task, base: base, remote: dir, url: url}
 }
 
+// planVersion is the pipelines version queue binds. legacyPipelines pins a
+// test to version 0, which plans approved before ADR-0021 keep.
+var planVersion = pipelines.Current
+
+func legacyPipelines(t *testing.T) {
+	t.Helper()
+	planVersion = 0
+	t.Cleanup(func() { planVersion = pipelines.Current })
+}
+
 func queue(t *testing.T, st *store.Store, d store.Draft, sha string) store.Task {
 	t.Helper()
 	ctx := t.Context()
-	p, err := BuildPlan(ctx, d, sha)
+	p, err := proof.BuildPlanVersion(ctx, d, sha, planVersion)
 	if err != nil {
 		t.Fatal(err)
 	}

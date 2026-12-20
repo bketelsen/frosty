@@ -85,7 +85,7 @@ func (u *Updater) Refresh(ctx context.Context, taskID int64) error {
 			}
 			return nil
 		}
-		rec := store.Replay{Kind: result.Kind, Old: pr.HeadSHA, Base: base, Commit: result.Commit, Paths: result.Paths}
+		rec := store.Replay{Kind: result.Kind, Old: pr.HeadSHA, Base: base, Commit: result.Commit, Paths: result.Paths, SamePatch: result.SamePatch}
 		if result.Kind == "needs_verification" {
 			if err = u.Mirrors.PinCandidate(ctx, t.Repo, result.Commit); err != nil {
 				return err
@@ -157,6 +157,9 @@ func (u *Updater) resume(ctx context.Context, t store.Task, pr store.PR, p Plan)
 		}
 		extra := maps.Clone(update)
 		extra["candidate"] = rec.Commit
+		if p.Pipelines >= 1 && rec.SamePatch {
+			extra["same_patch"] = true
+		}
 		_, decision, err := u.Runner.stage(ctx, &t, p, steps, start.Round, "replay_review", "", rec.Commit, remaining, extra)
 		if err != nil {
 			return err
@@ -197,11 +200,17 @@ func (u *Updater) resume(ctx context.Context, t store.Task, pr store.PR, p Plan)
 		return proof.ErrEvidence
 	}
 	t.Feedback = feedback
-	update["remaining_corrections"] = remaining + granted
-	if remaining+granted == 0 {
+	// A conflict comes from the base moving, not from the task. A version 1
+	// plan corrects it with its own allowance first (ADR-0021).
+	free := 0
+	if rec.Kind == "conflict" && p.Pipelines >= 1 {
+		free = proof.ConflictAllowance
+	}
+	update["remaining_corrections"] = remaining + granted + free
+	if remaining+granted+free == 0 {
 		return u.Runner.finish(ctx, &t, "needs_scope", store.CorrectionsExhausted)
 	}
-	if err = u.Runner.rounds(ctx, &t, p, steps, start.Round, budget, remaining, from, feedback, update); err != nil || t.Status != "updating" {
+	if err = u.Runner.rounds(ctx, &t, p, steps, start.Round, budget+free, remaining+free, free, from, feedback, update); err != nil || t.Status != "updating" {
 		return err
 	}
 	if t.Verdict != "approve" || t.Candidate == rec.Old {

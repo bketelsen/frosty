@@ -241,3 +241,63 @@ func TestCandidatePreservesTitle(t *testing.T) {
 		t.Fatalf("candidate message = %q", message)
 	}
 }
+
+// Approved plans keep their pipelines (ADR-0021). Version 0 must render
+// exactly as it did before versioning, or every approved task's stored plan
+// would stop matching its digest.
+func TestVersionZeroIsFrozen(t *testing.T) {
+	p := Params{Coder: "anthropic/c", Reviewer: "openai/r", Check: "make verify", BaseSHA: "0123456789abcdef0123456789abcdef01234567", Title: "feat: x", MaxAttempts: 3}
+	d, err := Digest(p)
+	if err != nil || d != "16d021a504a997cb8eba10684e538d99e73ceed920210289e7e553518c3c3c29" {
+		t.Fatal("version 0 delivery pipelines changed:", d, err)
+	}
+	r, err := ReplayDigest(p)
+	if err != nil || r != "db2df7b5b67607c2982c971ea09473318fea5c0faa2c00ace999e3031cd8f717" {
+		t.Fatal("version 0 replay pipelines changed:", r, err)
+	}
+	p.Version = 1
+	if d1, err := Digest(p); err != nil || d1 == d {
+		t.Fatal("version 1 should have its own digest", err)
+	}
+	p.Version = Current + 1
+	if _, err := Digest(p); err == nil {
+		t.Fatal("rendered an unknown pipelines version")
+	}
+}
+
+func TestVersionOneReviewConverges(t *testing.T) {
+	p := params()
+	p.Version = 1
+	prompt := func(s object) string { return s["system_prompt"].(string) }
+	review := stage(t, Review, p)
+	for _, phrase := range []string{"previous_findings", "previous_candidate", "final_round", "A blocking finding is one of", "Follow-ups", "corrections-record", "already ran the approved check"} {
+		if !strings.Contains(prompt(review), phrase) {
+			t.Error("version 1 review prompt lacks", phrase)
+		}
+	}
+	if strings.Contains(prompt(review), "update-pr") {
+		t.Error("the delivery review should not carry update instructions")
+	}
+	p.UpdatePR = true
+	if !strings.Contains(prompt(stage(t, Review, p)), "Judge what the update changed") {
+		t.Error("an update review should judge the update")
+	}
+	replay := stage(t, ReplayReview, p)
+	for _, phrase := range []string{"Judge the replay, not the change", "same_patch", "Never re-judge code that was approved"} {
+		if !strings.Contains(prompt(replay), phrase) {
+			t.Error("version 1 replay prompt lacks", phrase)
+		}
+	}
+	checks := replay["verify"].([]any)
+	if len(checks) != 3 || checks[0].(object)["run"] != checkedCommand || checks[1].(object)["id"] != "decision" || !reflect.DeepEqual(checks[2], stage(t, Implement, p)["verify"].([]any)[2]) {
+		t.Fatal("version 1 replay review must keep the approved checks", checks)
+	}
+	implement := stage(t, Implement, p)
+	if !strings.Contains(prompt(implement), "add no corrections record") {
+		t.Error("version 1 implement prompt lacks the internal-round exemption")
+	}
+	p.Version = 0
+	if !reflect.DeepEqual(implement["verify"], stage(t, Implement, p)["verify"]) || !reflect.DeepEqual(implement["on_verify_fail"], stage(t, Implement, p)["on_verify_fail"]) {
+		t.Fatal("version 1 implement must keep the approved checks and repair limit")
+	}
+}
