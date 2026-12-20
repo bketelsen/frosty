@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-20",
+  "scope": "internal/web templates",
+  "correction": "data-preserve-attr only protects elements the morph keeps. Sections and disclosures in a live-patched fragment need stable ids, so that a section appearing mid-page (a first PR) is not paired with the unkeyed section after it and does not reset the reader's open or closed choices.",
+  "evidence": "Review of the task-page-actions candidate (commit 705a2cd) on bketelsen/frosty: the new PR section was matched to the old Plan section and Plan to Steps, recreating disclosures at their defaults",
+  "promoted_to": "internal/web/task_actions_test.go TestTaskPageKeepsDisclosuresWhenPRAppears"
+}

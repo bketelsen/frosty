@@ -28,7 +28,7 @@ type workPage struct {
 }
 
 func (workPage) CanRetry(task store.Task) bool {
-	return task.Status == "error" && task.Error != store.HeadChanged && task.Error != store.BranchChanged
+	return canRetry(task)
 }
 
 type runningRow struct {
