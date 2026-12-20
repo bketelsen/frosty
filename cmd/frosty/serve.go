@@ -203,6 +203,7 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 			scheduler.CI = watcher
 		}
 		workers.Go(func() { scheduler.Loop(workerCtx) })
+		workers.Go(func() { scheduler.Runner.CleanupLoop(workerCtx, time.Hour) })
 	} else if watcher != nil {
 		// A prior deployment can have authorized merge waits even when this
 		// start has no Stageflow connection.
@@ -281,7 +282,12 @@ func newScheduler(cfg *config.Config, st *store.Store, client *github.Client, lo
 		return nil, err
 	}
 	mirrors := &gitops.Mirrors{Dir: filepath.Join(cfg.DataDir, "mirrors"), WebURL: cfg.GitHub.WebURL}
-	runner := &delivery.Runner{Store: st, SF: host, Mirrors: mirrors, Helper: gitops.NewSudoHelper(binary, sf.StageAccount, sf.ProjectRoot), ProjectRoot: sf.ProjectRoot, Log: log}
+	minFree := sf.MinFreeGB
+	if minFree == 0 {
+		minFree = 5
+	}
+	runner := &delivery.Runner{Store: st, SF: host, Mirrors: mirrors, Helper: gitops.NewSudoHelper(binary, sf.StageAccount, sf.ProjectRoot), ProjectRoot: sf.ProjectRoot, Log: log,
+		MinFreeBytes: uint64(minFree) << 30}
 	if client != nil {
 		runner.BotIdentity = client.BotIdentity
 		mirrors.Tokens = func(ctx context.Context, repo string) (string, error) {

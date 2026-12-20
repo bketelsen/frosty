@@ -301,3 +301,32 @@ func TestVersionOneReviewConverges(t *testing.T) {
 		t.Fatal("version 1 implement must keep the approved checks and repair limit")
 	}
 }
+
+// Version 1 plans may be approved before version 2 deploys; their pipelines
+// must not change either.
+func TestVersionOneIsFrozen(t *testing.T) {
+	p := Params{Coder: "anthropic/c", Reviewer: "openai/r", Check: "make verify", BaseSHA: "0123456789abcdef0123456789abcdef01234567", Title: "feat: x", MaxAttempts: 3, Version: 1}
+	if d, err := Digest(p); err != nil || d != "9379eca6be264c321140c0ba704922023425c7066e79d728beabb67d2d30bd5b" {
+		t.Fatal("version 1 delivery pipelines changed:", d, err)
+	}
+	if r, err := ReplayDigest(p); err != nil || r != "81916bcdc40b9a4372ca01ec94156bfd170e4c0ddca2ac4a61a83d3b8bb718f1" {
+		t.Fatal("version 1 replay pipelines changed:", r, err)
+	}
+}
+
+func TestVersionTwoBoundsTheAcceptanceCheck(t *testing.T) {
+	p := params()
+	p.Version = 2
+	acceptance := func(fn func(Params) (object, error), i int) object {
+		return stage(t, fn, p)["verify"].([]any)[i].(object)
+	}
+	for _, check := range []object{acceptance(Implement, 2), acceptance(ReplayReview, 2)} {
+		if check["id"] != "acceptance" || check["timeout_ms"] != 1200000 {
+			t.Fatal("the version 2 acceptance check should time out after 20 minutes", check)
+		}
+	}
+	p.Version = 1
+	if _, ok := acceptance(Implement, 2)["timeout_ms"]; ok {
+		t.Fatal("version 1 must keep its check without a timeout")
+	}
+}

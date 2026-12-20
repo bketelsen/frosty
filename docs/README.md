@@ -34,6 +34,7 @@ Docs are split by the question they answer:
 - [0019 — Merge other pull requests after an approving advisory review](adr/0019-merge-other-pull-requests-after-an-approving-advisory-review.md)
 - [0020 — Let the owner give a stopped task one more attempt](adr/0020-let-the-owner-give-a-stopped-task-one-more-attempt.md)
 - [0021 — Make reviews converge and scope replay reviews to the replay](adr/0021-make-reviews-converge-and-scope-replay-reviews-to-the-replay.md)
+- [0022 — Keep host problems from spending attempts](adr/0022-keep-host-problems-from-spending-attempts.md)
 
 ### Org-wide decisions
 

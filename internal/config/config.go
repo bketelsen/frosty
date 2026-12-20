@@ -73,6 +73,9 @@ type Stageflow struct {
 	TokenFile    string `toml:"token_file"`
 	ProjectRoot  string `toml:"project_root"`
 	StageAccount string `toml:"stage_account"`
+	// MinFreeGB is the free space project_root's filesystem needs before a
+	// run starts (default 5).
+	MinFreeGB int `toml:"min_free_gb"`
 }
 
 type Duration struct{ time.Duration }
@@ -156,6 +159,9 @@ func (c *Config) ValidateServe() error {
 		}
 		if !filepath.IsAbs(c.Stageflow.ProjectRoot) {
 			return errors.New("stageflow.project_root must be an absolute path")
+		}
+		if c.Stageflow.MinFreeGB < 0 || c.Stageflow.MinFreeGB > 1024 {
+			return errors.New("stageflow.min_free_gb must be from 0 to 1024")
 		}
 	}
 	return nil

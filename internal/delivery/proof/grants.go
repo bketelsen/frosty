@@ -1,6 +1,11 @@
 package proof
 
-import "github.com/bketelsen/frosty/internal/store"
+import (
+	"strings"
+
+	"github.com/bketelsen/frosty/internal/stageflow"
+	"github.com/bketelsen/frosty/internal/store"
+)
 
 // Granted counts the attempts the owner granted for a round (ADR-0020). A
 // grant step becomes available at the start of its round.
@@ -60,4 +65,37 @@ const ConflictAllowance = 2
 // used now. Free attempts are spent first.
 func Charged(start, free, budget, remaining int) int {
 	return start + max(0, budget-remaining-start-free)
+}
+
+// hostSignatures are check output that means the host, not the change,
+// failed: a full disk, or a second golangci-lint run on a shared lock.
+var hostSignatures = []string{"no space left on device", "disk quota exceeded", "parallel golangci-lint is running"}
+
+// HostFailures counts the attempts of an implementation run whose failed
+// checks name a known host problem, and returns the first one it found.
+func HostFailures(v stageflow.Verification) (int, string) {
+	n, reason := 0, ""
+	for _, a := range v.Attempts {
+		for _, c := range a.Checks {
+			if c.Status == "passed" {
+				continue
+			}
+			text := strings.ToLower(c.Stdout + "\n" + c.Stderr)
+			found := ""
+			for _, sig := range hostSignatures {
+				if strings.Contains(text, sig) {
+					found = sig
+					break
+				}
+			}
+			if found != "" {
+				n++
+				if reason == "" {
+					reason = found
+				}
+				break
+			}
+		}
+	}
+	return n, reason
 }
