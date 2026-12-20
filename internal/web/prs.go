@@ -74,6 +74,12 @@ func (s *Server) prs(w http.ResponseWriter, r *http.Request) {
 		return b.UpdatedAt.Compare(a.UpdatedAt)
 	})
 	for _, pr := range prs {
+		// The stored state decides, before any GitHub call: merged and closed
+		// rows are built from the store.
+		if pr.State == "merged" || pr.State == "closed" {
+			page.Settled = append(page.Settled, s.storedRow(ctx, pr.PR))
+			continue
+		}
 		row, _, err := s.prRow(ctx, pr.PR)
 		if err != nil {
 			row.BaseStatus = "Unavailable"
@@ -89,6 +95,19 @@ func (s *Server) prs(w http.ResponseWriter, r *http.Request) {
 	if err = s.templates.ExecuteTemplate(w, "layout.html", page); err != nil {
 		s.log.Error("render PR list")
 	}
+}
+
+// storedRow builds a merged or closed PR's list row from the store alone. It
+// makes no GitHub request.
+func (s *Server) storedRow(ctx context.Context, p store.PR) prRow {
+	row := prRow{PR: p, Review: "—", BaseStatus: ""}
+	if task, err := s.st.Task(ctx, p.TaskID); err == nil {
+		row.Task, row.Name = task, task.Title
+		if row.Name == "" {
+			row.Name = task.Name
+		}
+	}
+	return row
 }
 
 func (s *Server) prRow(ctx context.Context, p store.PR) (prRow, github.Token, error) {
