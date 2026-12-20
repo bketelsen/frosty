@@ -160,6 +160,7 @@ func (c *Client) RepoMergeSettings(ctx context.Context, tok Token, repo string) 
 
 type PullFile struct {
 	Filename, Status     string
+	PreviousFilename     string `json:"previous_filename"`
 	Additions, Deletions int
 	Patch                string
 }

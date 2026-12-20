@@ -84,7 +84,7 @@ document.addEventListener('click', async event => {
       notice.textContent = ''
       const status = document.getElementById('batch-status')
       if (status) status.textContent = prompt.textContent
-      button.closest(kind === 'approve_pr' ? '.decision' : '.actionbar').replaceWith(prompt)
+      button.closest(kind === 'approve_pr' || kind === 'approve_reviewed_pr' ? '.decision' : '.actionbar').replaceWith(prompt)
       return
     }
     if (prompt) {

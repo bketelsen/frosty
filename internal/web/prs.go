@@ -173,7 +173,7 @@ func (s *Server) pr(w http.ResponseWriter, r *http.Request) {
 	if available && humanapi.CanSendBack(row.Task, p, row.HeadSHA) {
 		page.SendBack = s.prSummary("send_back", row.PR)
 	}
-	page.CanAct = available && humanapi.CanApprove(row.Task, p, row.HeadSHA)
+	page.CanAct = available && !row.Task.External && humanapi.CanApprove(row.Task, p, row.HeadSHA)
 	if page.CanAct {
 		page.Approve = s.prSummary("approve_pr", row.PR)
 		page.Merge = s.prSummary("approve_merge", row.PR)
@@ -340,7 +340,9 @@ func (s *Server) headChanged(ctx context.Context, p store.PR, head string) bool 
 
 type advisoryPage struct {
 	pageLayout
-	Review store.PRReview
+	Review                                     store.PRReview
+	Login, Approve, Merge, LinkMessage, Notice string
+	CanApprove, CanMerge                       bool
 }
 
 func (advisoryPage) Title() string { return "Advisory review" }
@@ -355,8 +357,27 @@ func (s *Server) advisoryReview(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	owner, _ := tsauth.FromContext(r.Context())
-	if err = s.templates.ExecuteTemplate(w, "layout.html", advisoryPage{pageLayout{owner, s.github != nil, false}, review}); err != nil {
+	ctx := r.Context()
+	owner, _ := tsauth.FromContext(ctx)
+	page := advisoryPage{pageLayout: pageLayout{owner, s.github != nil, false}, Review: review, Login: s.login}
+	// Only a finished approving review can be acted on; the offer re-reads
+	// the PR from GitHub, so a moved head or a workflow change withholds it.
+	if s.keys != nil && s.github != nil && review.Status == "done" && review.Verdict == "approve" {
+		offer := s.human.ReviewOffer(ctx, review)
+		page.CanApprove, page.CanMerge, page.Notice = offer.Approve, offer.Merge, redact.Scrub(offer.Notice)
+		if offer.Approve {
+			p := store.PR{Repo: review.Repo, Number: review.Number, HeadSHA: review.HeadSHA}
+			page.Approve = s.prSummary(humanapi.KindApproveReviewed, p)
+			page.Merge = s.prSummary(humanapi.KindMergeReviewed, p)
+			if app, _, err := s.github.Client.InstallationForRepo(ctx, review.Repo); err == nil {
+				if _, linked, err := s.st.GitHubUserToken(ctx, app.Name); err == nil && !linked {
+					page.LinkMessage = "Link your GitHub account for " + app.Name + " in Settings"
+				}
+			}
+		}
+		w.Header().Set("Cache-Control", "no-store")
+	}
+	if err = s.templates.ExecuteTemplate(w, "layout.html", page); err != nil {
 		s.log.Error("render advisory review")
 	}
 }

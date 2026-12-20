@@ -49,7 +49,7 @@ func (w *Watcher) checkMerge(ctx context.Context, t store.Task) (bool, error) {
 	if left > 0 {
 		poll, cancel := context.WithTimeout(ctx, left)
 		defer cancel()
-		done, err := w.pollMerge(poll, p, m, elapsed, squashHeadline(t, p))
+		done, err := w.pollMerge(poll, p, m, elapsed, squashHeadline(t, p), t.External)
 		if done || ctx.Err() != nil || poll.Err() == nil && w.now().Before(m.StartedAt.Add(w.MergeTimeout())) {
 			return done, err
 		}
@@ -66,7 +66,7 @@ func squashHeadline(t store.Task, p store.PR) string {
 	return fmt.Sprintf("%s (#%d)", t.Title, p.Number)
 }
 
-func (w *Watcher) pollMerge(ctx context.Context, p store.PR, m store.MergeWait, elapsed time.Duration, headline string) (bool, error) {
+func (w *Watcher) pollMerge(ctx context.Context, p store.PR, m store.MergeWait, elapsed time.Duration, headline string, external bool) (bool, error) {
 	tok, err := w.GitHub.RepoToken(ctx, p.Repo, github.ReadPermissions)
 	if err != nil {
 		return false, err
@@ -88,7 +88,7 @@ func (w *Watcher) pollMerge(ctx context.Context, p store.PR, m store.MergeWait, 
 			return true, w.Store.ApplyPRNotice(ctx, p.Repo, p.Number, "base_changed", live.HeadSHA, false)
 		case m.ApprovalID == 0:
 			return false, nil
-		case live.Draft || live.HeadRef != p.Branch || live.HeadRepo != "" && live.HeadRepo != p.Repo || live.NodeID == "" || node != "" && node != live.NodeID:
+		case live.Draft || live.HeadRef != p.Branch || !external && live.HeadRepo != "" && live.HeadRepo != p.Repo || live.NodeID == "" || node != "" && node != live.NodeID:
 			return true, w.Store.EndMergeWait(ctx, p, m.ApprovalID, "PR changed while waiting to merge")
 		}
 		node = live.NodeID

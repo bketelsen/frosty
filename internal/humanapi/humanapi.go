@@ -135,10 +135,10 @@ func (h *API) batchDecision(ctx context.Context, id int64, digest, status string
 }
 
 func (h *API) ApprovePR(ctx context.Context, id int64, head string, by Approver) error {
-	return h.decide(ctx, "approve_pr", id, head, by, func(row int64) error { return h.actPR(ctx, id, head, false, row) })
+	return h.decide(ctx, "approve_pr", id, head, by, func(row int64) error { return h.actPR(ctx, id, head, false, row, "") })
 }
 func (h *API) ApproveAndMerge(ctx context.Context, id int64, head string, by Approver) error {
-	return h.decide(ctx, "approve_merge", id, head, by, func(row int64) error { return h.actPR(ctx, id, head, true, row) })
+	return h.decide(ctx, "approve_merge", id, head, by, func(row int64) error { return h.actPR(ctx, id, head, true, row, "") })
 }
 
 type pull struct {
@@ -146,12 +146,22 @@ type pull struct {
 	builtBase string
 	live      github.Pull
 	read      github.Token
+	external  bool
 }
+
+// ErrDecideFromReview is the refusal when the regular PR path is used for a
+// pull request Frosty did not create (ADR-0019). Its advisory review page
+// applies the review, workflow-file and base checks that the regular path has
+// no way to apply.
+const ErrDecideFromReview refusal = "Frosty did not create this pull request; approve it from its advisory review"
 
 // PRPreview never authorizes an action. Audit a refused begin even though no
 // passkey assertion will be submitted for it.
 func (h *API) PRPreview(ctx context.Context, kind string, id int64, head string, by Approver) (store.PR, error) {
 	p, err := h.readPR(ctx, id, head, CanApprove)
+	if err == nil && p.external {
+		err = ErrDecideFromReview
+	}
 	if err != nil {
 		return store.PR{}, h.audit(ctx, kind, id, head, by, func(row int64) error { return err })
 	}
@@ -185,6 +195,7 @@ func (h *API) readPR(ctx context.Context, id int64, head string, allowed func(st
 		return p, errGitHub
 	}
 	p.builtBase = task.BuiltBase()
+	p.external = task.External
 	p.PR = pr
 	p.read, err = h.gh.RepoToken(ctx, pr.Repo, github.ReadPermissions)
 	if err != nil {
@@ -211,7 +222,7 @@ func (h *API) refresh(ctx context.Context, p *pull) error {
 		}
 		return ErrHeadMoved
 	}
-	if live.BaseRef != p.BaseBranch || live.HeadRef != p.Branch || live.HeadRepo != "" && live.HeadRepo != p.Repo || live.BaseRepo != "" && live.BaseRepo != p.Repo || p.live.NodeID != "" && p.live.NodeID != live.NodeID {
+	if live.BaseRef != p.BaseBranch || live.HeadRef != p.Branch || !p.external && live.HeadRepo != "" && live.HeadRepo != p.Repo || live.BaseRepo != "" && live.BaseRepo != p.Repo || p.live.NodeID != "" && p.live.NodeID != live.NodeID {
 		return refusal("PR target changed")
 	}
 	// Only approval actions refresh a previously read pull. A changed tip
@@ -281,7 +292,11 @@ func (h *API) checkBase(ctx context.Context, p pull, tip string) error {
 	return nil
 }
 
-func (h *API) actPR(ctx context.Context, id int64, head string, merge bool, approvalID int64) (result error) {
+// actPR is the one approval and merge path. assessedBase is set only by the
+// advisory-review path: the base tip its workflow-file check was made against.
+// A pull request Frosty did not create is acted on only with it, and only if
+// the base still is that tip.
+func (h *API) actPR(ctx context.Context, id int64, head string, merge bool, approvalID int64, assessedBase string) (result error) {
 	var posted string
 	defer func() {
 		if posted != "" && errors.Is(result, ErrHeadMoved) {
@@ -293,6 +308,12 @@ func (h *API) actPR(ctx context.Context, id int64, head string, merge bool, appr
 	p, err := h.readPR(ctx, id, head, CanApprove)
 	if err != nil {
 		return err
+	}
+	if p.external != (assessedBase != "") {
+		return ErrDecideFromReview
+	}
+	if assessedBase != "" && p.live.BaseSHA != assessedBase {
+		return refusal("the base branch moved since this pull request was checked; reload the review")
 	}
 	user, err := h.userToken(ctx, p.Repo)
 	if err != nil {

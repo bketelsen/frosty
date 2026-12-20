@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-20",
+  "scope": "internal/humanapi external PR approval",
+  "correction": "When a new kind of PR joins an existing approval path, every entry point of that path must apply the new kind's checks or refuse it: the regular PR page and its server actions let a tracked external PR skip the advisory and workflow-file checks, the merge could be authorized for a base tip other than the one assessed, and forks were excluded though the approved rule did not exclude them.",
+  "evidence": "Review of candidate 4c503a8 on bketelsen/frosty merge-reviewed-prs: points 1 to 3",
+  "promoted_to": "internal/humanapi/external_test.go"
+}

@@ -55,3 +55,4 @@ as `expectedHeadOid`. It never enables GitHub auto-merge.
 
 - Shapes: [design: Frosty](../design/frosty.md), [spec: Stageflow integration](../specs/stageflow-integration.md)
 - Builds on: [ADR-0007](0007-require-a-passkey-for-every-owner-action.md), [ADR-0008](0008-use-one-github-app-per-account-and-the-owners-token-to-approve.md), [ADR-0009](0009-store-state-in-one-sqlite-database.md)
+- Extended by: [ADR-0019](0019-merge-other-pull-requests-after-an-approving-advisory-review.md)

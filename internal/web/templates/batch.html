@@ -25,8 +25,8 @@
 {{end}}
 
 {{define "decision-result"}}
-  {{if eq .Kind "approve_pr"}}<span class="badge b-ok" role="status">Approved head {{printf "%.7s" .Binding}}</span>
-  {{else if eq .Kind "approve_merge"}}<span class="badge b-ice" role="status">Merge requested for head {{printf "%.7s" .Binding}}</span>
+  {{if or (eq .Kind "approve_pr") (eq .Kind "approve_reviewed_pr")}}<span class="badge b-ok" role="status">Approved head {{printf "%.7s" .Binding}}</span>
+  {{else if or (eq .Kind "approve_merge") (eq .Kind "approve_reviewed_merge")}}<span class="badge b-ice" role="status">Merge requested for head {{printf "%.7s" .Binding}}</span>
   {{else if eq .Kind "send_back"}}<span class="badge b-ice" role="status">Sent comments to Frosty for head {{printf "%.7s" .Binding}}</span>
   {{else if eq .Kind "approve_batch"}}<span class="badge b-ok" role="status">Batch approved</span>
   {{else}}<span class="badge b-ice" role="status">Batch denied</span>{{end}}

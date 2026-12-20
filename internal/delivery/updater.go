@@ -33,6 +33,10 @@ func (u *Updater) Refresh(ctx context.Context, taskID int64) error {
 	if err != nil {
 		return err
 	}
+	if t.External {
+		// A pull request Frosty did not create is never replayed (ADR-0019).
+		return nil
+	}
 	switch t.Status {
 	case "ci", "your_review", "approved", "ci_failed", "stale_base", "updating":
 	default:
