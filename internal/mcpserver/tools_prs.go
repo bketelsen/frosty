@@ -40,6 +40,30 @@ func prTools(s *mcp.Server, a *agentapi.API) {
 		}
 		return untrustedJSONPage(fmt.Sprintf("github:%s/pulls/%d", r.Repo, r.Number), b, in.Page)
 	})
+	add(s, "list_pr_reviews", "List advisory PR reviews, queued and finished, newest first, optionally for one repository.", func(ctx context.Context, in struct {
+		paging
+		Repo string `json:"repo,omitempty"`
+	}) (string, error) {
+		rs, err := a.ListPRReviews(ctx, in.Repo)
+		if err != nil {
+			return "", err
+		}
+		return untrustedListPage(rs, func(r agentapi.ReviewSummary) string {
+			return fmt.Sprintf("github:%s/pulls/%d", r.Repo, r.Number)
+		}, in.Page)
+	})
+	add(s, "list_reruns", "List CI rerun requests with their status, newest first, optionally for one repository. The owner decides each request.", func(ctx context.Context, in struct {
+		paging
+		Repo string `json:"repo,omitempty"`
+	}) (string, error) {
+		rs, err := a.ListReruns(ctx, in.Repo)
+		if err != nil {
+			return "", err
+		}
+		return untrustedListPage(rs, func(r agentapi.RerunInfo) string {
+			return fmt.Sprintf("github:%s/actions/runs/%d", r.Repo, r.RunID)
+		}, in.Page)
+	})
 	add(s, "list_prs", "List tracked Frosty PRs with head, state, CI, owner review and URL.", func(ctx context.Context, in paging) (string, error) {
 		prs, err := a.ListPRs(ctx)
 		if err != nil {
@@ -62,6 +86,12 @@ func prTools(s *mcp.Server, a *agentapi.API) {
 
 // Page inside each wrapper so no fragment loses its source or trust label.
 func prPage(prs []agentapi.PR, page int) (string, error) {
+	return untrustedListPage(prs, func(pr agentapi.PR) string {
+		return fmt.Sprintf("github:%s/pulls/%d", pr.Repo, pr.Number)
+	}, page)
+}
+
+func untrustedListPage[T any](prs []T, source func(T) string, page int) (string, error) {
 	if len(prs) == 0 {
 		return "[]", nil
 	}
@@ -73,7 +103,7 @@ func prPage(prs []agentapi.PR, page int) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		raw := redact.Untrusted(fmt.Sprintf("github:%s/pulls/%d", pr.Repo, pr.Number), string(b))
+		raw := redact.Untrusted(source(pr), string(b))
 		for part := 1; ; part++ {
 			text, more, err := evidencePage(raw, part, nil)
 			if err != nil {

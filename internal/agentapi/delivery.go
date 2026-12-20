@@ -332,7 +332,7 @@ func (a *API) GetWork(ctx context.Context, id int64) (Work, error) {
 func (a *API) Withdraw(ctx context.Context, ref WorkRef) error {
 	switch {
 	case ref.TaskID > 0 && ref.BatchID == 0:
-		return a.st.WithdrawTask(ctx, ref.TaskID)
+		return a.explainRefusal(ctx, ref.TaskID, "withdrawn", a.st.WithdrawTask(ctx, ref.TaskID))
 	case ref.BatchID > 0 && ref.TaskID == 0:
 		b, _, err := a.st.Batch(ctx, ref.BatchID)
 		if err != nil {
@@ -344,7 +344,89 @@ func (a *API) Withdraw(ctx context.Context, ref WorkRef) error {
 	}
 }
 
-func (a *API) Retry(ctx context.Context, id int64) error { return a.st.RetryTask(ctx, id) }
+func (a *API) Retry(ctx context.Context, id int64) error {
+	return a.explainRefusal(ctx, id, "retried", a.st.RetryTask(ctx, id))
+}
+
+// explainRefusal turns the store's not found for an existing task into a
+// message that names the task and its status. A missing task stays not found.
+func (a *API) explainRefusal(ctx context.Context, id int64, verb string, err error) error {
+	updating := errors.Is(err, store.ErrUpdatingPR)
+	if !updating && !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	t, terr := a.st.Task(ctx, id)
+	if terr != nil {
+		return terr
+	}
+	if updating {
+		return fmt.Errorf("task %d can't be %s while it is %s: %w", id, verb, t.Status, err)
+	}
+	return fmt.Errorf("task %d can't be %s while it is %s", id, verb, t.Status)
+}
+
+// ReviewSummary is a listing row for an advisory review. Findings stay in
+// get_pr_review.
+type ReviewSummary struct {
+	ID      int64  `json:"id"`
+	Repo    string `json:"repo"`
+	Number  int    `json:"number"`
+	Status  string `json:"status"`
+	Verdict string `json:"verdict,omitempty"`
+	HeadSHA string `json:"head_sha"`
+	Title   string `json:"title"`
+	Focus   string `json:"focus,omitempty"`
+	Summary string `json:"summary,omitempty"`
+}
+
+// ListPRReviews returns queued, running and finished reviews, newest first,
+// optionally for one repository.
+func (a *API) ListPRReviews(ctx context.Context, repo string) ([]ReviewSummary, error) {
+	all, err := a.st.PRReviews(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := []ReviewSummary{}
+	for _, r := range all {
+		if repo == "" || r.Repo == repo {
+			out = append(out, ReviewSummary{ID: r.ID, Repo: r.Repo, Number: r.Number, Status: r.Status, Verdict: r.Verdict, HeadSHA: r.HeadSHA, Title: r.Title, Focus: r.Focus, Summary: r.Summary})
+		}
+	}
+	return out, nil
+}
+
+// RerunInfo is a CI rerun request and its status.
+type RerunInfo struct {
+	ID          int64  `json:"id"`
+	Repo        string `json:"repo"`
+	RunID       int64  `json:"run_id"`
+	Attempt     int    `json:"attempt"`
+	Workflow    string `json:"workflow,omitempty"`
+	Event       string `json:"event,omitempty"`
+	HeadSHA     string `json:"head_sha"`
+	RequestedBy string `json:"requested_by"`
+	Reason      string `json:"reason,omitempty"`
+	Status      string `json:"status"`
+}
+
+func rerunInfo(r store.Rerun) RerunInfo {
+	return RerunInfo{ID: r.ID, Repo: r.Repo, RunID: r.RunID, Attempt: r.Attempt, Workflow: r.Workflow, Event: r.Event, HeadSHA: r.HeadSHA, RequestedBy: r.RequestedBy, Reason: r.Reason, Status: r.Status}
+}
+
+// ListReruns returns rerun requests, newest first, optionally for one repository.
+func (a *API) ListReruns(ctx context.Context, repo string) ([]RerunInfo, error) {
+	all, err := a.st.Reruns(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := []RerunInfo{}
+	for _, r := range all {
+		if repo == "" || r.Repo == repo {
+			out = append(out, rerunInfo(r))
+		}
+	}
+	return out, nil
+}
 
 // Prioritize moves a queued task to the front of the queue (ADR-0023).
 func (a *API) Prioritize(ctx context.Context, id int64) error { return a.st.PrioritizeTask(ctx, id) }

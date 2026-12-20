@@ -37,6 +37,11 @@ func (s *Store) Rerun(ctx context.Context, id int64) (Rerun, error) {
 	return one(s.db.QueryRowContext(ctx, "SELECT "+rerunCols+" FROM reruns WHERE id=?", id), scanRerun)
 }
 
+// Reruns lists every request, newest first, whatever its status.
+func (s *Store) Reruns(ctx context.Context) ([]Rerun, error) {
+	return collect(ctx, s, scanRerun, "SELECT "+rerunCols+" FROM reruns ORDER BY id DESC")
+}
+
 func (s *Store) RequestedReruns(ctx context.Context) ([]Rerun, error) {
 	return collect(ctx, s, scanRerun, "SELECT "+rerunCols+" FROM reruns WHERE status='requested' OR (status='unknown' AND dismissed=0) ORDER BY id")
 }
