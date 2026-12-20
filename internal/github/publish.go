@@ -17,6 +17,10 @@ type Pull struct {
 	Number                                                    int
 	URL, HeadSHA, HeadRef, BaseRef, HeadRepo, BaseRepo, State string
 	Draft, Merged                                             bool
+	// Conflicting is true only when GitHub reported mergeable: false (a
+	// merge conflict with the base). It is false while GitHub is still
+	// computing (null) and when the PR is mergeable.
+	Conflicting bool
 }
 
 type pullRef struct {
@@ -28,15 +32,16 @@ type pullRef struct {
 }
 
 type pullResponse struct {
-	Title  string  `json:"title"`
-	NodeID string  `json:"node_id"`
-	Number int     `json:"number"`
-	URL    string  `json:"html_url"`
-	Head   pullRef `json:"head"`
-	Base   pullRef `json:"base"`
-	State  string  `json:"state"`
-	Draft  bool    `json:"draft"`
-	Merged bool    `json:"merged"`
+	Title     string  `json:"title"`
+	NodeID    string  `json:"node_id"`
+	Number    int     `json:"number"`
+	URL       string  `json:"html_url"`
+	Head      pullRef `json:"head"`
+	Base      pullRef `json:"base"`
+	State     string  `json:"state"`
+	Draft     bool    `json:"draft"`
+	Merged    bool    `json:"merged"`
+	Mergeable *bool   `json:"mergeable"`
 }
 
 func (p pullResponse) pull() Pull {
@@ -44,6 +49,7 @@ func (p pullResponse) pull() Pull {
 		Title: p.Title, NodeID: p.NodeID, BaseSHA: p.Base.SHA, Number: p.Number, URL: p.URL, State: p.State, Draft: p.Draft, Merged: p.Merged,
 		HeadSHA: p.Head.SHA, HeadRef: p.Head.Ref, BaseRef: p.Base.Ref,
 		HeadRepo: strings.ToLower(p.Head.Repo.FullName), BaseRepo: strings.ToLower(p.Base.Repo.FullName),
+		Conflicting: p.Mergeable != nil && !*p.Mergeable,
 	}
 }
 

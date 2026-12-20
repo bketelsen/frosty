@@ -170,6 +170,34 @@ func TestDraftPullAndCheckRun(t *testing.T) {
 	}
 }
 
+func TestGetPullConflicting(t *testing.T) {
+	for _, tc := range []struct {
+		name, mergeable string
+		want            bool
+	}{
+		{"conflict", `,"mergeable":false`, true},
+		{"mergeable", `,"mergeable":true`, false},
+		{"still computing", `,"mergeable":null`, false},
+		{"absent", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newFakeGitHub(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.Method+" "+r.URL.Path != "GET /repos/org/repo/pulls/7" {
+					t.Error("unexpected pull endpoint")
+					http.NotFound(w, r)
+					return
+				}
+				io.WriteString(w, `{"number":7,"state":"open","head":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"base":{"ref":"main"}`+tc.mergeable+`}`)
+			})
+			client := NewClient(nil, Options{APIURL: srv.URL})
+			got, err := client.GetPull(t.Context(), Token{Value: "fixture"}, "org/repo", 7)
+			if err != nil || got.Conflicting != tc.want {
+				t.Fatalf("get pull = %+v, %v, want Conflicting %t", got, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestCompareEscapesRefs(t *testing.T) {
 	srv := newFakeGitHub(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "GET" || r.URL.EscapedPath() != "/repos/org/repo/compare/base%2Fa...release%2Fb%23c" {

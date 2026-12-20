@@ -228,6 +228,10 @@ func (w *Watcher) checkHead(ctx context.Context, task store.Task, pr store.PR, e
 		return decision{status: "stopped"}, w.Store.ApplyPRNotice(ctx, pr.Repo, pr.Number, "synchronize", current.HeadSHA, false)
 	case current.BaseRef != pr.BaseBranch:
 		return decision{state: "failed", status: "stale_base", summary: "The PR target differs from the approved base branch"}, nil
+	case current.Conflicting && !task.External:
+		// GitHub runs no pull_request workflows for a conflicting PR, so
+		// replay it onto the current base rather than wait for checks.
+		return decision{state: "failed", status: "stale_base", summary: "The PR conflicts with its base branch"}, nil
 	}
 	result, failures, required, err := headResult(ctx, w.GitHub, tok, pr.Repo, pr.BaseBranch, pr.HeadSHA, elapsed)
 	if err != nil {
