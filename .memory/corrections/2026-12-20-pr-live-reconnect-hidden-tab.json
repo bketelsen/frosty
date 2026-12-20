@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-20",
+  "scope": "internal/web/static/live.js",
+  "correction": "Datastar's GET defaults to openWhenHidden:false, so hiding a tab aborts the live stream and returning refetches with no datastar-fetch event; listen for visibilitychange and show Reconnecting until the resumed stream's first patch replaces the badge with Live.",
+  "evidence": "Review of candidate a67bb0c on bketelsen/frosty live-reconnect: the badge still read Live after a hidden tab's stream was aborted while the resumed fetch had no response",
+  "promoted_to": "test/live-badge.test.mjs"
+}

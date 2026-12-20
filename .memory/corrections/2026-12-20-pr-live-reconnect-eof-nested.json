@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-20",
+  "scope": "internal/web/static/live.js",
+  "correction": "Map every terminal Datastar fetch event (finished on a clean EOF, not only error/retries-failed) to a badge state, and match the live request by the event's own element, never closest('[data-init]'), so nested action requests cannot change the badge.",
+  "evidence": "Review of candidate fd55833 on bketelsen/frosty live-reconnect: started then finished left the badge Live; an error from a nested Withdraw or Pause button showed Reconnecting",
+  "promoted_to": "test/live-badge.test.mjs"
+}
