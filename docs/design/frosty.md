@@ -285,6 +285,8 @@ Mockup: `docs/mockups/dashboard-v2.html`. Server-rendered HTML with Go `html/tem
 
 Navigation: **Work**, **Pull requests**, **Memory**. Header shows the live indicator and who is connected (login and Tailscale device).
 
+Every page ends with a footer reading "Frosty <version>", the value `frosty version` prints. A version of 7 to 40 lowercase hex digits (a commit prefix from the release build) links to that commit on GitHub; any other value, such as `dev`, is plain text.
+
 ### 11.1 Work (home, the "needs you first" layout)
 
 - Counters: Need you, Running, Queued, Open PRs, Merged this week.

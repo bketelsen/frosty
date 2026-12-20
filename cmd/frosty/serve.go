@@ -118,6 +118,7 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	dashboard.WithVersion(version)
 	var client *github.Client
 	if len(apps) > 0 {
 		client = github.NewClient(apps, github.Options{

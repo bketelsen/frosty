@@ -170,3 +170,5 @@ button:disabled { cursor: wait; opacity: .65; }
 @media (max-width: 760px) {
   .pull .actionbar { position: static; }
 }
+footer.build { margin-top: 24px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 12px; opacity: .7; }
+footer.build a { color: inherit; }
