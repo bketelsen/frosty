@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/url"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -201,5 +202,33 @@ func TestSaveFindingRejectsBlankExplicitKey(t *testing.T) {
 	var v *store.ValidationError
 	if !errors.As(err, &v) || v.Field != "key" {
 		t.Fatalf("expected key validation even with a valid issue URL, got %v", err)
+	}
+}
+
+func TestLinkTaskBatchAndWatchRefs(t *testing.T) {
+	a, st := setup(t)
+	c := t.Context()
+	f, err := a.SaveFinding(c, finding())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := st.CreateBatch(c, "digest", []store.Task{{Name: "fix", Repo: "a/b", PlanJSON: "{}"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.SaveWatch(c, store.WatchInput{Repo: "a/b"}); err != nil {
+		t.Fatal(err)
+	}
+	from := "finding:" + f.Key
+	for _, to := range []string{"task:1", "task:01", "batch:0" + strconv.FormatInt(b.ID, 10), "batch:" + strconv.FormatInt(b.ID, 10), "watch:a/b"} {
+		if err := a.Link(c, store.Link{From: from, To: to}); err != nil {
+			t.Errorf("%s: %v", to, err)
+		}
+	}
+	for _, to := range []string{"task:999", "batch:999", "task:abc", "batch:", "task:0", "task:-1", "task:+1", "batch:x", "watch:c/d", "watch:nope", "watch:a/b/c", "watch:", "other:1"} {
+		err := a.Link(c, store.Link{From: from, To: to})
+		if err == nil {
+			t.Errorf("%s accepted", to)
+		}
 	}
 }

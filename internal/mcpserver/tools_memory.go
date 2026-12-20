@@ -145,7 +145,7 @@ func memoryTools(s *mcp.Server, a *agentapi.API) {
 	})
 	save(s, "save_initiative", "Record an outcome with a summary and done-when condition.", a.SaveInitiative)
 	save(s, "save_milestone", "Record an initiative milestone and its acceptance criteria.", a.SaveMilestone)
-	add(s, "link", "Link memory, PR, issue or URL references.", func(ctx context.Context, in linkInput) (string, error) {
+	add(s, "link", "Link two references. Kinds: finding:<key>, initiative:<key>, milestone:<key>, note:<id>, url:<url>, pr:owner/repo#n, issue:owner/repo#n, task:<id>, batch:<id> (task and batch must exist) and watch:owner/repo (must be watched).", func(ctx context.Context, in linkInput) (string, error) {
 		return "Linked.", a.Link(ctx, store.Link{From: in.From, To: in.To, Relation: in.Relation, URL: in.URL})
 	})
 	save(s, "save_note", "Create or update a note with provenance.", a.SaveNote)

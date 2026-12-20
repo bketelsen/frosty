@@ -232,3 +232,57 @@ func TestMemoryBadgeShowsWhatWasChecked(t *testing.T) {
 		t.Fatal("flag missing")
 	}
 }
+
+func TestMemoryPageLinksTaskBatchAndWatchRefs(t *testing.T) {
+	st, h := testServer(t)
+	c := t.Context()
+	if _, err := st.SaveWatch(c, store.WatchInput{Repo: "a/b"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateBatch(c, "digest", []store.Task{{Name: "fix", Repo: "a/b", PlanJSON: "{}"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SaveFinding(c, store.FindingInput{Repo: "a/b", Key: "k", Title: "T", Problem: "P"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, to := range []string{"task:1", "batch:1", "watch:a/b", "note:7"} {
+		if err := st.SaveLink(c, store.Link{From: "finding:k", To: to}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	doc, err := html.Parse(strings.NewReader(get(identified(h), "/memory").Body.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hrefs := map[string]string{}
+	ids := map[string]bool{}
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		if n.Type == html.ElementNode {
+			for _, a := range n.Attr {
+				if a.Key == "id" {
+					ids[a.Val] = true
+				}
+				if a.Key == "href" && n.FirstChild != nil {
+					hrefs[n.FirstChild.Data] = a.Val
+				}
+			}
+		}
+		for ch := n.FirstChild; ch != nil; ch = ch.NextSibling {
+			walk(ch)
+		}
+	}
+	walk(doc)
+	want := map[string]string{"task:1": "/tasks/1", "batch:1": "/batches/1", "watch:a/b": "#watch-a/b"}
+	for text, href := range want {
+		if hrefs[text] != href {
+			t.Errorf("%s links to %q, want %q", text, hrefs[text], href)
+		}
+	}
+	if _, ok := hrefs["note:7"]; ok {
+		t.Error("note ref should not be a link")
+	}
+	if !ids["watch-a/b"] {
+		t.Error("watch row has no anchor")
+	}
+}
