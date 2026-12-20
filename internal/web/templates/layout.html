@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{.Title}} · Frosty</title>
   <link rel="stylesheet" href="/static/app.css">
-  {{$live := or (eq .Title "Work") (eq .Title "Memory") (eq .Title "Pull request")}}
+  {{$live := or (eq .Title "Work") (eq .Title "Memory") (eq .Title "Pull request") (eq .Title "Task")}}
   {{if $live}}
   <script type="module" src="/static/datastar.js"></script>
   {{end}}

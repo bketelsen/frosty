@@ -1,45 +1,61 @@
 {{define "task"}}
-<main class="body batch">
+<main class="body batch" data-init="@get('/live/tasks/{{.Task.ID}}')">
+  <p id="action-notice" role="status"></p>
+  {{template "task-content" .}}
+</main>
+{{end}}
+
+{{define "task-connected"}}
+<span id="live" class="live" role="status">Live</span>
+{{template "task-content" .}}
+{{end}}
+
+{{define "task-content"}}
+<div id="task-content">
   <a href="/">← Work</a> · <a href="/batches/{{.Task.BatchID}}">Batch #{{.Task.BatchID}}</a>
   <h1>{{.Task.Name}} <span class="badge b-ice">{{.Task.Status}}</span></h1>
   {{with .Task.Error}}<p class="row b-warn">{{scrub .}}</p>{{end}}
+  <div id="task-actions" class="row">{{template "task-actions" (taskActions .Task .PR .ActiveRun)}}</div>
+  {{/* Sections carry ids so Datastar's morph pairs them by identity: without
+  them a new PR section is matched to the old Plan section and the readers'
+  open or closed disclosures reset. */}}
   {{with .PR}}
-  <section class="panel">
+  <section id="task-pr" class="panel">
     <h2>{{template "pr-link" .}} {{if and .Draft (eq .State "open")}}Draft{{else}}{{.State}}{{end}} · CI {{.CIState}}</h2>
     <p>Head <code class="sha">{{.HeadSHA}}</code></p>
     {{if and .CISummary (ne .CISummary $.Task.Error)}}<p>{{scrub .CISummary}}</p>{{end}}
     {{template "failing-checks" .}}
   </section>
   {{end}}
-  <section class="panel">
+  <section id="task-plan" class="panel">
     <h2>Plan</h2>
     <p class="repo">{{.Task.Repo}} · {{.Plan.BaseBranch}} · <code class="sha">{{.Plan.BaseSHA}}</code></p>
-    <details open><summary>Specification</summary><pre>{{.Plan.Spec}}</pre></details>
+    <details id="task-spec" open data-preserve-attr="open"><summary>Specification</summary><pre>{{.Plan.Spec}}</pre></details>
     <h2>Acceptance check</h2><pre>{{.Plan.Check}}</pre>
     <p>Coder <code>{{.Plan.Coder}}</code> · Reviewer <code>{{.Plan.Reviewer}}</code></p>
     <p>Plan fingerprint <code class="sha">{{.Task.PlanDigest}}</code></p>
   </section>
-  <section class="panel">
+  <section id="task-steps" class="panel">
     <h2>Steps</h2>
     <p>{{.Task.AttemptsUsed}} of {{.Task.Budget}} implementation attempts used</p>
-    {{range .Steps}}
+    {{range $step := .Steps}}
     <div class="row">
       <div class="main">
         <div class="title">{{.Name}} · {{.Status}}</div>
         <div class="meta">Round {{.Round}} · Try {{.Try}}{{if .Attempts}} · {{.Attempts}} {{if eq .Attempts 1}}attempt{{else}}attempts{{end}}{{end}}</div>
-        {{with .Outcome}}<details><summary>Outcome</summary><pre>{{scrub .}}</pre></details>{{end}}
+        {{with .Outcome}}<details id="step-{{$step.ID}}-outcome" data-preserve-attr="open"><summary>Outcome</summary><pre>{{scrub .}}</pre></details>{{end}}
       </div>
     </div>
     {{else}}<p class="empty">No steps yet.</p>{{end}}
   </section>
   {{if or .Task.Summary .Task.Verdict .Task.PRSummary}}
-  <section class="panel">
+  <section id="task-review" class="panel">
     <h2>Review {{with .Task.Verdict}}<span class="badge b-ice">{{.}}</span>{{end}}</h2>
     {{with .Task.Summary}}<pre>{{scrub .}}</pre>{{end}}
     {{with .Task.PRSummary}}<h2>pr-summary.md</h2><pre>{{scrub .}}</pre>{{end}}
   </section>
   {{end}}
-</main>
+</div>
 {{end}}
 
 {{define "pr-link"}}<a href="{{scrub .URL}}">PR #{{.Number}}</a>{{end}}

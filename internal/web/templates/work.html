@@ -55,11 +55,7 @@
       {{if eq .Status "your_review"}}
         <span class="badge b-you">Your review</span>
         {{with $pr}}
-          <a class="btn" href="/prs/{{.Repo}}/{{.Number}}">Review diff</a>
-          {{if and (eq .State "open") (eq .CIState "passed") .HeadSHA}}
-          <a class="btn you" href="/prs/{{.Repo}}/{{.Number}}#approve">Approve 🔑</a>
-          <a class="btn you" href="/prs/{{.Repo}}/{{.Number}}#merge">Approve and merge 🔑</a>
-          <span class="badge b-ok">CI passed on {{printf "%.7s" .HeadSHA}}</span>{{end}}
+          {{if and (eq .State "open") (eq .CIState "passed") .HeadSHA}}<span class="badge b-ok">CI passed on {{printf "%.7s" .HeadSHA}}</span>{{end}}
           {{if and .CISummary (ne .CISummary "CI passed")}}<span>{{scrub .CISummary}}</span>{{end}}
         {{end}}
       {{else if eq .Status "ci_failed"}}
@@ -72,19 +68,7 @@
         <span class="badge b-bad">Publish refused</span>
       {{else}}<span class="badge b-warn">{{.Status}}</span>{{end}}
       {{with $pr}}{{template "pr-link" .}}{{end}}
-      {{if eq .Status "error"}}
-        {{if $.CanRetry .}}
-        <button class="btn" data-on:click="@post('/work/{{.ID}}/retry')">Retry</button>
-        {{end}}
-        <button class="btn" data-on:click="@post('/work/{{.ID}}/withdraw')">Withdraw</button>
-        {{if index $.ActiveRuns .ID}}
-        <button class="btn danger" data-on:click="@post('/work/{{.ID}}/stop')" title="Stop the Stageflow run and withdraw this task">Stop</button>
-        {{end}}
-      {{else if or (eq .Status "budget_exhausted") (eq .Status "publish_refused") (eq .Status "needs_scope")}}
-        {{if not (and $pr (eq $pr.State "open"))}}
-        <button class="btn" data-on:click="@post('/work/{{.ID}}/withdraw')">Withdraw</button>
-        {{end}}
-      {{end}}
+      {{template "task-actions" (taskActions . $pr (index $.ActiveRuns .ID))}}
     </div>
     {{end}}
     {{if not .NeedCount}}<div class="row you empty">Nothing needs you.</div>{{end}}
@@ -99,8 +83,7 @@
       </div>
       <div class="steps">{{range .Segments}}<div class="step {{.State}}"><i></i>{{.Label}}</div>{{end}}</div>
       <a class="btn" href="/tasks/{{.ID}}">Details</a>
-      {{if and (eq .Status "updating") (eq .Step "publish")}}<span>the PR is being updated; try again in a moment</span>
-      {{else if or (eq .Status "running") (eq .Status "updating")}}<button class="btn danger" data-on:click="@post('/work/{{.ID}}/stop')">Stop</button>{{end}}
+      {{template "task-actions" (taskActions .Task (index $.PRs .ID) (index $.ActiveRuns .ID))}}
     </div>
     {{else}}<div class="row empty">Nothing running.</div>{{end}}
   </section>
@@ -108,8 +91,8 @@
     <h2>Queued <span class="count">{{len .Queued}}</span></h2>
     {{range .Queued}}
     <div class="row">{{template "task-label" .}}
-      {{if eq .Status "reviewed"}}<span class="badge b-ice">Waiting to publish</span>
-      {{else}}<button class="btn" data-on:click="@post('/work/{{.ID}}/withdraw')">Withdraw</button>{{end}}
+      {{if eq .Status "reviewed"}}<span class="badge b-ice">Waiting to publish</span>{{end}}
+      {{template "task-actions" (taskActions . (index $.PRs .ID) (index $.ActiveRuns .ID))}}
     </div>
     {{else}}<div class="row empty">Nothing queued.</div>{{end}}
   </section>
@@ -121,6 +104,18 @@
   </section>
   {{template "activity" .Events}}
 </div>
+{{end}}
+
+{{define "task-actions"}}
+{{if .Review}}<a class="btn" href="/prs/{{.PR.Repo}}/{{.PR.Number}}">Review diff</a>{{end}}
+{{if .Approve}}
+<a class="btn you" href="/prs/{{.PR.Repo}}/{{.PR.Number}}#approve">Approve 🔑</a>
+<a class="btn you" href="/prs/{{.PR.Repo}}/{{.PR.Number}}#merge">Approve and merge 🔑</a>
+{{end}}
+{{if .Retry}}<button class="btn" data-on:click="@post('/work/{{.ID}}/retry')">Retry</button>{{end}}
+{{if .Withdraw}}<button class="btn" data-on:click="@post('/work/{{.ID}}/withdraw')">Withdraw</button>{{end}}
+{{if .Stop}}<button class="btn danger" data-on:click="@post('/work/{{.ID}}/stop')"{{if .StopTitle}} title="{{.StopTitle}}"{{end}}>Stop</button>{{end}}
+{{if .Updating}}<span>the PR is being updated; try again in a moment</span>{{end}}
 {{end}}
 
 {{define "task-label"}}

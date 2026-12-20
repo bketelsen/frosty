@@ -41,7 +41,7 @@ type Server struct {
 func New(st *store.Store, log *slog.Logger) (*Server, error) {
 	s := &Server{st: st, log: log}
 	templates, err := template.New("").Funcs(template.FuncMap{
-		"scrub": redact.Scrub, "rerunSummary": rerunSummary,
+		"scrub": redact.Scrub, "rerunSummary": rerunSummary, "taskActions": actionsFor,
 		"version":       func() string { return s.version },
 		"versionCommit": func() bool { return isCommitPrefix(s.version) },
 	}).ParseFS(assets, "templates/*.html")
@@ -81,6 +81,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /live/work", s.liveWork)
 	mux.HandleFunc("GET /batches/{id}", s.batch)
 	mux.HandleFunc("GET /tasks/{id}", s.task)
+	mux.HandleFunc("GET /live/tasks/{id}", s.liveTask)
 	mux.HandleFunc("GET /questions/{id}", s.question)
 	mux.HandleFunc("GET /prs", s.prs)
 	mux.HandleFunc("GET /pr-reviews/{id}", s.advisoryReview)

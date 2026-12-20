@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-20",
+  "scope": "internal/web templates",
+  "correction": "A details element inside a live-patched fragment needs data-preserve-attr=\"open\"; otherwise Datastar's morph resets the reader's open or closed choice on every store notification.",
+  "evidence": "Review of candidate 1ef9f17 on bketelsen/frosty task-page-actions: task.go liveTask re-patches the body and resets the Specification and Outcome disclosures",
+  "promoted_to": "internal/web/task_actions_test.go"
+}
