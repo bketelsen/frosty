@@ -64,6 +64,7 @@
   {{with .MergeBase}}<p>Merge base <code class="sha">{{.}}</code></p>{{end}}
   {{with .Focus}}<h2>Requested focus</h2><pre>{{scrub .}}</pre>{{end}}
   {{with .Body}}<details><summary>PR description</summary><pre>{{scrub .}}</pre></details>{{end}}
+  {{with .Error}}<h2>Failure</h2><p class="review-error">{{scrub .}}</p>{{end}}
   {{with .Summary}}<h2>Review</h2><pre>{{scrub .}}</pre>{{end}}
   {{if and .Findings (ne .Findings .Summary)}}<h2>Findings</h2><pre>{{scrub .Findings}}</pre>{{end}}
   {{end}}

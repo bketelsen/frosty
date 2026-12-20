@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-20",
+  "scope": "internal/store tests",
+  "correction": "A dedup test for finished advisory reviews must finish the fixture with a real verdict; finishing as done with an empty verdict does not exercise the completed-review window.",
+  "evidence": "Review of candidate 1ed7fd2 on bketelsen/frosty prreview-retry: TestPRReviewDedupWindow finished the fixture with an empty verdict",
+  "promoted_to": "internal/store/prreviews_test.go"
+}

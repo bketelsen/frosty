@@ -127,8 +127,8 @@ func TestPRReviewErrorCancelsHost(t *testing.T) {
 	}
 	requireOK(t, f.RunPRReview(ctx, id))
 	r, err := f.Store.PRReview(ctx, id)
-	if err != nil || r.Status != "error" || f.host.CancelReason("run-1") == "" {
-		t.Fatal(r.Status, err, f.host.CancelReason("run-1"))
+	if err != nil || r.Status != "error" || r.Error == "" || f.host.CancelReason("run-1") == "" {
+		t.Fatal(r.Status, r.Error, err, f.host.CancelReason("run-1"))
 	}
 }
 

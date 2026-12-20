@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/bketelsen/frosty/internal/delivery/proof"
@@ -92,9 +93,24 @@ func (r *Runner) RunPRReview(ctx context.Context, id int64) error {
 		return r.finishStoppedReview(ctx, current)
 	}
 	if err != nil {
+		v.Error = reviewFailure(err)
 		return r.finishStoppedReview(ctx, v)
 	}
 	return r.Store.FinishPRReview(ctx, v, "done")
+}
+
+// reviewFailure is the short, scrubbed reason shown on a failed review's page.
+func reviewFailure(err error) string {
+	var rejected *stageflow.Rejection
+	reason := err.Error()
+	if errors.As(err, &rejected) {
+		reason = "Stageflow returned an error: " + reason
+	}
+	reason = redact.Scrub(reason)
+	if len(reason) > 300 {
+		reason = strings.ToValidUTF8(reason[:300], "") + "…"
+	}
+	return reason
 }
 
 func (r *Runner) cancelReviewRun(ctx context.Context, id, reason string) error {

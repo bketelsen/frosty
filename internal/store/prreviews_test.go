@@ -29,6 +29,7 @@ func TestPRReviewDedupWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	check()
+	active.Verdict, active.Summary = "approve", "looks fine"
 	if err = s.FinishPRReview(ctx, active, "done"); err != nil {
 		t.Fatal(err)
 	}
@@ -72,5 +73,44 @@ func TestPRReviewCapConcurrent(t *testing.T) {
 	}
 	if got, err := s.QueuePRReview(ctx, r); err != nil || got != id {
 		t.Fatal("dedup at cap", got, err)
+	}
+}
+
+func TestPRReviewRequestableAfterErrorOrCancel(t *testing.T) {
+	for _, end := range []string{"error", "cancelled"} {
+		t.Run(end, func(t *testing.T) {
+			s := openStore(t, filepath.Join(t.TempDir(), "db"))
+			ctx := t.Context()
+			r := PRReview{Repo: "owner/repo", Number: 1, HeadSHA: "head"}
+			id, err := s.QueuePRReview(ctx, r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			active, _, err := s.NextPRReview(ctx, 1, 1, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if end == "cancelled" {
+				if err = s.CancelPRReview(ctx, id); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				active.Error = "the stage failed"
+			}
+			if err = s.FinishPRReview(ctx, active, end); err != nil {
+				t.Fatal(err)
+			}
+			got, err := s.QueuePRReview(ctx, r)
+			if err != nil || got == id {
+				t.Fatalf("not requeued: %d, %v", got, err)
+			}
+			if again, err := s.QueuePRReview(ctx, r); err != nil || again != got {
+				t.Fatalf("queued duplicate: %d, %v", again, err)
+			}
+			old, err := s.PRReview(ctx, id)
+			if err != nil || old.Status != end || (end == "error" && old.Error != "the stage failed") {
+				t.Fatal(old, err)
+			}
+		})
 	}
 }
