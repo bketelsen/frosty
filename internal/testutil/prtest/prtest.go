@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -42,6 +43,10 @@ type Fixture struct {
 	// MergeMessage holds commitHeadline and commitBody from the merge
 	// mutation, when it sent them.
 	MergeMessage map[string]string
+	// Labels holds the PR's labels. LabelStatus, when set, is the HTTP
+	// status every label request returns instead of succeeding.
+	Labels      []string
+	LabelStatus int
 }
 
 func New(t *testing.T, owner string, linked bool) *Fixture {
@@ -187,6 +192,33 @@ func NewWithStatus(t *testing.T, owner string, linked bool, status string) *Fixt
 				}
 			}
 			fmt.Fprint(w, `{"data":{"mergePullRequest":{"pullRequest":{"merged":true}}}}`)
+		case root + "/issues/42/labels", root + "/issues/42/labels/ready-for-human":
+			if f.LabelStatus != 0 {
+				http.Error(w, `{"message":"refused"}`, f.LabelStatus)
+				return
+			}
+			switch r.Method {
+			case "POST":
+				var b struct{ Labels []string }
+				if json.NewDecoder(r.Body).Decode(&b) != nil || len(b.Labels) != 1 || b.Labels[0] != "ready-for-human" {
+					t.Error("wrong label request")
+				}
+				f.Writes = append(f.Writes, "label")
+				if !slices.Contains(f.Labels, b.Labels[0]) {
+					f.Labels = append(f.Labels, b.Labels[0])
+				}
+			case "DELETE":
+				f.Writes = append(f.Writes, "unlabel")
+				i := slices.Index(f.Labels, "ready-for-human")
+				if i < 0 {
+					http.Error(w, `{"message":"Label does not exist"}`, http.StatusNotFound)
+					return
+				}
+				f.Labels = slices.Delete(f.Labels, i, i+1)
+			default:
+				t.Error("unexpected label method", r.Method)
+			}
+			fmt.Fprint(w, "[]")
 		case root + "/actions/runs":
 			if r.URL.Query().Get("head_sha") != Head {
 				t.Error("missing workflow head filter")

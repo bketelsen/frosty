@@ -24,6 +24,10 @@ type updateAPI struct {
 	interrupt                 context.CancelFunc
 	comments                  []string
 	closed, loseReply, lag    bool
+	// unlabeled holds the PR head (the remote branch tip) at each removal of
+	// ready-for-human; tip reads it.
+	unlabeled []string
+	tip       func() string
 }
 
 func (a *updateAPI) handle(w http.ResponseWriter, r *http.Request) bool {
@@ -96,6 +100,13 @@ func (a *updateAPI) handle(w http.ResponseWriter, r *http.Request) bool {
 			break
 		}
 		a.dismissals++
+	case "DELETE /repos/o/r/issues/7/labels/ready-for-human":
+		head := ""
+		if a.tip != nil {
+			head = a.tip()
+		}
+		a.unlabeled = append(a.unlabeled, head)
+		http.Error(w, `{"message":"Label does not exist"}`, http.StatusNotFound)
 	case "PATCH /repos/o/r/pulls/7":
 		var b struct{ State string }
 		if json.NewDecoder(r.Body).Decode(&b) != nil || b.State != "closed" || len(a.comments) != 1 {
@@ -297,5 +308,25 @@ func TestSpoofedUpdateMarkers(t *testing.T) {
 				t.Fatal("accepted a spoofed marker")
 			}
 		})
+	}
+}
+
+// Frosty takes ready-for-human off before pushing a replayed head, so core's
+// triage workflow has no label to revoke with a comment on the push.
+func TestUpdateRemovesReadyLabelBeforePush(t *testing.T) {
+	f := setupUpdate(t, "updating")
+	ctx := t.Context()
+	must(t, f.Store.SetReadyLabel(ctx, f.task.ID, true))
+	f.update.tip = func() string { return git(t, f.remote, "rev-parse", "refs/heads/"+f.branch) }
+	must(t, f.Update(ctx, f.task.ID, f.update.old, f.update.next))
+	f.mu.Lock()
+	unlabeled := append([]string(nil), f.update.unlabeled...)
+	f.mu.Unlock()
+	if len(unlabeled) != 1 || unlabeled[0] != f.update.old {
+		t.Fatalf("label removals at heads %v, want one before the push from %s", unlabeled, f.update.old)
+	}
+	work, err := f.Store.ReadyLabelWork(ctx)
+	if err != nil || len(work) != 0 {
+		t.Fatal(work, err)
 	}
 }

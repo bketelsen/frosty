@@ -43,6 +43,7 @@ Status: **partly run, 2026-12-20**, on the first deployment (Debian 13, systemd 
 | P1 | S2's task after review | Draft PR by the App on `frosty/<approval>`; Frosty's two check runs on the head || 2026-12-20: pass. Draft PR by the App on `frosty/<approval>`; Frosty acceptance and Frosty review checks on the head. |
 | P2 | CI on that head | Frosty waits for the required checks on the exact head, then lists the PR under Needs you as "Your review" || 2026-12-20: pass, before webhooks were live: Frosty saw CI pass on its next poll, about a minute after the run finished, and listed the PR as "Your review". |
 | P3 | Push a commit to the PR branch by hand | Frosty marks the head as changed; approval buttons refuse the old head | |
+| P4 | P2's PR in Your review | Within a minute of every check at the head finishing green, the PR carries `ready-for-human`; core's triage keeps it | |
 
 ## Passkeys and merging (design §18 item 5)
 
