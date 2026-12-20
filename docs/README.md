@@ -32,6 +32,7 @@ Docs are split by the question they answer:
 - [0017 — Deploy main from a verified rolling dev release](adr/0017-deploy-main-from-a-verified-rolling-dev-release.md)
 - [0018 — Leave workflow changes to people](adr/0018-leave-workflow-changes-to-people.md)
 - [0019 — Merge other pull requests after an approving advisory review](adr/0019-merge-other-pull-requests-after-an-approving-advisory-review.md)
+- [0020 — Let the owner give a stopped task one more attempt](adr/0020-let-the-owner-give-a-stopped-task-one-more-attempt.md)
 
 ### Org-wide decisions
 

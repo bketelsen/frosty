@@ -93,7 +93,7 @@ func (p *Publisher) readUpdatePull(ctx context.Context, tok github.Token, pr sto
 // stored head stays at old until all side effects have succeeded.
 func (p *Publisher) Update(ctx context.Context, id int64, old, next string) error {
 	return p.withUpdatingPR(ctx, id, old, func(u updateTarget) error {
-		if old == next || u.task.Candidate != next || u.task.Verdict != "approve" || u.task.AttemptsUsed > u.task.Budget || p.UserLogin == "" {
+		if old == next || u.task.Candidate != next || u.task.Verdict != "approve" || u.task.AttemptsUsed > u.task.Allowed() || p.UserLogin == "" {
 			return errors.New("missing approved PR update or reviewer")
 		}
 		if u.live.HeadSHA != old && u.live.HeadSHA != next {

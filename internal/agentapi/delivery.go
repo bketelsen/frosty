@@ -209,6 +209,7 @@ type WorkSummary struct {
 	Round        int        `json:"round"`
 	AttemptsUsed int        `json:"attempts_used"`
 	Budget       int        `json:"budget"`
+	Granted      int        `json:"granted,omitempty"`
 	PRNumber     int        `json:"pr_number,omitempty"`
 	PRURL        string     `json:"pr_url,omitempty"`
 	CIState      string     `json:"ci_state,omitempty"`
@@ -248,7 +249,7 @@ func (a *API) ListWork(ctx context.Context, status string) ([]WorkSummary, error
 		pr := byTask[t.ID]
 		out[i] = WorkSummary{
 			ID: t.ID, BatchID: t.BatchID, Position: t.Position, Name: t.Name, Title: t.Title, Repo: t.Repo,
-			Status: t.Status, Step: t.Step, Round: t.Round, AttemptsUsed: t.AttemptsUsed, Budget: t.Budget,
+			Status: t.Status, Step: t.Step, Round: t.Round, AttemptsUsed: t.AttemptsUsed, Budget: t.Budget, Granted: t.Granted,
 			PRNumber: pr.Number, PRURL: pr.URL, CIState: pr.CIState, Error: t.Error,
 			CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, StartedAt: t.StartedAt, FinishedAt: t.FinishedAt,
 			HeadSHA: pr.HeadSHA,

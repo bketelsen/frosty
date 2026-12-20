@@ -88,7 +88,7 @@ func body(t store.Task, p proof.Plan, link string) string {
 		rounds = "review round"
 	}
 	parts := []string{strings.Join(first, "\n"), t.PRSummary, "### Review", t.Summary,
-		fmt.Sprintf("%d/%d attempts used · %d %s", t.AttemptsUsed, t.Budget, t.Round, rounds),
+		fmt.Sprintf("%d/%d attempts used · %d %s", t.AttemptsUsed, t.Allowed(), t.Round, rounds),
 		"Plan fingerprint: `" + t.PlanDigest + "`", fmt.Sprintf("[Frosty task #%d](%s)", t.ID, link)}
 	return output(link, parts, 0, 3, 1)
 }

@@ -46,9 +46,9 @@ func (s *Store) BeginUpdate(ctx context.Context, id int64, r Replay) error {
 			base = ""
 		}
 		err := tx.QueryRowContext(ctx, `UPDATE tasks SET
- status=CASE WHEN ?='send_back' AND attempts_used>=budget THEN 'needs_scope' ELSE 'updating' END,
+ status=CASE WHEN ?='send_back' AND attempts_used>=budget+granted THEN 'needs_scope' ELSE 'updating' END,
  step='replay',round=round+1,feedback=?,error='',updated_at=?,
- finished_at=CASE WHEN ?='send_back' AND attempts_used>=budget THEN ? ELSE '' END,
+ finished_at=CASE WHEN ?='send_back' AND attempts_used>=budget+granted THEN ? ELSE '' END,
  update_base=coalesce(nullif(?,''),nullif(update_base,''),json_extract(plan_json,'$.base_sha'),'')
  WHERE id=? AND (status IN ('your_review','approved','ci_failed') OR (?<>'send_back' AND status IN ('ci','stale_base')))
  AND candidate=? AND EXISTS (SELECT 1 FROM pull_requests WHERE task_id=tasks.id AND repo=tasks.repo AND state='open' AND head_sha=?)

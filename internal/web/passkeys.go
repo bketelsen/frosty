@@ -167,7 +167,7 @@ func (s *Server) beginAction(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		a.Binding, a.Summary = in.Binding, summary
-	case "approve_pr", "approve_merge", humanapi.KindApproveReviewed, humanapi.KindMergeReviewed, "approve_batch", "send_back", "approve_rerun", "answer_question":
+	case "approve_pr", "approve_merge", humanapi.KindApproveReviewed, humanapi.KindMergeReviewed, "approve_batch", "send_back", "approve_rerun", "answer_question", humanapi.KindGrantAttempt:
 		if len(in.Targets) != 1 {
 			break
 		}
@@ -177,6 +177,13 @@ func (s *Server) beginAction(w http.ResponseWriter, r *http.Request) {
 		}
 		a.Targets = []string{strconv.FormatInt(id, 10)}
 		switch in.Kind {
+		case humanapi.KindGrantAttempt:
+			task, err := s.human.GrantPreview(ctx, id, in.Binding)
+			if err != nil {
+				decisionError(w, err)
+				return
+			}
+			a.Binding, a.Summary = store.GrantBinding(task), grantSummary(task)
 		case "answer_question":
 			q, text, err := s.human.AnswerPreview(ctx, id, in.Answer)
 			if err != nil {
@@ -289,6 +296,8 @@ func (s *Server) finishPasskeyAction(w http.ResponseWriter, r *http.Request) {
 		}
 	case "approve_rerun":
 		err = s.human.ApproveRerun(ctx, id, a.Binding, by)
+	case humanapi.KindGrantAttempt:
+		err = s.human.GrantAttempt(ctx, id, a.Binding, by)
 	case "approve_batch":
 		err = s.human.ApproveBatch(ctx, id, a.Binding, by)
 	case "approve_pr":
@@ -318,7 +327,7 @@ func (s *Server) finishPasskeyAction(w http.ResponseWriter, r *http.Request) {
 		decisionError(w, err)
 		return
 	}
-	if a.Kind == "approve_rerun" || a.Kind == "answer_question" {
+	if a.Kind == "approve_rerun" || a.Kind == "answer_question" || a.Kind == humanapi.KindGrantAttempt {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}

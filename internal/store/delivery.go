@@ -65,7 +65,10 @@ type Task struct {
 	UpdateBase   string `json:"update_base,omitempty"`
 	// External marks a task that only tracks a pull request Frosty did not
 	// create. Nothing runs for it and it is never replayed or sent back.
-	External   bool       `json:"external,omitempty"`
+	External bool `json:"external,omitempty"`
+	// Granted counts extra attempts the owner gave with a passkey after the
+	// task stopped (ADR-0020). Budget stays the approved plan's budget.
+	Granted    int        `json:"granted,omitempty"`
 	Candidate  string     `json:"candidate"`
 	Verdict    string     `json:"verdict"`
 	Feedback   string     `json:"feedback"`
@@ -294,13 +297,13 @@ func (s *Store) BatchesAwaiting(ctx context.Context) ([]Batch, error) {
 }
 
 const taskCols = `id,batch_id,position,name,title,repo,plan_json,plan_digest,status,step,attempts_used,round,budget,
- candidate,verdict,feedback,summary,pr_summary,error,created_at,updated_at,started_at,finished_at,update_base,external`
+ candidate,verdict,feedback,summary,pr_summary,error,created_at,updated_at,started_at,finished_at,update_base,external,granted`
 
 func scanTask(row scanner) (Task, error) {
 	var t Task
 	var start, end timestamp
 	err := row.Scan(&t.ID, &t.BatchID, &t.Position, &t.Name, &t.Title, &t.Repo, &t.PlanJSON, &t.PlanDigest, &t.Status, &t.Step, &t.AttemptsUsed, &t.Round, &t.Budget,
-		&t.Candidate, &t.Verdict, &t.Feedback, &t.Summary, &t.PRSummary, &t.Error, (*timestamp)(&t.CreatedAt), (*timestamp)(&t.UpdatedAt), &start, &end, &t.UpdateBase, &t.External)
+		&t.Candidate, &t.Verdict, &t.Feedback, &t.Summary, &t.PRSummary, &t.Error, (*timestamp)(&t.CreatedAt), (*timestamp)(&t.UpdatedAt), &start, &end, &t.UpdateBase, &t.External, &t.Granted)
 	t.StartedAt, t.FinishedAt = optionalTime(start), optionalTime(end)
 	return t, err
 }
