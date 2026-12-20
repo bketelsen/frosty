@@ -66,6 +66,14 @@ Status: **partly run, 2026-12-20**, on the first deployment (Debian 13, systemd 
 | R5 | Ask Claude to review a PR from a fork | Review appears under Advisory reviews; nothing is written to GitHub; Stop cancels it | |
 | R6 | A stage asks a free-text question | It appears under Needs you; answering with a passkey resumes the run; Claude can read but not answer it | |
 
+## Updates
+
+| # | Check | Expected | Result |
+|---|---|---|---|
+| U1 | Merge a change to `main` | The `release` job publishes `dev`; within five minutes `journalctl -u frosty-update` shows "installed <commit>" and `frosty version` reports it | |
+| U2 | Upload a hand-built binary over the `dev` asset, then `systemctl start frosty-update` | "refused …: its build provenance did not verify"; the installed binary is unchanged | |
+| U3 | Install a binary that exits at once, then let the timer run | "restoring <commit>"; both services run the previous binary | |
+
 ## Backups
 
 | # | Check | Expected | Result |

@@ -2,7 +2,9 @@
 
 ## Supported versions
 
-Frosty has no releases. Only the `main` branch gets fixes; deploy from `main`.
+Frosty has no versioned releases. Only the `main` branch gets fixes. CI publishes
+each push to `main` as the rolling `dev` prerelease, with a build-provenance
+attestation that servers verify before installing it.
 
 ## Reporting a vulnerability
 

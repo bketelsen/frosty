@@ -32,7 +32,7 @@ Frosty is a dashboard and MCP server for one person who hands coding work to AI 
 
 ## Deploy
 
-Frosty runs as two systemd services on the machine that runs the Stageflow Host, each its own tagged node on your tailnet, and a Caddy machine forwards GitHub's webhooks to it over the tailnet. A change reaches production when it merges to `main` and the binary is built and installed as the [deploy guide](docs/deploy.md) describes; the [verification checklist](docs/verification.md) lists the checks that need a real deployment.
+Frosty runs as two systemd services on the machine that runs the Stageflow Host, each its own tagged node on your tailnet, and a Caddy machine forwards GitHub's webhooks to it over the tailnet. A change reaches production when it merges to `main`: CI publishes a build with signed provenance, and a timer on the server verifies and installs it, as the [deploy guide](docs/deploy.md) describes; the [verification checklist](docs/verification.md) lists the checks that need a real deployment.
 
 ## Develop
 

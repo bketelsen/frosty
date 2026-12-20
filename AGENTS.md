@@ -123,13 +123,16 @@ baseline B17, rules R1 to R12).
 
 ## Releases and dependencies
 
-- Tag format: none. Frosty has no tags and no releases; `main` is what runs.
-- How a release starts: a merge to `main`. The owner, or an agent the owner
-  authorizes, builds the binary and installs it as
-  [docs/deploy.md](docs/deploy.md) describes.
-- Who tags: nobody. Agents never tag, push tags or create a release.
+- Tag format: one rolling prerelease under the literal tag `dev`; no version
+  tags.
+- How a release starts: a merge to `main`. CI's `release` job publishes the
+  `dev` prerelease after `verify` passes on that commit, and
+  `frosty-update.timer` installs it on the server after verifying its build
+  provenance ([ADR-0017](docs/adr/0017-deploy-main-from-a-verified-rolling-dev-release.md),
+  [docs/deploy.md](docs/deploy.md)).
+- Who tags: CI only. Agents never tag, push tags or create a release.
 - Version rule: the binary reports the commit it was built from
-  (`-X main.version=<short SHA>`).
+  (`-X main.version=<SHA prefix>`).
 - Internal dependencies (Dependabot bumps the action SHAs and Go modules
   monthly; change a `mise.toml` or `mise.lock` pin with `mise lock`):
   - A pinned Stageflow engine build, named in

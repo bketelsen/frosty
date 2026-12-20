@@ -23,10 +23,19 @@ The files referenced here are in [`deploy/`](../deploy).
 
 ## 2. Binary
 
-Build once and copy the binary to both VMs:
+CI publishes every push to `main` as the rolling `dev` prerelease, with a build-provenance attestation. Download it, check that CI built it on `main`, and install it on both VMs:
 
 ```sh
-CGO_ENABLED=0 go build -trimpath -o frosty ./cmd/frosty
+gh release download dev --repo bketelsen/frosty --pattern frosty-linux-amd64
+gh attestation verify frosty-linux-amd64 --repo bketelsen/frosty \
+  --signer-workflow bketelsen/frosty/.github/workflows/ci.yml --source-ref refs/heads/main
+sudo install -o root -g root -m 0755 frosty-linux-amd64 /usr/local/bin/frosty
+```
+
+Or build it yourself. Set the version to the commit, which [updates](#10-updates) need:
+
+```sh
+CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=$(git rev-parse --short=12 HEAD)" -o frosty ./cmd/frosty
 sudo install -o root -g root -m 0755 frosty /usr/local/bin/frosty
 ```
 
@@ -137,7 +146,23 @@ sudo -u frosty frosty backup -config /etc/frosty/frosty.toml -out /var/lib/frost
 
 A snapshot contains GitHub refresh tokens and passkey public keys. Keep it owner-only, and encrypt it if you copy it off the machine. To restore, stop `frosty-serve`, replace `/var/lib/frosty/frosty.db` with the snapshot (owner `frosty`, mode `0600`), delete `frosty.db-wal` and `frosty.db-shm` if present, and start it again. Mirrors and tsnet state need no backup: mirrors are fetched again, and a lost node can rejoin with a new tagged auth key.
 
-## 10. Check it
+## 10. Updates
+
+`frosty-update.timer` keeps the Stageflow VM on the newest build of `main` ([ADR-0017](adr/0017-deploy-main-from-a-verified-rolling-dev-release.md)). Every five minutes it reads the `dev` prerelease of the repository named in the unit's `FROSTY_UPDATE_REPO`. When the release targets another commit, it downloads the binary and verifies its build provenance offline: CI's `.github/workflows/ci.yml` on `refs/heads/main` must have built it. It installs the build only if the attested commit is ahead of the installed one, then restarts `frosty-serve` and `frosty-webhook`. If either is not running 20 seconds later, it restores the previous binary.
+
+```sh
+sudo install -o root -g root -m 0755 deploy/update/frosty-update /usr/local/libexec/frosty-update
+sudo install -m 0644 deploy/systemd/frosty-update.service deploy/systemd/frosty-update.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now frosty-update.timer
+sudo journalctl -u frosty-update   # what it installed, skipped or refused
+```
+
+It needs `curl`, `jq` and a `gh` that supports `gh attestation verify --bundle`, and no GitHub credentials. The installed binary must report its commit in `frosty version`, as release builds do. To stay on a build, stop the timer. The script and its units do not update themselves: install them again when they change.
+
+The Caddy VM runs only `frosty caddy-ips`. Update it by hand as in [step 2](#2-binary).
+
+## 11. Check it
 
 Work through [`docs/verification.md`](verification.md) after the first start. It lists the checks that need the real tailnet, GitHub, Stageflow Host, stage account and passkeys, none of which the test suite can cover.
 
