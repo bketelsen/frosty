@@ -51,3 +51,5 @@ mcp_url = "https://stageflow.example.invalid/mcp"
 token_file = "stageflow-token"
 project_root = "/srv/stageflow/projects"
 stage_account = "your-stage-account"
+# Free space project_root needs before a run starts (default 5).
+# min_free_gb = 5

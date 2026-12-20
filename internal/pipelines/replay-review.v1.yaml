@@ -40,4 +40,4 @@ stages:
           latest=$(ls -1 "$attempts" | sort -n | tail -1)
           file="$attempts/$latest/completion-candidate-envelope.json"
           if test -f "$file"; then cat "$file"; fi
-{{template "acceptance" .}}
+{{template "acceptance.v1" .}}

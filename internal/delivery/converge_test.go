@@ -2,16 +2,18 @@ package delivery
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/bketelsen/frosty/internal/delivery/proof"
+	"github.com/bketelsen/frosty/internal/pipelines"
 	"github.com/bketelsen/frosty/internal/stageflow"
 	"github.com/bketelsen/frosty/internal/stageflow/fakehost"
 	"github.com/bketelsen/frosty/internal/store"
 )
 
-// Tests for version 1 pipelines (ADR-0021).
+// Tests for version 1 pipelines and later (ADR-0021).
 
 func TestReviewerGetsPreviousFindingsAndFinalRound(t *testing.T) {
 	f := newFixture(t, 2, approveFrom(4))
@@ -30,8 +32,8 @@ func TestReviewerGetsPreviousFindingsAndFinalRound(t *testing.T) {
 	}
 	plan, err := StoredPlan(ctx, got)
 	requireOK(t, err)
-	if plan.Pipelines != 1 || !strings.Contains(got.PlanJSON, `"pipelines":1`) {
-		t.Fatal("a new plan should bind version 1 pipelines", got.PlanJSON)
+	if plan.Pipelines != pipelines.Current || !strings.Contains(got.PlanJSON, fmt.Sprintf(`"pipelines":%d`, pipelines.Current)) {
+		t.Fatal("a new plan should bind the current pipelines", got.PlanJSON)
 	}
 	steps, err := f.Store.Steps(ctx, got.ID)
 	requireOK(t, err)

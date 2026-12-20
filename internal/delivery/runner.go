@@ -26,10 +26,23 @@ type Runner struct {
 	Helper      gitops.Helper
 	ProjectRoot string
 	Log         *slog.Logger
-	active      sync.Map
+	// MinFreeBytes is the free space ProjectRoot's filesystem needs before a
+	// run starts. Zero turns the check off. FreeDisk reads it; nil means
+	// the filesystem's real free space.
+	MinFreeBytes uint64
+	FreeDisk     func() (uint64, error)
+	removed      sync.Map // task IDs whose checkouts are gone
+	active       sync.Map
 }
 
 const WaitingForCapacity = "Waiting for Stageflow capacity"
+
+// WaitingForDisk: the Stageflow host has less free space than MinFreeBytes,
+// so Frosty holds the run instead of letting its checks fail (ADR-0022).
+const WaitingForDisk = "Waiting for disk space on the Stageflow host"
+
+// diskDelay is the first wait between free space checks; it doubles to a minute.
+var diskDelay = 5 * time.Second
 
 func (r *Runner) Run(ctx context.Context, taskID int64) error {
 	if _, busy := r.active.LoadOrStore(taskID, true); busy {
@@ -259,7 +272,8 @@ func (r *Runner) rounds(ctx context.Context, t *store.Task, p Plan, steps []stor
 		}
 		remaining -= impl.Attempts
 		t.Round, t.AttemptsUsed = round, proof.Charged(start, free, budget, remaining)
-		if proof.FindStep(steps, round, "acceptance").ID == 0 {
+		// A retired try leaves its acceptance record; a new try records its own.
+		if acceptance := proof.FindStep(steps, round, "acceptance"); acceptance.ID == 0 || acceptance.RunID != impl.RunID {
 			t.Step = "acceptance"
 			if err = r.Store.UpdateTask(ctx, *t); err != nil {
 				return err
@@ -274,7 +288,7 @@ func (r *Runner) rounds(ctx context.Context, t *store.Task, p Plan, steps []stor
 			}
 		}
 		if impl.Status == "failed" {
-			return r.finish(ctx, t, "budget_exhausted", "Implementation verification failed")
+			return r.failedImplementation(ctx, t, impl, round)
 		}
 		sha, source = work.Candidate, impl.Checkout
 		t.Candidate, t.Verdict = sha, ""
@@ -317,6 +331,35 @@ func (r *Runner) rounds(ctx context.Context, t *store.Task, p Plan, steps []stor
 			return errors.New("invalid saved review verdict")
 		}
 	}
+}
+
+// A failed implementation run is the coder's unless its checks failed on a
+// known host problem. Frosty gives those attempts back, up to
+// store.MaxHostRefunds per task, and starts a new try (ADR-0022). Past that,
+// the task stops and the owner can give it more.
+func (r *Runner) failedImplementation(ctx context.Context, t *store.Task, impl store.Step, round int) error {
+	v, err := stageflow.Retry(ctx, func() (stageflow.Verification, error) {
+		return r.SF.Verification(ctx, impl.RunID, proof.StageID(impl.Name))
+	})
+	if err != nil {
+		return err
+	}
+	host, reason := proof.HostFailures(v)
+	if host == 0 {
+		return r.finish(ctx, t, "budget_exhausted", store.VerificationFailed)
+	}
+	given, err := r.Store.RefundHostAttempts(ctx, t.ID, round, host, reason)
+	if err != nil {
+		return err
+	}
+	if given == 0 {
+		return r.finish(ctx, t, "budget_exhausted", store.HostFailure)
+	}
+	t.Granted += given
+	if r.Log != nil {
+		r.Log.Info("gave back attempts lost to a host problem", "task", t.ID, "attempts", given, "reason", reason)
+	}
+	return errNewTry
 }
 
 func (r *Runner) finish(ctx context.Context, t *store.Task, status, reason string) error {
@@ -427,7 +470,7 @@ func (r *Runner) stage(ctx context.Context, t *store.Task, p Plan, steps []store
 		if err != nil {
 			return step, out, err
 		}
-		if t.Step == WaitingForCapacity {
+		if t.Step == WaitingForCapacity || t.Step == WaitingForDisk {
 			t.Step = name
 			if err = r.Store.UpdateTask(ctx, *t); err != nil {
 				return step, out, err
@@ -588,7 +631,81 @@ func (r *Runner) gitIdentity(ctx context.Context, repo string) (*stageflow.GitId
 
 // Every retry after an uncertain start begins with a successful lookup. Never
 // remove the checkout while the Host might still be using it.
+// RemoveFinishedCheckouts deletes the stage checkouts of tasks that will
+// never run again (ADR-0022). An open PR's correction needs its review
+// checkout, so only merged, closed, withdrawn, denied and expired tasks
+// qualify. It remembers what it removed until Frosty restarts.
+func (r *Runner) RemoveFinishedCheckouts(ctx context.Context) error {
+	ids, err := r.Store.FinishedTaskIDs(ctx)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if _, done := r.removed.Load(id); done {
+			continue
+		}
+		if err = r.Helper.Remove(ctx, fmt.Sprintf(".frosty/%d", id)); err != nil {
+			return err
+		}
+		r.removed.Store(id, true)
+	}
+	return nil
+}
+
+// CleanupLoop removes finished checkouts now and then every interval.
+func (r *Runner) CleanupLoop(ctx context.Context, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		if err := r.RemoveFinishedCheckouts(ctx); err != nil && ctx.Err() == nil && r.Log != nil {
+			r.Log.Warn("could not remove finished checkouts", "error", redact.Scrub(err.Error()))
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// waitForDisk holds a run until the Stageflow host has MinFreeBytes free.
+// A filesystem it can't read doesn't block work.
+func (r *Runner) waitForDisk(ctx context.Context, t *store.Task) error {
+	if r.MinFreeBytes == 0 {
+		return nil
+	}
+	free := r.FreeDisk
+	if free == nil {
+		free = func() (uint64, error) { return freeBytes(r.ProjectRoot) }
+	}
+	delay := diskDelay
+	for {
+		n, err := free()
+		if err != nil || n >= r.MinFreeBytes {
+			if err != nil && r.Log != nil {
+				r.Log.Warn("could not read free disk space", "error", redact.Scrub(err.Error()))
+			}
+			return nil
+		}
+		if t != nil && t.Step != WaitingForDisk {
+			t.Step = WaitingForDisk
+			if err = r.Store.UpdateTask(ctx, *t); err != nil {
+				return err
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(delay):
+		}
+		delay = min(time.Minute, delay*2)
+	}
+}
+
 func (r *Runner) start(ctx context.Context, t *store.Task, step *store.Step, p Plan, req stageflow.StartRequest, source string, resume bool) error {
+	if err := r.waitForDisk(ctx, t); err != nil {
+		return err
+	}
 	var localErr error
 	prepared := false
 	id, err := stageflow.Retry(ctx, func() (string, error) {

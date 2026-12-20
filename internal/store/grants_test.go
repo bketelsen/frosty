@@ -34,7 +34,9 @@ func TestCanGrantAttempt(t *testing.T) {
 		{"needs_scope", "", "approve", 3, true}, // a send-back with no attempts left
 		{"needs_scope", "", "needs_scope", 3, false},
 		{"needs_scope", "", "changes_requested", 2, false},
-		{"budget_exhausted", "Implementation verification failed", "", 3, false},
+		{"budget_exhausted", VerificationFailed, "", 3, true}, // ADR-0022: a failed run can get another try
+		{"needs_scope", HostFailure, "", 3, true},
+		{"budget_exhausted", VerificationFailed, "", 2, false},
 		{"publish_refused", "", "approve", 3, false},
 		{"error", "", "", 3, false},
 		{"your_review", "", "approve", 3, false},

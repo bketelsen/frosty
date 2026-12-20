@@ -41,7 +41,7 @@ echo "$candidate"` .BaseSHA (shellquote .Title) | yamlquote }}
       - id: changes
         type: command
         run: {{ printf `git diff --name-status %s HEAD` .BaseSHA | yamlquote }}
-{{template "acceptance" .}}
+{{template "acceptance.v1" .}}
       - id: checked
         type: command
         run: git diff --exit-code HEAD && git rev-parse HEAD
@@ -50,3 +50,20 @@ echo "$candidate"` .BaseSHA (shellquote .Title) | yamlquote }}
       max_attempts: {{ .MaxAttempts | yamlquote }}
       retry_safety: idempotent
       include_failed_checks: true
+
+{{define "acceptance.v1"}}
+      - id: acceptance
+        type: command
+        run: {{ printf `set -e
+candidate=$(git rev-parse HEAD)
+clean=$(mktemp -d)
+trap 'rm -rf -- "$clean"' EXIT
+git -C "$clean" init --quiet
+git -C "$clean" fetch --quiet --no-tags --no-write-fetch-head "$PWD" "$candidate"
+git -C "$clean" checkout --quiet --detach "$candidate"
+cd "$clean"
+bash -c '%s'
+git diff --exit-code HEAD
+test "$(git rev-parse HEAD)" = "$candidate"` (shellEscape .Check) | yamlquote }}
+{{if ge .Version 2}}        timeout_ms: 1200000
+{{end}}{{end}}

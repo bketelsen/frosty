@@ -1,5 +1,10 @@
 version: "2"
 
+run:
+  # Stageflow can run more than one task's checks at once on the same host.
+  # Wait for the shared lock instead of failing (ADR-0022).
+  allow-serial-runners: true
+
 # Code style configuration for golangci-lint.
 # Run with `make lint` (or `golangci-lint run`).
 

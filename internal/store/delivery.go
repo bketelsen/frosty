@@ -464,6 +464,25 @@ func (s *Store) WithdrawTask(ctx context.Context, id int64) error {
 	})
 }
 
+// FinishedTaskIDs lists tasks that will never run again, so their stage
+// checkouts can be removed.
+func (s *Store) FinishedTaskIDs(ctx context.Context) ([]int64, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM tasks WHERE status IN ('merged','closed','withdrawn','denied','expired') ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err = rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 func (s *Store) RetryTask(ctx context.Context, id int64) error {
 	return s.deliveryWrite(ctx, "retried task", func(tx *sql.Tx) (string, error) {
 		if err := changed(tx.ExecContext(ctx, `UPDATE tasks SET status=CASE WHEN EXISTS(SELECT 1 FROM steps WHERE task_id=tasks.id AND name='replay') THEN 'updating' ELSE 'queued' END,error='',updated_at=?,finished_at='' WHERE id=? AND status='error' AND error NOT IN (?,?)`, stamp(time.Now()), id, HeadChanged, BranchChanged)); err != nil {
