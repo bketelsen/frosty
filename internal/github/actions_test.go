@@ -99,3 +99,39 @@ func TestWorkflowRunsRejectsIncompleteList(t *testing.T) {
 		t.Fatal("accepted incomplete workflow list")
 	}
 }
+
+// A read-only installation token gets no allow_* fields from REST
+// GET /repos/{repo}, so merge settings must come from GraphQL.
+func TestRepoMergeSettingsReadsGraphQL(t *testing.T) {
+	c := actionClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/graphql" {
+			writeFakeJSON(t, w, 200, map[string]any{"full_name": "org/repo"})
+			return
+		}
+		var body struct {
+			Query     string         `json:"query"`
+			Variables map[string]any `json:"variables"`
+		}
+		if json.NewDecoder(r.Body).Decode(&body) != nil || body.Variables["owner"] != "org" || body.Variables["name"] != "repo" || !strings.Contains(body.Query, "squashMergeAllowed") {
+			t.Error("unexpected merge settings query")
+		}
+		fmt.Fprint(w, `{"data":{"repository":{"squashMergeAllowed":false,"mergeCommitAllowed":true,"rebaseMergeAllowed":false}}}`)
+	})
+	squash, merge, rebase, err := c.RepoMergeSettings(t.Context(), Token{Value: "read"}, "org/repo")
+	if err != nil || squash || !merge || rebase {
+		t.Fatal(squash, merge, rebase, err)
+	}
+}
+
+func TestRepoMergeSettingsRefusesMissingAnswer(t *testing.T) {
+	for _, data := range []string{
+		`{"data":{"repository":null}}`,
+		`{"data":{"repository":{"squashMergeAllowed":null,"mergeCommitAllowed":true,"rebaseMergeAllowed":true}}}`,
+		`{"data":{"repository":{"mergeCommitAllowed":true,"rebaseMergeAllowed":true}}}`,
+	} {
+		c := actionClient(t, func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, data) })
+		if _, _, _, err := c.RepoMergeSettings(t.Context(), Token{}, "org/repo"); err == nil {
+			t.Errorf("%s: missing merge settings read as allowed or not allowed", data)
+		}
+	}
+}

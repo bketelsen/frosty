@@ -105,6 +105,11 @@ func NewWithStatus(t *testing.T, owner string, linked bool, status string) *Fixt
 			}
 			fmt.Fprintf(w, `{"access_token":"user-%s","expires_in":3600,"refresh_token":"next","refresh_token_expires_in":7200}`, owner)
 		case root:
+			// Like GitHub, REST omits the allow_* fields for read-only tokens.
+			if r.Header.Get("Authorization") == "Bearer read-only" {
+				fmt.Fprintf(w, `{"full_name":%q}`, repo)
+				return
+			}
 			fmt.Fprintf(w, `{"allow_squash_merge":true,"allow_merge_commit":true,"allow_rebase_merge":true,"allow_auto_merge":%t}`, f.Auto)
 		case pr:
 			state := "open"
@@ -134,7 +139,17 @@ func NewWithStatus(t *testing.T, owner string, linked bool, status string) *Fixt
 				Query     string
 				Variables map[string]string
 			}
-			if !user || json.NewDecoder(r.Body).Decode(&b) != nil || b.Variables["id"] != "node" {
+			if json.NewDecoder(r.Body).Decode(&b) != nil {
+				t.Error("invalid GraphQL request")
+			}
+			if strings.Contains(b.Query, "squashMergeAllowed") {
+				if strings.Contains(b.Query, "mutation") || b.Variables["owner"]+"/"+b.Variables["name"] != repo {
+					t.Error("wrong merge settings query")
+				}
+				fmt.Fprint(w, `{"data":{"repository":{"squashMergeAllowed":true,"mergeCommitAllowed":true,"rebaseMergeAllowed":true}}}`)
+				return
+			}
+			if !user || b.Variables["id"] != "node" {
 				t.Error("wrong mutation")
 			}
 			if strings.Contains(b.Query, "markPullRequestReadyForReview") {
