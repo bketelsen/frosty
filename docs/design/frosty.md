@@ -217,7 +217,7 @@ A task moves through these steps; each is a segment of its progress bar:
 
 1. **Draft**: Claude writes the spec (`save_draft`). Each draft needs an acceptance check command and a Conventional Commits title of at most 72 characters. The title becomes the PR title and the commit message.
 2. **Awaiting approval**: Claude submits drafts as a batch (`submit_batch`). Appears in Needs you. When Brian approves the batch, Frosty deletes the drafts it was built from, unless one was saved again after submission; each task keeps its own copy of the approved plan. A denied or withdrawn batch keeps its drafts for revision.
-3. **Queued**: Brian approved; waits for a slot. Two configurable limits (owner decision): `max_tasks` (running tasks overall, default **4**) and `max_tasks_per_repo` (default **2**). Both live in config and in the settings table, editable from the dashboard settings page; a change applies to the next task picked, never stops a running one. Each task has its own checkout and branch, so two tasks on one repository don't share state; when one merges, the other's PR shows as behind and §9.5 updates it.
+3. **Queued**: Brian approved; waits for a slot. Two configurable limits (owner decision): `max_tasks` (running tasks overall, default **4**) and `max_tasks_per_repo` (default **2**). Both live in config and in the settings table, editable from the dashboard settings page (§11.5); a change applies to the next task picked, never stops a running one. Each task has its own checkout and branch, so two tasks on one repository don't share state; when one merges, the other's PR shows as behind and §9.5 updates it.
 4. **Implement** (attempt n of budget).
 5. **Acceptance**.
 6. **Review** (round k). `changes_requested` with budget left → a correction round (back to Implement on the same checkout chain). `needs_scope` → stops in Needs you.
@@ -268,8 +268,8 @@ Port `previewRebase`, `replay.mjs` and the update path in `publish.mjs`:
 
 Claude reaches Frosty from Brian's workstation as Brian, so it can call dashboard endpoints too. The rule **(my call)**: the dashboard performs an action without a passkey only if the MCP surface also allows it, or if it can only reduce what runs. Everything else needs a passkey.
 
-- Passkey required: approve a batch; approve a CI rerun; approve a PR; approve and merge (also a PR Frosty did not create, after an approving advisory review of the same head, [ADR-0019](../adr/0019-merge-other-pull-requests-after-an-approving-advisory-review.md)); send back to Frosty (it feeds new instructions into an approved task); answer a stage question (same reason).
-- No passkey: deny, stop, withdraw, retry, pause a watch, un-defer a finding, check a watch now, request an advisory review of a PR (agents queue the same review over MCP). Requesting a CI rerun needs no passkey either; approving it does.
+- Passkey required: approve a batch; approve a CI rerun; approve a PR; approve and merge (also a PR Frosty did not create, after an approving advisory review of the same head, [ADR-0019](../adr/0019-merge-other-pull-requests-after-an-approving-advisory-review.md)); send back to Frosty (it feeds new instructions into an approved task); answer a stage question (same reason); raise a delivery limit, or clear an override when clearing raises the effective limit (kind `change_limits`, bound to the exact new values shown).
+- No passkey: deny, stop, withdraw, retry, pause a watch, un-defer a finding, lower a delivery limit or clear an override when clearing lowers it (it only reduces what runs; the change is still audited), check a watch now, request an advisory review of a PR (agents queue the same review over MCP). Requesting a CI rerun needs no passkey either; approving it does.
 
 A passkey prompt does not show what is being approved. The dashboard shows a plain summary of the action next to the prompt, and the challenge is bound to that action. A bug that let an attacker control the dashboard could still mislead Brian into one wrong touch; nothing can act without one.
 
@@ -286,7 +286,7 @@ Marking ready only after Brian approves means workflows gated on `ready_for_revi
 
 Mockup: `docs/mockups/dashboard-v2.html`. Server-rendered HTML with Go `html/template` **(my call; templ is fine if the builder prefers)**, Datastar for live updates: each page opens one SSE stream (`datastar.NewSSE`) and the server patches elements as the worker's event feed reports changes. No other front-end framework.
 
-Navigation: **Work**, **Pull requests**, **Memory**. Header shows the live indicator and who is connected (login and Tailscale device).
+Navigation: **Work**, **Pull requests**, **Memory**, **Settings** (`/settings`). Header shows the live indicator and who is connected (login and Tailscale device).
 
 Every page ends with a footer reading "Frosty <version>", the value `frosty version` prints. A version of 7 to 40 lowercase hex digits (a commit prefix from the release build) links to that commit on GitHub; any other value, such as `dev`, is plain text.
 
@@ -316,6 +316,14 @@ Every task's spec (expandable), repo and base SHA, check command, coder and revi
 - **Findings**: title, repo, source link, linked PR or milestone, status; un-defer.
 - **Plans**: each initiative shows its **summary sentence and "done when" line** above milestone progress, then the next milestone, its acceptance, and linked work. (Owner requirement.)
 - Memory is mostly for looking; Claude writes it.
+
+### 11.5 Settings
+
+`/settings` gathers Frosty's settings. For each delivery limit (most tasks at once, most per repository, default budget) it shows the effective value, the config default and whether an override is set, with one form to change them. Valid values match `config.Validate`: max tasks at least 1, per repository from 1 to max tasks, budget from 1 to 10. The form can also clear an override so the config default applies again.
+
+Lowering a limit, or clearing an override that lowers it, applies at once without a passkey. Raising a limit, or clearing an override that raises it, goes through the passkey flow of §10 as the kind `change_limits`, bound to the exact new values the owner saw. Every change, with or without a passkey, writes an `approvals` row. Overrides are stored in the settings table; the scheduler reads the limits before each pick, so a change to the task limits applies to the next task picked and never stops a running one. The default budget is different: it is resolved when a draft plan is saved, so it applies to plans drafted after the change, and an already approved plan keeps the budget it was approved with. A change writes all its settings in one transaction and the scheduler reads them in one query, so a pick never sees a half-applied set.
+
+The page links to `/settings/passkeys` and, when a GitHub App is configured, `/settings/github`. The Settings navigation item is current on all three pages.
 
 ## 12. MCP surface
 

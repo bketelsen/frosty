@@ -101,12 +101,13 @@ func TestSettingsPageListsApps(t *testing.T) {
 	if strings.Contains(body, "fixture-user-refresh") {
 		t.Error("settings exposed the refresh token")
 	}
-	if !strings.Contains(get(h, "/").Body.String(), `href="/settings/github"`) {
+	// The navigation opens /settings, which links the GitHub page only when configured.
+	if !strings.Contains(get(h, "/").Body.String(), `href="/settings"`) {
 		t.Error("configured Work page did not link to settings")
 	}
 	_, unconfigured := testServer(t)
 	if strings.Contains(get(identified(unconfigured), "/").Body.String(), `href="/settings/github"`) {
-		t.Error("unconfigured Work page linked to settings")
+		t.Error("unconfigured Work page linked to GitHub settings")
 	}
 }
 

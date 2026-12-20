@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-20",
+  "scope": "internal/humanapi, internal/store, internal/web",
+  "correction": "Values and override markers shown together must come from one committed snapshot (store.LimitState), not separate reads. The next-pick promise holds for the concurrency limits only; the default budget is resolved when a draft plan is saved and an approved plan keeps its budget.",
+  "evidence": "Review of candidate 028dce7 on bketelsen/frosty settings-page: a save between the Limits read and the Setting reads could show Effective 9, Config default 4, Using default; store guards accepted torn (4,1) and the rollback test iterated a map",
+  "promoted_to": "internal/store/settings_test.go"
+}

@@ -1,0 +1,30 @@
+{{define "settings"}}
+<main class="body">
+  <h1>Settings</h1>
+  <section>
+    <h2>Delivery limits</h2>
+    <p>A change to the task limits applies to the next task the scheduler picks and never stops a running one. The default budget applies to tasks planned after the change; an approved plan keeps its budget. Lowering a limit takes one click. Raising one needs a passkey.</p>
+    <form id="limits-form" class="panel">
+      {{range .Limits}}
+      <div class="row limit" data-key="{{.Key}}">
+        <div class="main">
+          <label class="title" for="limit-{{.Key}}">{{.Label}}</label>
+          <div class="meta">Effective <span class="effective">{{.Effective}}</span> · Config default <span class="default">{{.Default}}</span> · <span class="override">{{if .Override}}Override set{{else}}Using default{{end}}</span></div>
+        </div>
+        <input id="limit-{{.Key}}" name="{{.Key}}" type="number" min="{{.Min}}" {{if .Max}}max="{{.Max}}" {{end}}value="{{.Effective}}" required>
+        <label><input type="checkbox" name="{{.Key}}-default"{{if not .Override}} disabled{{end}}> Use default</label>
+      </div>
+      {{end}}
+      <button class="btn you" type="submit">Save limits</button>
+    </form>
+  </section>
+  <section>
+    <h2>Other settings</h2>
+    <ul>
+      <li><a href="/settings/passkeys">Passkeys</a></li>
+      {{if .GitHubConfigured}}<li><a href="/settings/github">GitHub</a></li>{{end}}
+    </ul>
+  </section>
+  <p id="action-notice" role="status"></p>
+</main>
+{{end}}

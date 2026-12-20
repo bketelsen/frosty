@@ -9,7 +9,7 @@
   {{if $live}}
   <script type="module" src="/static/datastar.js"></script>
   {{end}}
-  {{if or (eq .Title "Advisory review") (eq .Title "Stage question") (eq .Title "Work") (eq .Title "Pull requests") (eq .Title "Pull request") (eq .Title "Batch") (eq .Title "Passkeys")}}
+  {{if or (eq .Title "Advisory review") (eq .Title "Stage question") (eq .Title "Work") (eq .Title "Pull requests") (eq .Title "Pull request") (eq .Title "Batch") (eq .Title "Passkeys") (eq .Title "Settings")}}
   <script type="module" src="/static/passkey.js"></script>
   {{end}}
   {{if eq .Title "Memory"}}
@@ -25,7 +25,7 @@
           <a href="/"{{if eq .Title "Work"}} class="on" aria-current="page"{{end}}>Work</a>
           <a href="/prs"{{if or (eq .Title "Pull requests") (eq .Title "Pull request")}} class="on"{{end}}>Pull requests</a>
           <a href="/memory"{{if eq .Title "Memory"}} class="on" aria-current="page"{{end}}>Memory</a>
-          {{if .GitHubConfigured}}<a href="/settings/github"{{if .Settings}} class="on" aria-current="page"{{end}}>Settings</a>{{else}}<a href="/settings/passkeys">Settings</a>{{end}}
+          <a href="/settings"{{if .Settings}} class="on" aria-current="page"{{end}}>Settings</a>
         </nav>
         <div class="who">
           {{if $live}}<span id="live" role="status">Connecting…</span>{{end}}
@@ -33,6 +33,7 @@
         </div>
       </header>
       {{if eq .Title "Passkeys"}}{{template "settings_passkeys" .}}
+      {{else if eq .Title "Settings"}}{{template "settings" .}}
       {{else if eq .Title "Pull request"}}{{template "pr" .}}
       {{else if eq .Title "Stage question"}}{{template "question" .}}
       {{else if eq .Title "Advisory review"}}{{template "advisory" .}}

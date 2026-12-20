@@ -160,6 +160,13 @@ func (s *Server) beginAction(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+	case "change_limits":
+		_, summary, err := s.human.LimitsPreview(ctx, in.Binding)
+		if err != nil {
+			decisionError(w, err)
+			return
+		}
+		a.Binding, a.Summary = in.Binding, summary
 	case "approve_pr", "approve_merge", humanapi.KindApproveReviewed, humanapi.KindMergeReviewed, "approve_batch", "send_back", "approve_rerun", "answer_question":
 		if len(in.Targets) != 1 {
 			break
@@ -254,6 +261,14 @@ func (s *Server) finishPasskeyAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.Kind == "remove_passkey" {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if a.Kind == "change_limits" {
+		if err = s.human.ChangeLimits(ctx, a.Binding, approver(r, cred.ID)); err != nil {
+			decisionError(w, err)
+			return
+		}
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}

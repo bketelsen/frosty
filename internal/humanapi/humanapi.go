@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/bketelsen/frosty/internal/config"
 	"github.com/bketelsen/frosty/internal/delivery"
 	"github.com/bketelsen/frosty/internal/github"
 	"github.com/bketelsen/frosty/internal/stageflow"
@@ -17,12 +18,13 @@ import (
 )
 
 type API struct {
-	sf      *stageflow.Client
-	answers sync.Mutex
-	st      *store.Store
-	gh      *github.Client
-	users   *github.UserTokens
-	login   string
+	sf       *stageflow.Client
+	answers  sync.Mutex
+	st       *store.Store
+	gh       *github.Client
+	users    *github.UserTokens
+	login    string
+	defaults config.Limits
 }
 
 type Approver struct{ Login, Node, CredentialID string }
@@ -32,8 +34,15 @@ func New(st *store.Store, s *delivery.Scheduler) *API {
 	if s != nil && s.Runner != nil {
 		h.sf = s.Runner.SF
 	}
+	if s != nil {
+		h.defaults = s.Defaults
+	}
 	return h
 }
+
+// WithLimits sets the config defaults for the delivery limits. It matters when
+// no scheduler is configured (Stageflow disabled), so New had none to copy.
+func (h *API) WithLimits(l config.Limits) { h.defaults = l }
 
 func (h *API) WithGitHub(gh *github.Client, users *github.UserTokens, login string) {
 	h.gh, h.users, h.login = gh, users, login

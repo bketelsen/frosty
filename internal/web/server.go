@@ -91,6 +91,8 @@ func (s *Server) Handler() http.Handler {
 	if s.keys != nil {
 		mux.Handle("/reruns/request", protect(http.HandlerFunc(s.requestRerun)))
 		mux.Handle("/reruns/{id}/dismiss", protect(http.HandlerFunc(s.dismissRerun)))
+		mux.HandleFunc("GET /settings", s.settings)
+		mux.Handle("/settings/limits", protect(http.HandlerFunc(s.changeLimits)))
 		mux.HandleFunc("GET /settings/passkeys", s.settingsPasskeys)
 		mux.Handle("/passkey/begin", protect(http.HandlerFunc(s.beginAction)))
 		mux.Handle("/passkey/finish", protect(http.HandlerFunc(s.finishPasskeyAction)))
