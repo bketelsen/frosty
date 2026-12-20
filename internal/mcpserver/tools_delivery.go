@@ -140,4 +140,7 @@ func deliveryTools(s *mcp.Server, a *agentapi.API) {
 		return "Withdrawn.", a.Withdraw(ctx, in)
 	})
 	add(s, "retry", "Resume a task after an infrastructure error.", func(ctx context.Context, in taskInput) (string, error) { return "Queued.", a.Retry(ctx, in.TaskID) })
+	add(s, "prioritize", "Move a queued task to the front of the queue, for example a fix for a red main.", func(ctx context.Context, in taskInput) (string, error) {
+		return "Moved to the front of the queue.", a.Prioritize(ctx, in.TaskID)
+	})
 }

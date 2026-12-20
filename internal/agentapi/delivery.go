@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -110,6 +112,44 @@ type BatchPreview struct {
 	Digest string          `json:"digest"`
 	Plans  []delivery.Plan `json:"plans,omitempty"`
 	URL    string          `json:"url"`
+	// Warnings name drafts in the batch whose specs name the same file.
+	Warnings []string `json:"warnings,omitempty"`
+}
+
+// MaxBatchPerRepo caps one batch's tasks in a repository. A batch is planned
+// on one base; a long queue in one repository starts its last tasks on an
+// old base (ADR-0023).
+const MaxBatchPerRepo = 6
+
+// specPath matches a file path a spec names: at least one directory and an
+// extension, such as internal/web/templates/memory.html.
+var specPath = regexp.MustCompile(`[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+\.[A-Za-z0-9]+`)
+
+// overlapWarnings lists pairs of drafts in the same repository whose specs
+// name the same file, so they can be ordered or merged before approval.
+func overlapWarnings(drafts []store.Draft) []string {
+	var warnings []string
+	for i, a := range drafts {
+		paths := map[string]bool{}
+		for _, p := range specPath.FindAllString(a.Spec, -1) {
+			paths[p] = true
+		}
+		for _, b := range drafts[i+1:] {
+			if !strings.EqualFold(a.Repo, b.Repo) {
+				continue
+			}
+			var shared []string
+			for _, p := range specPath.FindAllString(b.Spec, -1) {
+				if paths[p] && !slices.Contains(shared, p) {
+					shared = append(shared, p)
+				}
+			}
+			if len(shared) > 0 {
+				warnings = append(warnings, fmt.Sprintf("drafts %q and %q both name %s: put them in order or merge them", a.Name, b.Name, strings.Join(shared, ", ")))
+			}
+		}
+	}
+	return warnings
 }
 
 func (a *API) SubmitBatch(ctx context.Context, names []string) (BatchPreview, error) {
@@ -124,7 +164,21 @@ func (a *API) SubmitBatch(ctx context.Context, names []string) (BatchPreview, er
 	for _, d := range drafts {
 		byName[d.Name] = d
 	}
+	perRepo := map[string]int{}
+	var chosen []store.Draft
+	for _, name := range names {
+		if d, ok := byName[name]; ok {
+			perRepo[strings.ToLower(d.Repo)]++
+			chosen = append(chosen, d)
+		}
+	}
+	for repo, n := range perRepo {
+		if n > MaxBatchPerRepo {
+			return BatchPreview{}, fmt.Errorf("a batch holds at most %d tasks per repository; %s has %d: split it, and put tasks that touch the same files in order", MaxBatchPerRepo, repo, n)
+		}
+	}
 	var preview BatchPreview
+	preview.Warnings = overlapWarnings(chosen)
 	var tasks []store.Task
 	for _, name := range names {
 		d, ok := byName[name]
@@ -291,6 +345,9 @@ func (a *API) Withdraw(ctx context.Context, ref WorkRef) error {
 }
 
 func (a *API) Retry(ctx context.Context, id int64) error { return a.st.RetryTask(ctx, id) }
+
+// Prioritize moves a queued task to the front of the queue (ADR-0023).
+func (a *API) Prioritize(ctx context.Context, id int64) error { return a.st.PrioritizeTask(ctx, id) }
 
 func (a *API) RequestRerun(ctx context.Context, repo string, id int64, reason string) (int64, error) {
 	return delivery.RequestRerun(ctx, a.st, a.gh, repo, id, reason, "agent")
