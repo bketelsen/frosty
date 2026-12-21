@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -24,7 +25,13 @@ type refInput struct {
 }
 
 type repositoryInput struct {
+	paging
 	Repo string `json:"repo" jsonschema:"owner/repo"`
+}
+
+type groupMembersInput struct {
+	Group string   `json:"group" jsonschema:"Group key"`
+	Repos []string `json:"repos" jsonschema:"Every member, as owner/name; send [] to empty the group"`
 }
 
 type findingFilter struct {
@@ -89,16 +96,25 @@ type pauseInput struct {
 	Paused bool   `json:"paused" jsonschema:"True to pause, false to resume"`
 }
 
+// cleanJSON marshals one of Frosty's records and scrubs each string value.
+func cleanJSON(v any) (string, error) {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return "", err
+	}
+	return redact.ScrubValues(data)
+}
+
 func jsonResult(page int) func(any, error) (string, error) {
 	return func(v any, err error) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		data, err := json.Marshal(v)
+		clean, err := cleanJSON(v)
 		if err != nil {
 			return "", err
 		}
-		text, more := chunk(redact.Scrub(string(data)), page, 59000, false)
+		text, more := chunk(clean, page, 59000, false)
 		if more {
 			text += nextPage(max(1, page))
 		}
@@ -113,41 +129,32 @@ func save[I, O any](srv *mcp.Server, name, desc string, fn func(context.Context,
 			return "", err
 		}
 		// A write must never need to be repeated to retrieve another page.
-		data, err := json.Marshal(v)
+		clean, err := cleanJSON(v)
 		if err != nil {
 			return "", err
 		}
-		if len(data) > 59000 {
+		if len(clean) > 59000 {
 			return "Saved. Use get_memory or list_watches to read the record.", nil
 		}
-		return redact.Scrub(string(data)), nil
+		return clean, nil
 	})
 }
 
-func scrubScopes(scopes []store.MemoryScope) {
-	for i, sc := range scopes {
-		scopes[i] = store.MemoryScope{Kind: redact.Scrub(sc.Kind), Group: redact.Scrub(sc.Group), Repo: redact.Scrub(sc.Repo)}
-	}
-}
-
-// scrubMemory scrubs each text field of a memory in place.
-func scrubMemory(m *store.Memory) {
-	for _, f := range []*string{&m.Type, &m.Title, &m.Body, &m.Rationale, &m.Source, &m.Status, &m.RevisitWhen, &m.PromotedTo, &m.EndedReason} {
-		*f = redact.Scrub(*f)
-	}
-	scrubScopes(m.Scopes)
-}
-
-// memoryResult scrubs a memory's fields and then marshals it. A pass over
-// the serialized text can cut a line short or eat the backslash of an
-// escaped quote.
+// memoryResult returns a written memory. The write has committed, so a
+// result too large for one page is acknowledged rather than failed: a retry
+// would repeat the write.
 func memoryResult(m store.Memory, err error) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	scrubMemory(&m)
-	data, err := json.Marshal(m)
-	return string(data), err
+	clean, err := cleanJSON(m)
+	if err != nil {
+		return "", err
+	}
+	if len(clean) > 59000 {
+		return fmt.Sprintf("Recorded memory %d. Read it with get_memory memory:%d.", m.ID, m.ID), nil
+	}
+	return clean, nil
 }
 
 func memoryTools(s *mcp.Server, a *agentapi.API) {
@@ -159,23 +166,7 @@ func memoryTools(s *mcp.Server, a *agentapi.API) {
 		return jsonResult(in.Page)(a.GetMemory(ctx, in.Ref))
 	})
 	add(s, "get_repository", "Read a repository's purpose, criticality, lifecycle, priority and groups, and the memories that apply to it: its own, its groups' and the org's, each with how it applies. Call it first when triaging, planning or specifying anything for a repository. Brian sets the attributes and groups on the dashboard; agents cannot.", func(ctx context.Context, in repositoryInput) (string, error) {
-		repo, err := a.Repository(ctx, in.Repo)
-		if err != nil {
-			return "", err
-		}
-		// Scrub each value and then marshal. A pass over the serialized text
-		// can cut a line short or eat the backslash of an escaped quote.
-		repo.FullName, repo.Purpose = redact.Scrub(repo.FullName), redact.Scrub(repo.Purpose)
-		repo.Criticality, repo.Lifecycle, repo.Priority = redact.Scrub(repo.Criticality), redact.Scrub(repo.Lifecycle), redact.Scrub(repo.Priority)
-		for i, g := range repo.Groups {
-			repo.Groups[i] = redact.Scrub(g)
-		}
-		for i := range repo.Applies {
-			scrubMemory(&repo.Applies[i].Memory)
-			scrubScopes(repo.Applies[i].Via)
-		}
-		data, err := json.Marshal(repo)
-		return string(data), err
+		return jsonResult(in.Page)(a.Repository(ctx, in.Repo))
 	})
 	add(s, "list_findings", "List findings, newest first.", func(ctx context.Context, in findingFilter) (string, error) {
 		return jsonResult(in.Page)(a.FindingsWithLinks(ctx, in.Repo, in.Status))
@@ -233,6 +224,13 @@ func memoryTools(s *mcp.Server, a *agentapi.API) {
 	})
 	add(s, "set_memory_scopes", "Correct where a memory applies without changing what it says.", func(ctx context.Context, in scopesInput) (string, error) {
 		return memoryResult(a.SetMemoryScopes(ctx, in.ID, in.Scopes))
+	})
+	save(s, "save_group", "Create a group of repositories, such as GUI apps or Go apps, or change its title and purpose.", a.SaveGroup)
+	add(s, "set_group_members", "Set every member of a group. A repository Frosty hasn't seen is registered with unset attributes.", func(ctx context.Context, in groupMembersInput) (string, error) {
+		if in.Repos == nil {
+			return "", &store.ValidationError{Field: "repos", Message: "expected a list; send [] to empty the group"}
+		}
+		return jsonResult(1)(a.SetGroupMembers(ctx, in.Group, in.Repos))
 	})
 	save(s, "save_watch", "Save a repository watch and refresh it when enabled.", a.SaveWatch)
 	add(s, "pause_watch", "Pause or resume a watch.", func(ctx context.Context, in pauseInput) (string, error) {

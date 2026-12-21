@@ -2,7 +2,8 @@
 -- Type: decision when the title says so, otherwise fact. Scope: the
 -- repository the note names, when it is registered, otherwise the org.
 -- Memory ids are offset past any memory that already exists, and links that
--- name a note are rewritten to name its memory.
+-- name a note are rewritten to name its memory. Scopes are trimmed of
+-- spaces, tabs and line breaks, which notes stored as given.
 CREATE TEMP TABLE note_memory AS
     SELECT id AS note_id, id + (SELECT coalesce(max(id), 0) FROM memories) AS memory_id FROM notes;
 
@@ -18,17 +19,26 @@ FROM notes n JOIN note_memory nm ON nm.note_id = n.id;
 -- repositories.full_name is COLLATE NOCASE, so the match ignores case.
 INSERT INTO memory_scopes(memory_id, kind, repo)
 SELECT nm.memory_id, 'repository', r.full_name
-FROM notes n JOIN note_memory nm ON nm.note_id = n.id JOIN repositories r ON r.full_name = trim(n.scope);
+FROM notes n JOIN note_memory nm ON nm.note_id = n.id JOIN repositories r ON r.full_name = trim(n.scope, ' ' || char(9, 10, 13));
 
 INSERT INTO memory_scopes(memory_id, kind)
 SELECT nm.memory_id, 'org'
 FROM notes n JOIN note_memory nm ON nm.note_id = n.id
-WHERE NOT EXISTS (SELECT 1 FROM repositories r WHERE r.full_name = trim(n.scope));
+WHERE NOT EXISTS (SELECT 1 FROM repositories r WHERE r.full_name = trim(n.scope, ' ' || char(9, 10, 13)));
 
-UPDATE links SET from_ref = (SELECT 'memory:' || memory_id FROM note_memory WHERE 'note:' || note_id = links.from_ref)
-WHERE from_ref IN (SELECT 'note:' || note_id FROM note_memory);
-UPDATE links SET to_ref = (SELECT 'memory:' || memory_id FROM note_memory WHERE 'note:' || note_id = links.to_ref)
-WHERE to_ref IN (SELECT 'note:' || note_id FROM note_memory);
+-- Early builds stored note refs as given, so note:01 can name note 1. A
+-- rewrite that would duplicate a link is skipped, and any note ref left
+-- (such a duplicate, or a note that no longer exists) is dropped, since note
+-- refs stop resolving.
+UPDATE OR IGNORE links SET from_ref = (SELECT 'memory:' || memory_id FROM note_memory
+    WHERE note_id = CAST(substr(links.from_ref, 6) AS INTEGER))
+WHERE from_ref GLOB 'note:[0-9]*' AND substr(from_ref, 6) NOT GLOB '*[^0-9]*'
+  AND CAST(substr(from_ref, 6) AS INTEGER) IN (SELECT note_id FROM note_memory);
+UPDATE OR IGNORE links SET to_ref = (SELECT 'memory:' || memory_id FROM note_memory
+    WHERE note_id = CAST(substr(links.to_ref, 6) AS INTEGER))
+WHERE to_ref GLOB 'note:[0-9]*' AND substr(to_ref, 6) NOT GLOB '*[^0-9]*'
+  AND CAST(substr(to_ref, 6) AS INTEGER) IN (SELECT note_id FROM note_memory);
+DELETE FROM links WHERE from_ref LIKE 'note:%' OR to_ref LIKE 'note:%';
 
 DROP TABLE note_memory;
 DROP TABLE notes;

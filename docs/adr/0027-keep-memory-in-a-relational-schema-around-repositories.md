@@ -1,6 +1,6 @@
 # 0027 — Keep memory in a relational schema around repositories
 
-- **Status:** Accepted
+- **Status:** Accepted; the part that keeps groups owner-only is superseded by [0028](0028-let-agents-manage-repository-groups.md)
 - **Date:** 2026-12-21
 
 ## Context

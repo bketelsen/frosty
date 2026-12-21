@@ -22,7 +22,9 @@ type Group struct {
 }
 
 type GroupInput struct {
-	Key, Title, Purpose string
+	Key     string `json:"key" jsonschema:"Lowercase letters, digits and hyphens, such as gui-apps"`
+	Title   string `json:"title" jsonschema:"Title, such as GUI apps"`
+	Purpose string `json:"purpose,omitempty" jsonschema:"What the members have in common"`
 }
 
 // groupKey matches the groups.key CHECK in migration 0019.
@@ -171,4 +173,59 @@ func (s *Store) SetRepositoryGroups(ctx context.Context, repo string, keys []str
 		}
 		return Event{Kind: "repository", Subject: full, Summary: "Set groups of " + full}, nil
 	})
+}
+
+// SetGroupMembers replaces a group's members. Names are normalized, and a
+// repository Frosty hasn't seen is registered with unset attributes, as other
+// agent writes do. An unknown group is a ValidationError and changes
+// nothing; an empty list empties the group.
+func (s *Store) SetGroupMembers(ctx context.Context, key string, repos []string) (Group, error) {
+	key = strings.TrimSpace(key)
+	if err := validGroupKey(key); err != nil {
+		return Group{}, &ValidationError{"group", "unknown group " + key}
+	}
+	names := make([]string, 0, len(repos))
+	for _, r := range repos {
+		full, err := repository(strings.TrimSpace(r))
+		if err != nil {
+			return Group{}, &ValidationError{"repos", "repository " + r + ": use owner/name"}
+		}
+		names = append(names, full)
+	}
+	slices.Sort(names)
+	names = slices.Compact(names)
+	err := s.portfolioWrite(ctx, func(tx *sql.Tx) (Event, error) {
+		var exists bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM groups WHERE key=?)", key).Scan(&exists); err != nil {
+			return Event{}, err
+		}
+		if !exists {
+			return Event{}, &ValidationError{"group", "unknown group " + key}
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM group_members WHERE group_key=?", key); err != nil {
+			return Event{}, err
+		}
+		for _, name := range names {
+			if err := ensureRepository(ctx, tx, name); err != nil {
+				return Event{}, err
+			}
+			if _, err := tx.ExecContext(ctx, "INSERT INTO group_members(group_key, repo) VALUES(?,?)", key, name); err != nil {
+				return Event{}, err
+			}
+		}
+		return Event{Kind: "group", Subject: key, Summary: "Set members of group " + key}, nil
+	})
+	if err != nil {
+		return Group{}, err
+	}
+	groups, err := s.Groups(ctx)
+	if err != nil {
+		return Group{}, err
+	}
+	for _, g := range groups {
+		if g.Key == key {
+			return g, nil
+		}
+	}
+	return Group{}, ErrNotFound
 }

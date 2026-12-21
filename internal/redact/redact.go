@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"html"
+	"io"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -64,6 +66,81 @@ func Scrub(s string) string {
 
 func Untrusted(source, text string) string {
 	return `<untrusted_external_text source="` + html.EscapeString(Scrub(source)) + `">` + html.EscapeString(Scrub(text)) + "</untrusted_external_text>"
+}
+
+// ScrubValues scrubs each string value in a JSON document and re-encodes it
+// token by token, keeping keys and their order. It makes no pass over the
+// serialized text. Use it for Frosty's own records, whose keys are fixed: a
+// pass over serialized JSON can cut it short (some patterns run to the end of
+// the line) or eat the backslash of an escaped quote. External JSON, where a
+// key can name a secret, goes through ScrubJSON.
+func ScrubValues(raw []byte) (string, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	type frame struct {
+		object bool
+		items  int // values in an array; keys and values in an object
+	}
+	var stack []frame
+	var buf strings.Builder
+	// next writes the separator before a key or value and reports whether
+	// the token is an object key.
+	next := func() bool {
+		if len(stack) == 0 {
+			return false
+		}
+		f := &stack[len(stack)-1]
+		key := f.object && f.items%2 == 0
+		switch {
+		case f.object && !key:
+			buf.WriteByte(':')
+		case f.items > 0:
+			buf.WriteByte(',')
+		}
+		f.items++
+		return key
+	}
+	for {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return "", errors.New("invalid JSON")
+		}
+		switch t := tok.(type) {
+		case json.Delim:
+			if t == '{' || t == '[' {
+				next()
+				stack = append(stack, frame{object: t == '{'})
+			} else {
+				stack = stack[:len(stack)-1]
+			}
+			buf.WriteByte(byte(t))
+		case string:
+			if !next() {
+				t = Scrub(t)
+			}
+			data, err := json.Marshal(t)
+			if err != nil {
+				return "", err
+			}
+			buf.Write(data)
+		case json.Number:
+			next()
+			buf.WriteString(t.String())
+		case bool:
+			next()
+			buf.WriteString(strconv.FormatBool(t))
+		case nil:
+			next()
+			buf.WriteString("null")
+		}
+	}
+	if len(stack) != 0 || buf.Len() == 0 {
+		return "", errors.New("invalid JSON")
+	}
+	return buf.String(), nil
 }
 
 // ScrubJSON matches decoded strings, including escaped whitespace and

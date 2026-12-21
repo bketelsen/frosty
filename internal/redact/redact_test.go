@@ -1,6 +1,7 @@
 package redact
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -57,5 +58,44 @@ func TestContainsCredential(t *testing.T) {
 		if ContainsCredential(s) || Scrub(s) == s {
 			t.Errorf("expected output-only redaction for %q", s)
 		}
+	}
+}
+
+func TestScrubValuesKeepsJSONValid(t *testing.T) {
+	for _, in := range []string{
+		`{"body":"Parse Cookie: headers","next":"kept"}`,
+		`{"body":"Handle password=\"\"","n":12345678901234567890}`,
+		`{"items":["Authorization: Bearer abcdefghijklmnop", "ok"]}`,
+	} {
+		out, err := ScrubValues([]byte(in))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var v any
+		if err := json.Unmarshal([]byte(out), &v); err != nil {
+			t.Fatalf("ScrubValues(%s) = %s: invalid JSON: %v", in, out, err)
+		}
+		if strings.Contains(out, "abcdefghijklmnop") {
+			t.Fatalf("ScrubValues(%s) kept the token: %s", in, out)
+		}
+	}
+	out, _ := ScrubValues([]byte(`{"body":"Parse Cookie: headers","next":"kept"}`))
+	if !strings.Contains(out, `"next":"kept"`) {
+		t.Fatalf("ScrubValues dropped a later field: %s", out)
+	}
+	out, _ = ScrubValues([]byte(`{"n":12345678901234567890}`))
+	if out != `{"n":12345678901234567890}` {
+		t.Fatalf("ScrubValues changed a large number: %s", out)
+	}
+	for _, bad := range []string{`{`, ``, `{"a":1}}`, `[1,`} {
+		if _, err := ScrubValues([]byte(bad)); err == nil {
+			t.Fatalf("ScrubValues accepted invalid JSON %q", bad)
+		}
+	}
+	// Keys, their order, nesting, numbers, booleans and null survive.
+	const doc = `{"z":"1","a":[true,null,{"k":"v","password":"kept as a key"}],"m":{},"e":[],"n":-1.5e3}`
+	out, err := ScrubValues([]byte(doc))
+	if err != nil || out != doc {
+		t.Fatalf("ScrubValues(%s) = %s, %v", doc, out, err)
 	}
 }

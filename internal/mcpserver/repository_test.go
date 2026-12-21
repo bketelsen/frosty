@@ -87,7 +87,9 @@ func TestNoToolSetsRepositoryAttributes(t *testing.T) {
 		if err := json.Unmarshal(schema, &s); err != nil {
 			t.Fatal(err)
 		}
-		for _, p := range []string{"criticality", "lifecycle", "priority", "groups"} {
+		// Brian sets these on the dashboard. Agents may manage groups
+		// (ADR-0028), but not a repository's attributes.
+		for _, p := range []string{"criticality", "lifecycle", "priority"} {
 			if _, ok := s.Properties[p]; ok {
 				t.Errorf("%s takes %s", tool.Name, p)
 			}

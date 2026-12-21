@@ -142,3 +142,94 @@ func TestGetRepositoryReturnsWhatApplies(t *testing.T) {
 		t.Fatalf("get_repository applies = %q, want %q (view %+v)", got, want, view)
 	}
 }
+
+func TestGroupTools(t *testing.T) {
+	st, cs := memoryServer(t)
+	var g store.Group
+	if err := json.Unmarshal([]byte(call(t, cs, "save_group", map[string]any{"key": "gui-apps", "title": "GUI apps", "purpose": "Desktop apps"}, false)), &g); err != nil || g.Key != "gui-apps" || g.Title != "GUI apps" {
+		t.Fatalf("save_group = %+v, %v", g, err)
+	}
+	call(t, cs, "save_group", map[string]any{"key": "Not A Key", "title": "x"}, true)
+	if err := json.Unmarshal([]byte(call(t, cs, "set_group_members", map[string]any{"group": "gui-apps", "repos": []any{"Frostyard/Chairlift", "frostyard/lodge"}}, false)), &g); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(g.Members, ",") != "frostyard/chairlift,frostyard/lodge" {
+		t.Fatalf("set_group_members = %+v", g)
+	}
+	call(t, cs, "set_group_members", map[string]any{"group": "missing", "repos": []any{"o/r"}}, true)
+	call(t, cs, "set_group_members", map[string]any{"group": "gui-apps", "repos": nil}, true)
+	repo, err := st.Repository(t.Context(), "frostyard/lodge")
+	if err != nil || strings.Join(repo.Groups, ",") != "gui-apps" {
+		t.Fatalf("frostyard/lodge after set_group_members = %+v, %v", repo, err)
+	}
+	if err := json.Unmarshal([]byte(call(t, cs, "set_group_members", map[string]any{"group": "gui-apps", "repos": []any{}}, false)), &g); err != nil || len(g.Members) != 0 {
+		t.Fatalf("emptying the group = %+v, %v", g, err)
+	}
+}
+
+func TestMemoryReadsStayValidJSONWhenScrubbed(t *testing.T) {
+	st, cs := memoryServer(t)
+	// Stored text can hold what an agent's write would scrub: a migrated note,
+	// or the owner's own words.
+	if _, err := st.SaveMemory(t.Context(), store.MemoryInput{Type: "fact", Title: "Headers", Rationale: "Parse Cookie: headers", Source: "s", Scopes: []store.MemoryScope{{Kind: "org"}}}); err != nil {
+		t.Fatal(err)
+	}
+	call(t, cs, "save_finding", map[string]any{"repo": "a/b", "key": "f1", "title": "Bug", "problem": "Parse Cookie: headers"}, false)
+	for _, ref := range []string{"memory:1", "finding:f1"} {
+		var v map[string]any
+		if err := json.Unmarshal([]byte(call(t, cs, "get_memory", map[string]any{"ref": ref}, false)), &v); err != nil {
+			t.Fatalf("get_memory %s returned invalid JSON: %v", ref, err)
+		}
+		if v["title"] == nil || v["links"] == nil {
+			t.Fatalf("get_memory %s lost fields: %v", ref, v)
+		}
+	}
+	var hits []store.MemoryHit
+	if err := json.Unmarshal([]byte(call(t, cs, "search_memory", map[string]any{"query": "Cookie"}, false)), &hits); err != nil || len(hits) != 2 {
+		t.Fatalf("search_memory = %+v, %v", hits, err)
+	}
+}
+
+func TestMemoryWriteScrubsBeforeStoring(t *testing.T) {
+	st, cs := memoryServer(t)
+	call(t, cs, "save_memory", map[string]any{"type": "fact", "title": "Auth", "body": "send password=hunter2 to log in", "source": "s", "scopes": orgOnly}, false)
+	m, err := st.Memory(t.Context(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(m.Body, "hunter2") {
+		t.Fatalf("stored body = %q", m.Body)
+	}
+}
+
+func TestLargeMemoryWriteIsAcknowledged(t *testing.T) {
+	st, cs := memoryServer(t)
+	got := call(t, cs, "save_memory", map[string]any{"type": "fact", "title": "Big", "body": strings.Repeat("word ", 13000), "source": "s", "scopes": orgOnly}, false)
+	if got != "Recorded memory 1. Read it with get_memory memory:1." {
+		t.Fatalf("save_memory of a large body = %.200q", got)
+	}
+	if m, err := st.Memory(t.Context(), 1); err != nil || m.Title != "Big" {
+		t.Fatalf("the large memory wasn't stored: %v", err)
+	}
+}
+
+func TestGetRepositoryPages(t *testing.T) {
+	st, cs := memoryServer(t)
+	ctx := t.Context()
+	if _, _, err := st.AddRepository(ctx, "o/app"); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 3 {
+		if _, err := st.SaveMemory(ctx, store.MemoryInput{Type: "fact", Title: "big " + string(rune('a'+i)), Body: strings.Repeat("word ", 6000), Source: "s", Scopes: []store.MemoryScope{{Kind: "org"}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := call(t, cs, "get_repository", map[string]any{"repo": "o/app"}, false)
+	if !strings.Contains(first, "call again with page=2") || !strings.Contains(first, `"full_name":"o/app"`) {
+		t.Fatalf("page 1 = %.300q", first)
+	}
+	second := call(t, cs, "get_repository", map[string]any{"repo": "o/app", "page": 2}, false)
+	if second == "" || second == first {
+		t.Fatal("page 2 is empty or repeats page 1")
+	}
+}

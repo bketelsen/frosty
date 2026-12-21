@@ -170,6 +170,22 @@ func TestSearchMemoryFindsMemoriesBySource(t *testing.T) {
 	}
 }
 
+func TestSearchMemoryFindsMemoriesByScope(t *testing.T) {
+	s := memoryStore(t)
+	c := t.Context()
+	_, err := s.SaveGroup(c, GroupInput{Key: "gui-apps", Title: "GUI apps"})
+	check(t, err)
+	_, err = s.SaveMemory(c, MemoryInput{Type: "fact", Title: "Scoped", Source: "s", Scopes: []MemoryScope{{Kind: "repository", Repo: "o/app"}, {Kind: "group", Group: "gui-apps"}}})
+	check(t, err)
+	for _, q := range []string{"o/app", "gui-apps"} {
+		hits, err := s.SearchMemory(c, q, 10)
+		check(t, err)
+		if len(hits) != 1 || hits[0].Ref != "memory:1" {
+			t.Fatalf("search %q = %+v", q, hits)
+		}
+	}
+}
+
 func TestGetMemoryRefs(t *testing.T) {
 	s := memoryStore(t)
 	seed(t, s)

@@ -40,6 +40,7 @@ Docs are split by the question they answer:
 - [0025 — Bound each implement and review attempt](adr/0025-bound-each-implement-and-review-attempt.md)
 - [0026 — Publish a same-patch replay without a replay review, and carry an approval along its replay chain](adr/0026-publish-a-same-patch-replay-without-a-replay-review.md)
 - [0027 — Keep memory in a relational schema around repositories](adr/0027-keep-memory-in-a-relational-schema-around-repositories.md)
+- [0028 — Let agents manage repository groups](adr/0028-let-agents-manage-repository-groups.md)
 
 ### Org-wide decisions
 

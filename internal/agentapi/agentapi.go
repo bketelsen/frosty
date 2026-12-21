@@ -178,8 +178,16 @@ func (a *API) Link(ctx context.Context, l store.Link) error {
 	return a.record(ctx, a.st.SaveLink(ctx, l), "Saved", "link", l.From+" to "+l.To)
 }
 
+// scrubMemoryInput scrubs the free text an agent sends, before it is
+// stored. Types, scopes and keys are validated identifiers.
+func scrubMemoryInput(in store.MemoryInput) store.MemoryInput {
+	in.Title, in.Body, in.Rationale = redact.Scrub(in.Title), redact.Scrub(in.Body), redact.Scrub(in.Rationale)
+	in.Source, in.RevisitWhen = redact.Scrub(in.Source), redact.Scrub(in.RevisitWhen)
+	return in
+}
+
 func (a *API) SaveMemory(ctx context.Context, in store.MemoryInput) (store.Memory, error) {
-	m, err := a.st.SaveMemory(ctx, in)
+	m, err := a.st.SaveMemory(ctx, scrubMemoryInput(in))
 	return m, a.record(ctx, err, "Saved", "memory", strconv.FormatInt(m.ID, 10))
 }
 
@@ -189,18 +197,18 @@ func (a *API) SetMemoryScopes(ctx context.Context, id int64, scopes []store.Memo
 }
 
 func (a *API) RetireMemory(ctx context.Context, id int64, reason string) (store.Memory, error) {
-	m, err := a.st.RetireMemory(ctx, id, reason)
+	m, err := a.st.RetireMemory(ctx, id, redact.Scrub(reason))
 	return m, a.record(ctx, err, "Retired", "memory", strconv.FormatInt(id, 10))
 }
 
 // SupersedeMemory returns the replacement.
 func (a *API) SupersedeMemory(ctx context.Context, id int64, in store.MemoryInput, reason string) (store.Memory, error) {
-	m, err := a.st.SupersedeMemory(ctx, id, in, reason)
+	m, err := a.st.SupersedeMemory(ctx, id, scrubMemoryInput(in), redact.Scrub(reason))
 	return m, a.record(ctx, err, "Superseded", "memory", strconv.FormatInt(id, 10)+" with "+strconv.FormatInt(m.ID, 10))
 }
 
 func (a *API) PromoteMemory(ctx context.Context, id int64, initiative, reason string) (store.Memory, error) {
-	m, err := a.st.PromoteMemory(ctx, id, initiative, reason)
+	m, err := a.st.PromoteMemory(ctx, id, initiative, redact.Scrub(reason))
 	return m, a.record(ctx, err, "Promoted", "memory", strconv.FormatInt(id, 10)+" to "+initiative)
 }
 
@@ -266,6 +274,17 @@ func (a *API) SearchMemory(ctx context.Context, query string, limit int) ([]stor
 
 // Repository reads a registered repository's attributes and groups. Agents
 // can read them; only the owner sets them, on the dashboard.
+// SaveGroup creates or updates a group. The store records the event.
+func (a *API) SaveGroup(ctx context.Context, in store.GroupInput) (store.Group, error) {
+	in.Title, in.Purpose = redact.Scrub(in.Title), redact.Scrub(in.Purpose)
+	return a.st.SaveGroup(ctx, in)
+}
+
+// SetGroupMembers replaces a group's members. The store records the event.
+func (a *API) SetGroupMembers(ctx context.Context, group string, repos []string) (store.Group, error) {
+	return a.st.SetGroupMembers(ctx, group, repos)
+}
+
 // RepositoryView is a repository with the memories that apply to it.
 type RepositoryView struct {
 	store.Repository

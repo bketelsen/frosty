@@ -517,7 +517,8 @@ func (s *Store) SearchMemory(ctx context.Context, query string, limit int) ([]Me
  SELECT 'finding:'||key,title,concat_ws(' ',problem,source_url,defer_reason,revisit_when,resolution,repo),updated_at FROM findings
  UNION ALL SELECT 'initiative:'||key,title,summary||' '||done_when,updated_at FROM initiatives
  UNION ALL SELECT 'milestone:'||key,title,concat_ws(' ',acceptance,evidence,prerequisites),updated_at FROM milestones
- UNION ALL SELECT 'memory:'||id,title,concat_ws(' ',body,rationale,source,status,type),updated_at FROM memories)
+ UNION ALL SELECT 'memory:'||id,title,concat_ws(' ',body,rationale,source,status,type,
+  (SELECT group_concat(coalesce(repo,group_key,kind),' ') FROM memory_scopes WHERE memory_id=memories.id)),updated_at FROM memories)
  SELECT ref,title,substr(body,1,240) FROM memory WHERE ref LIKE ?1 ESCAPE '!' OR title LIKE ?1 ESCAPE '!' OR body LIKE ?1 ESCAPE '!'
  ORDER BY updated DESC,ref LIMIT ?2`, pattern, limit)
 }
