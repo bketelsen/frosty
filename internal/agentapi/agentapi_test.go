@@ -72,15 +72,35 @@ func TestWritesAppendEvents(t *testing.T) {
 	_, err = a.SaveMilestone(c, store.MilestoneInput{Key: "m", Title: "Step", Initiative: "i", Acceptance: "ready"})
 	check(err)
 	check(a.Link(c, store.Link{From: "milestone:m", To: "finding:" + f.Key, Relation: "tracks"}))
-	_, err = a.SaveNote(c, store.NoteInput{Title: "Memo", Body: "body"})
+	m, err := a.SaveMemory(c, store.MemoryInput{Type: "fact", Title: "Memo", Body: "body", Source: "s", Scopes: []store.MemoryScope{{Kind: "org"}}})
+	check(err)
+	_, err = a.SetMemoryScopes(c, m.ID, []store.MemoryScope{{Kind: "repository", Repo: "a/b"}})
+	check(err)
+	next, err := a.SupersedeMemory(c, m.ID, store.MemoryInput{Type: "fact", Title: "Memo 2", Source: "s"}, "changed")
+	check(err)
+	_, err = a.PromoteMemory(c, next.ID, "i", "")
+	check(err)
+	idea, err := a.SaveMemory(c, store.MemoryInput{Type: "fact", Title: "Memo", Body: "body", Source: "s", Scopes: []store.MemoryScope{{Kind: "org"}}})
+	check(err)
+	_, err = a.RetireMemory(c, idea.ID, "stale")
 	check(err)
 	_, err = a.SaveWatch(c, store.WatchInput{Repo: "a/b"})
 	check(err)
 	check(a.PauseWatch(c, "a/b", true))
 	events, err := st.RecentEvents(c, 20)
 	check(err)
-	if len(events) != 9 || events[8].Kind != "memory.finding" || events[8].Summary != "Saved finding frostyard/sled#12" {
+	if len(events) != 14 || events[13].Kind != "memory.finding" || events[13].Summary != "Saved finding frostyard/sled#12" {
 		t.Fatal("unexpected events")
+	}
+	var summaries []string
+	for _, e := range events {
+		if e.Kind == "memory.memory" {
+			summaries = append(summaries, e.Summary)
+		}
+	}
+	want := []string{"Retired memory 3", "Saved memory 3", "Promoted memory 2 to i", "Superseded memory 1 with 2", "Rescoped memory 1", "Saved memory 1"}
+	if strings.Join(summaries, "|") != strings.Join(want, "|") {
+		t.Fatalf("memory events = %q, want %q", summaries, want)
 	}
 	status, err := a.Status(c)
 	check(err)

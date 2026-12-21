@@ -19,7 +19,7 @@ Frosty is a dashboard and MCP server for one person who hands coding work to AI 
 - **Calls you when it is ready.** A pull request reaches **Needs you** only when CI on its exact head is green.
 - **Lets you decide in one place.** Read the diff, then approve and merge, send it back with comments, or rerun CI; each action needs a passkey and applies only to the head you saw.
 - **Keeps pull requests current.** When the base branch moves, Frosty replays the reviewed change, checks and reviews it again, and updates the pull request without losing other people's commits.
-- **Remembers.** Findings, plans and repository notes, and read-only GitHub inspection, for agents over MCP.
+- **Remembers.** Findings, plans and typed memories (decisions, principles, goals, questions, aspirations and facts) scoped to the org, groups or repositories, and read-only GitHub inspection, for agents over MCP.
 - **Stays on your tailnet.** Tailscale identity says who you are; only the webhook route is public, behind Caddy ([deploy guide](docs/deploy.md)).
 
 ## Interface

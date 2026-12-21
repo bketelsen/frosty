@@ -20,7 +20,7 @@ type searchInput struct {
 
 type refInput struct {
 	paging
-	Ref string `json:"ref" jsonschema:"finding:key, initiative:key, milestone:key, note:id or watch:owner/repo"`
+	Ref string `json:"ref" jsonschema:"finding:key, initiative:key, milestone:key, memory:id or watch:owner/repo"`
 }
 
 type repositoryInput struct {
@@ -60,6 +60,28 @@ type linkInput struct {
 	To       string `json:"to" jsonschema:"Target reference, kind:value"`
 	Relation string `json:"relation,omitempty" jsonschema:"How they are related"`
 	URL      string `json:"url,omitempty" jsonschema:"Supporting URL"`
+}
+
+type retireInput struct {
+	ID     int64  `json:"id" jsonschema:"Memory ID"`
+	Reason string `json:"reason" jsonschema:"Why it no longer holds"`
+}
+
+type supersedeInput struct {
+	ID     int64             `json:"id" jsonschema:"ID of the memory to replace"`
+	Memory store.MemoryInput `json:"memory" jsonschema:"The replacement. Omit scopes to keep the old memory's."`
+	Reason string            `json:"reason,omitempty" jsonschema:"Why it changed"`
+}
+
+type promoteInput struct {
+	ID         int64  `json:"id" jsonschema:"Memory ID"`
+	Initiative string `json:"initiative" jsonschema:"Key of the initiative that carries it out"`
+	Reason     string `json:"reason,omitempty" jsonschema:"Why"`
+}
+
+type scopesInput struct {
+	ID     int64               `json:"id" jsonschema:"Memory ID"`
+	Scopes []store.MemoryScope `json:"scopes" jsonschema:"Where it applies: one org scope, or groups and repositories"`
 }
 
 type pauseInput struct {
@@ -102,15 +124,41 @@ func save[I, O any](srv *mcp.Server, name, desc string, fn func(context.Context,
 	})
 }
 
+func scrubScopes(scopes []store.MemoryScope) {
+	for i, sc := range scopes {
+		scopes[i] = store.MemoryScope{Kind: redact.Scrub(sc.Kind), Group: redact.Scrub(sc.Group), Repo: redact.Scrub(sc.Repo)}
+	}
+}
+
+// scrubMemory scrubs each text field of a memory in place.
+func scrubMemory(m *store.Memory) {
+	for _, f := range []*string{&m.Type, &m.Title, &m.Body, &m.Rationale, &m.Source, &m.Status, &m.RevisitWhen, &m.PromotedTo, &m.EndedReason} {
+		*f = redact.Scrub(*f)
+	}
+	scrubScopes(m.Scopes)
+}
+
+// memoryResult scrubs a memory's fields and then marshals it. A pass over
+// the serialized text can cut a line short or eat the backslash of an
+// escaped quote.
+func memoryResult(m store.Memory, err error) (string, error) {
+	if err != nil {
+		return "", err
+	}
+	scrubMemory(&m)
+	data, err := json.Marshal(m)
+	return string(data), err
+}
+
 func memoryTools(s *mcp.Server, a *agentapi.API) {
 	add(s, "status", "Show service version and memory counts.", func(ctx context.Context, _ struct{}) (string, error) { return jsonResult(1)(a.Status(ctx)) })
-	add(s, "search_memory", "Search findings, initiatives, milestones and notes.", func(ctx context.Context, in searchInput) (string, error) {
+	add(s, "search_memory", "Search findings, initiatives, milestones and memories.", func(ctx context.Context, in searchInput) (string, error) {
 		return jsonResult(in.Page)(a.SearchMemory(ctx, in.Query, in.Limit))
 	})
 	add(s, "get_memory", "Read a memory record by reference.", func(ctx context.Context, in refInput) (string, error) {
 		return jsonResult(in.Page)(a.GetMemory(ctx, in.Ref))
 	})
-	add(s, "get_repository", "Read a repository's purpose, criticality, lifecycle, priority and groups. Brian sets these on the dashboard; agents cannot.", func(ctx context.Context, in repositoryInput) (string, error) {
+	add(s, "get_repository", "Read a repository's purpose, criticality, lifecycle, priority and groups, and the memories that apply to it: its own, its groups' and the org's, each with how it applies. Call it first when triaging, planning or specifying anything for a repository. Brian sets the attributes and groups on the dashboard; agents cannot.", func(ctx context.Context, in repositoryInput) (string, error) {
 		repo, err := a.Repository(ctx, in.Repo)
 		if err != nil {
 			return "", err
@@ -121,6 +169,10 @@ func memoryTools(s *mcp.Server, a *agentapi.API) {
 		repo.Criticality, repo.Lifecycle, repo.Priority = redact.Scrub(repo.Criticality), redact.Scrub(repo.Lifecycle), redact.Scrub(repo.Priority)
 		for i, g := range repo.Groups {
 			repo.Groups[i] = redact.Scrub(g)
+		}
+		for i := range repo.Applies {
+			scrubMemory(&repo.Applies[i].Memory)
+			scrubScopes(repo.Applies[i].Via)
 		}
 		data, err := json.Marshal(repo)
 		return string(data), err
@@ -164,10 +216,24 @@ func memoryTools(s *mcp.Server, a *agentapi.API) {
 	})
 	save(s, "save_initiative", "Record an outcome with a summary and done-when condition.", a.SaveInitiative)
 	save(s, "save_milestone", "Record an initiative milestone and its acceptance criteria.", a.SaveMilestone)
-	add(s, "link", "Link two references. Kinds: finding:<key>, initiative:<key>, milestone:<key>, note:<id>, url:<url>, pr:owner/repo#n, issue:owner/repo#n, task:<id>, batch:<id> (task and batch must exist) and watch:owner/repo (must be watched).", func(ctx context.Context, in linkInput) (string, error) {
+	add(s, "link", "Link two references. Kinds: finding:<key>, initiative:<key>, milestone:<key>, memory:<id>, url:<url>, pr:owner/repo#n, issue:owner/repo#n, task:<id>, batch:<id> (task and batch must exist) and watch:owner/repo (must be watched).", func(ctx context.Context, in linkInput) (string, error) {
 		return "Linked.", a.Link(ctx, store.Link{From: in.From, To: in.To, Relation: in.Relation, URL: in.URL})
 	})
-	save(s, "save_note", "Create or update a note with provenance.", a.SaveNote)
+	add(s, "save_memory", "Record a memory. Decisions, principles and goals come only from Brian's explicit words, and source says when and where he said them; anyone may record questions, aspirations and facts. Scope it to the org, or to groups and repositories.", func(ctx context.Context, in store.MemoryInput) (string, error) {
+		return memoryResult(a.SaveMemory(ctx, in))
+	})
+	add(s, "supersede_memory", "Replace a memory with a new one when what it says has changed. The old one stays as history, pointing to the new one.", func(ctx context.Context, in supersedeInput) (string, error) {
+		return memoryResult(a.SupersedeMemory(ctx, in.ID, in.Memory, in.Reason))
+	})
+	add(s, "retire_memory", "End a memory that no longer holds, with a reason.", func(ctx context.Context, in retireInput) (string, error) {
+		return memoryResult(a.RetireMemory(ctx, in.ID, in.Reason))
+	})
+	add(s, "promote_memory", "End a memory by pointing it at the initiative that carries it out.", func(ctx context.Context, in promoteInput) (string, error) {
+		return memoryResult(a.PromoteMemory(ctx, in.ID, in.Initiative, in.Reason))
+	})
+	add(s, "set_memory_scopes", "Correct where a memory applies without changing what it says.", func(ctx context.Context, in scopesInput) (string, error) {
+		return memoryResult(a.SetMemoryScopes(ctx, in.ID, in.Scopes))
+	})
 	save(s, "save_watch", "Save a repository watch and refresh it when enabled.", a.SaveWatch)
 	add(s, "pause_watch", "Pause or resume a watch.", func(ctx context.Context, in pauseInput) (string, error) {
 		return "Updated.", a.PauseWatch(ctx, in.Repo, in.Paused)

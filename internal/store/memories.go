@@ -22,9 +22,9 @@ const (
 // MemoryScope says where a memory applies: to the whole organization, to a
 // group of repositories, or to one repository.
 type MemoryScope struct {
-	Kind  string `json:"kind"`
-	Group string `json:"group,omitempty"`
-	Repo  string `json:"repo,omitempty"`
+	Kind  string `json:"kind" jsonschema:"org, group or repository"`
+	Group string `json:"group,omitempty" jsonschema:"Group key, for a group scope"`
+	Repo  string `json:"repo,omitempty" jsonschema:"owner/name, for a repository scope"`
 }
 
 // Memory is a typed piece of knowledge: a decision, principle, goal,
@@ -49,8 +49,13 @@ type Memory struct {
 }
 
 type MemoryInput struct {
-	Type, Title, Body, Rationale, Source, RevisitWhen string
-	Scopes                                            []MemoryScope
+	Type        string        `json:"type" jsonschema:"decision, principle or goal (only from Brian's own words), or question, aspiration or fact"`
+	Title       string        `json:"title" jsonschema:"Title"`
+	Body        string        `json:"body,omitempty" jsonschema:"What the memory says"`
+	Rationale   string        `json:"rationale,omitempty" jsonschema:"Why, when known"`
+	Source      string        `json:"source" jsonschema:"Where it came from; for a decision, principle or goal, when and where Brian said it"`
+	RevisitWhen string        `json:"revisit_when,omitempty" jsonschema:"A concrete condition for revisiting it"`
+	Scopes      []MemoryScope `json:"scopes,omitempty" jsonschema:"Where it applies: one org scope, or groups and repositories. Required for a new memory; a replacement without scopes keeps the old memory's."`
 }
 
 // AppliedMemory is a memory that applies to a repository, with every route

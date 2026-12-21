@@ -45,8 +45,9 @@ func TestMemoriesMigrationSeedsTypesAndKeepsData(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := openStore(t, path)
-	if got := countRows(t, s, "notes"); got != 1 {
-		t.Fatalf("notes after migration = %d, want 1", got)
+	// 0021 then turns the note into a memory.
+	if got := countRows(t, s, "memories"); got != 1 {
+		t.Fatalf("memories after migration = %d, want 1 (from the note)", got)
 	}
 	rows, err := s.db.QueryContext(t.Context(), "SELECT value, authority FROM memory_types ORDER BY position")
 	if err != nil {
