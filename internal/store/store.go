@@ -17,10 +17,28 @@ import (
 type Store struct {
 	prDecision sync.Mutex
 	db         *sql.DB
+	path       string
 	changes    *events.Broadcaster
 }
 
 func Open(ctx context.Context, path string) (*Store, error) {
+	s, err := openWithoutMigrating(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.migrate(ctx); err != nil {
+		s.db.Close()
+		return nil, fmt.Errorf("open database %q: %w", path, err)
+	}
+	return s, nil
+}
+
+// OpenWithoutMigrating opens the database like Open but applies no migrations.
+func OpenWithoutMigrating(ctx context.Context, path string) (*Store, error) {
+	return openWithoutMigrating(path)
+}
+
+func openWithoutMigrating(path string) (*Store, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
@@ -49,12 +67,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{db: db, changes: events.NewBroadcaster()}
-	if err := s.migrate(ctx); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("open database %q: %w", path, err)
-	}
-	return s, nil
+	return &Store{db: db, path: abs, changes: events.NewBroadcaster()}, nil
 }
 
 // Defer rollback after BeginTx. A commit or automatic rollback on context

@@ -36,7 +36,7 @@ func runBackup(ctx context.Context, args []string, stdout, _ io.Writer) error {
 	if err != nil {
 		return err
 	}
-	st, err := store.Open(ctx, cfg.DBPath())
+	st, err := store.OpenWithoutMigrating(ctx, cfg.DBPath())
 	if err != nil {
 		return err
 	}
