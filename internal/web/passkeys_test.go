@@ -197,7 +197,9 @@ func TestPRPageEscapesDiffAndNotes(t *testing.T) {
 	}
 }
 func TestPRPageShowsHeadBinding(t *testing.T) {
-	d := humanDashboard(t, prtest.New(t, "frostyard", false))
+	f := prtest.New(t, "frostyard", false)
+	f.HeadComparison = "behind"
+	d := humanDashboard(t, f)
 	w := get(d, "/prs/frostyard/sled/42")
 	body := w.Body.String()
 	for _, want := range []string{"<h1>feat: sled</h1>", "work", "Actions apply only to head", prtest.Head, prtest.Moved, "Approve and merge frostyard/sled#42 at aaaaaaa as bketelsen", "How Frosty got here", "Behind", "Link your GitHub account for frostyard in Settings", "/live/prs/frostyard/sled/42"} {

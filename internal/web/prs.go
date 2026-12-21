@@ -165,11 +165,18 @@ func (s *Server) prRow(ctx context.Context, p store.PR) (prRow, github.Token, er
 		row.Name = external(tok, live.Title)
 	}
 	if live.BaseSHA != "" && live.HeadSHA != "" {
-		comparison, mergeBase, err := gh.CompareBase(ctx, tok, p.Repo, live.BaseSHA, live.HeadSHA)
+		_, mergeBase, err := gh.CompareBase(ctx, tok, p.Repo, live.BaseSHA, live.HeadSHA)
 		if err == nil {
 			row.MergeBase = mergeBase
-			row.BaseStatus = "Up to date with " + external(tok, live.BaseRef)
-			if comparison == "behind" || comparison == "diverged" {
+		}
+	}
+	if live.BaseRef != "" && live.HeadSHA != "" {
+		comparison, _, err := gh.CompareBase(ctx, tok, p.Repo, live.BaseRef, live.HeadSHA)
+		if err == nil {
+			switch comparison {
+			case "identical", "ahead":
+				row.BaseStatus = "Up to date with " + external(tok, live.BaseRef)
+			case "behind", "diverged":
 				row.BaseStatus = "Behind " + external(tok, live.BaseRef)
 			}
 		}
