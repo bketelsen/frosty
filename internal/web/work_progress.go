@@ -164,6 +164,8 @@ func (s *Server) workAction(w http.ResponseWriter, r *http.Request) {
 		err = s.st.RetryTask(r.Context(), id)
 	} else if r.PathValue("action") == "stop" || r.PathValue("action") == "withdraw" {
 		err = s.st.WithdrawTask(r.Context(), id)
+	} else if r.PathValue("action") == "recheck" {
+		err = s.st.RecheckCI(r.Context(), id)
 	} else if r.PathValue("action") == "prioritize" {
 		err = s.st.PrioritizeTask(r.Context(), id)
 	} else {

@@ -14,7 +14,9 @@ type taskActions struct {
 	PR                    *store.PRDetails
 	Review, Approve       bool
 	Retry, Withdraw, Stop bool
-	Updating              bool
+	// Recheck puts a ci_failed task back into ci.
+	Recheck  bool
+	Updating bool
 	// RunNext moves a queued task to the front of the queue (ADR-0023).
 	RunNext   bool
 	StopTitle string
@@ -52,6 +54,9 @@ func actionsFor(task store.Task, pr *store.PRDetails, activeRun bool) taskAction
 			a.Review = true
 			a.Approve = prOpen && pr.CIState == "passed" && pr.HeadSHA != ""
 		}
+	case "ci_failed":
+		a.Recheck = prOpen && !task.External
+		a.Review = pr != nil
 	case "error":
 		a.Retry, a.Withdraw, a.Stop = canRetry(task), true, activeRun
 		if a.Stop {
