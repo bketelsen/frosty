@@ -322,6 +322,19 @@ func TestMemoriesForRepository(t *testing.T) {
 	if _, err := s.RetireMemory(ctx, retired.ID, "stale"); err != nil {
 		t.Fatal(err)
 	}
+	tie := mustSaveMemory(t, s, fact("tie", repoScope("o/app")))
+	// Creation times that disagree with insertion order, and a tie that only
+	// the id can break, so the test fails if either ordering key is ignored.
+	for id, at := range map[int64]string{
+		orgFact.ID:   "2026-01-03T00:00:00.000000000Z",
+		newerFact.ID: "2026-01-02T00:00:00.000000000Z",
+		twoGroups.ID: "2026-01-01T00:00:00.000000000Z",
+		tie.ID:       "2026-01-01T00:00:00.000000000Z",
+	} {
+		if _, err := s.db.ExecContext(ctx, "UPDATE memories SET created_at=? WHERE id=?", at, id); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	got, err := s.MemoriesFor(ctx, "o/app")
 	if err != nil {
@@ -338,14 +351,15 @@ func TestMemoriesForRepository(t *testing.T) {
 	want := []row{
 		{decision.ID, []MemoryScope{groupScope("go-apps")}},
 		{repoQ.ID, []MemoryScope{repoScope("o/app")}},
-		{newerFact.ID, []MemoryScope{repoScope("o/app")}},
-		{twoGroups.ID, []MemoryScope{groupScope("go-apps"), groupScope("gui-apps")}},
 		{orgFact.ID, []MemoryScope{orgScope}},
+		{newerFact.ID, []MemoryScope{repoScope("o/app")}},
+		{tie.ID, []MemoryScope{repoScope("o/app")}},
+		{twoGroups.ID, []MemoryScope{groupScope("go-apps"), groupScope("gui-apps")}},
 	}
 	if !reflect.DeepEqual(rows, want) {
 		t.Fatalf("MemoriesFor(o/app) =\n %+v\nwant\n %+v", rows, want)
 	}
-	if got[0].Title != "group decision" || !strings.Contains(got[3].Body, "both groups") {
+	if got[0].Title != "group decision" || !strings.Contains(got[5].Body, "both groups") {
 		t.Fatalf("applied memories don't carry their fields: %+v", got)
 	}
 	if _, err := s.MemoriesFor(ctx, "o/unregistered"); !errors.Is(err, ErrNotFound) {

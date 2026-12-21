@@ -112,7 +112,10 @@ func readMemory(ctx context.Context, q rowQuerier, id int64) (Memory, error) {
 	if err != nil {
 		return Memory{}, err
 	}
-	return m, decodeScopes(&m, scopes)
+	if err := decodeScopes(&m, scopes); err != nil {
+		return Memory{}, err
+	}
+	return m, nil
 }
 
 // Memory reads one memory with its scopes.
