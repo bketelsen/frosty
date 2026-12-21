@@ -29,7 +29,7 @@
           <a href="/"{{if eq .Title "Work"}} class="on" aria-current="page"{{end}}>Work</a>
           <a href="/prs"{{if or (eq .Title "Pull requests") (eq .Title "Pull request")}} class="on" aria-current="{{if eq .Title "Pull requests"}}page{{else}}true{{end}}"{{end}}>Pull requests</a>
           <a href="/memory"{{if eq .Title "Memory"}} class="on" aria-current="page"{{end}}>Memory</a>
-          <a href="/repos"{{if eq .Title "Repositories"}} class="on" aria-current="page"{{end}}>Repositories</a>
+          <a href="/repos"{{if or (eq .Title "Repositories") (eq .Title "Repository")}} class="on" aria-current="{{if eq .Title "Repositories"}}page{{else}}true{{end}}"{{end}}>Repositories</a>
           <a href="/settings"{{if .Settings}} class="on" aria-current="{{if eq .Title "Settings"}}page{{else}}true{{end}}"{{end}}>Settings</a>
         </nav>
         <div class="who">
@@ -44,7 +44,7 @@
       {{else if eq .Title "Stage question"}}{{template "question" .}}
       {{else if eq .Title "Advisory review"}}{{template "advisory" .}}
       {{else if eq .Title "Pull requests"}}{{template "prs" .}}
-      {{else if .Settings}}{{template "settings_github" .}}{{else if eq .Title "Memory"}}{{template "memory" .}}{{else if eq .Title "Batch"}}{{template "batch" .}}{{else if eq .Title "Task"}}{{template "task" .}}{{else if eq .Title "Repositories"}}{{template "repos" .}}{{else}}{{template "work" .}}{{end}}
+      {{else if .Settings}}{{template "settings_github" .}}{{else if eq .Title "Memory"}}{{template "memory" .}}{{else if eq .Title "Batch"}}{{template "batch" .}}{{else if eq .Title "Task"}}{{template "task" .}}{{else if eq .Title "Repositories"}}{{template "repos" .}}{{else if eq .Title "Repository"}}{{template "repo" .}}{{else}}{{template "work" .}}{{end}}
       <footer class="build">Frosty {{if versionCommit}}<a href="https://github.com/bketelsen/frosty/commit/{{version}}">{{version}}</a>{{else}}{{version}}{{end}}</footer>
     </div>
   </div>

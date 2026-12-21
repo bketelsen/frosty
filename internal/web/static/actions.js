@@ -12,6 +12,15 @@
 // action+payload key is already in flight is ignored. A non-2xx response
 // body, or a fixed network message, is shown in <p id="action-result">,
 // which only this script writes. A success clears it.
+//
+// Convention for a form:
+//   <form data-action="/repos/o/r/groups" data-arrays="groups">…</form>
+//   data-action   the POST path (required). The form's fields are sent as a
+//                 JSON object, one string per field name.
+//   data-arrays   optional space-separated field names sent as arrays of
+//                 every checked or filled value, [] when there are none.
+// On success the page reloads, or goes to the response's Frosty-Location
+// header when it has one. Errors show in #action-result, as for buttons.
 const inflight = new Set()
 const NETWORK = 'The action failed; check your connection.'
 const MAX = 300
@@ -72,5 +81,52 @@ document.addEventListener('click', async event => {
     }
     button.disabled = false
     button.removeAttribute('aria-busy')
+  }
+})
+
+document.addEventListener('submit', async event => {
+  const form = event.target.closest?.('form[data-action]')
+  if (!form) return
+  event.preventDefault()
+  if (form.getAttribute('aria-busy') === 'true') return
+  const arrays = (form.getAttribute('data-arrays') || '').split(/\s+/).filter(Boolean)
+  const data = new FormData(form)
+  const body = {}
+  for (const name of arrays) body[name] = []
+  for (const [name, value] of data) {
+    if (arrays.includes(name)) body[name].push(value)
+    else body[name] = value
+  }
+  form.setAttribute('aria-busy', 'true')
+  try {
+    let response
+    try {
+      response = await fetch(form.getAttribute('data-action'), {
+        method: 'POST',
+        headers: {'Datastar-Request': 'true', 'Content-Type': 'application/json'},
+        credentials: 'same-origin',
+        body: JSON.stringify(body)
+      })
+    } catch {
+      result(NETWORK)
+      return
+    }
+    if (response.ok) {
+      result('')
+      const next = response.headers.get('Frosty-Location')
+      if (next && next.startsWith('/')) location.assign(next)
+      else location.reload()
+      return
+    }
+    let message
+    try {
+      message = (await response.text()).trim()
+    } catch {
+      result(NETWORK)
+      return
+    }
+    result((message || 'The action failed (' + response.status + ').').slice(0, MAX))
+  } finally {
+    form.removeAttribute('aria-busy')
   }
 })
