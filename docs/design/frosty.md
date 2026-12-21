@@ -276,7 +276,7 @@ Port `previewRebase`, `replay.mjs` and the update path in `publish.mjs`:
 Claude reaches Frosty from Brian's workstation as Brian, so it can call dashboard endpoints too. The rule **(my call)**: the dashboard performs an action without a passkey only if the MCP surface also allows it, or if it can only reduce what runs. Everything else needs a passkey.
 
 - Passkey required: approve a batch; approve a CI rerun; approve a PR; approve and merge (also a PR Frosty did not create, after an approving advisory review of the same head, [ADR-0019](../adr/0019-merge-other-pull-requests-after-an-approving-advisory-review.md)); send back to Frosty (it feeds new instructions into an approved task); answer a stage question (same reason); raise a delivery limit, or clear an override when clearing raises the effective limit (kind `change_limits`, bound to the exact new values shown); give a stopped task one more attempt ([ADR-0020](../adr/0020-let-the-owner-give-a-stopped-task-one-more-attempt.md)).
-- No passkey: deny, stop, withdraw, retry, run a queued task next, pause a watch, un-defer a finding, lower a delivery limit or clear an override when clearing lowers it (it only reduces what runs; the change is still audited), check a watch now, recheck CI on a `ci_failed` task, request an advisory review of a PR (agents queue the same review over MCP). Requesting a CI rerun needs no passkey either; approving it does.
+- No passkey: deny, stop, withdraw, retry, run a queued task next, pause a watch, un-defer a finding, add a repository or change its attributes or groups (§11.6), lower a delivery limit or clear an override when clearing lowers it (it only reduces what runs; the change is still audited), check a watch now, recheck CI on a `ci_failed` task, request an advisory review of a PR (agents queue the same review over MCP). Requesting a CI rerun needs no passkey either; approving it does.
 
 A passkey prompt does not show what is being approved. The dashboard shows a plain summary of the action next to the prompt, and the challenge is bound to that action. A bug that let an attacker control the dashboard could still mislead Brian into one wrong touch; nothing can act without one.
 
@@ -336,7 +336,19 @@ The page links to `/settings/passkeys` and, when a GitHub App is configured, `/s
 
 ### 11.6 Repositories
 
-`/repos` is a read-only list of every configured repository (every saved target), one row per repository in repository order. Each row shows the repository (linked to GitHub), base branch, acceptance check, coder and reviewer models, budget, merge method and when the settings were last saved. An empty merge method shows "Repository default": Frosty uses the first of squash, merge and rebase that the repository allows. Two cross-references come from data Frosty already stores, with no GitHub calls: when GitHub is configured, the App whose installation covers the repository (or a "No App installed" warning, since Frosty cannot publish there), and the repository's watch (every N hours, paused or none). The page has no forms or buttons; targets are edited through the MCP `save_target` tool, and with no targets the page says so.
+`/repos` is the owner's portfolio ([ADR-0027](../adr/0027-keep-memory-in-a-relational-schema-around-repositories.md)): every registered repository, one row each in name order. A row shows the repository (linked to its page), its purpose, criticality, lifecycle and priority (an unset one shows an "Unset" warning badge), its groups, whether it is a delivery target, the GitHub App whose installation covers it (when GitHub is configured; "No App installed" otherwise) and its watch ("Every N h", "Paused" or "None"). Everything comes from stored rows, with no GitHub calls.
+
+Below the rows, the owner can:
+- **add a repository** by typing `owner/name`, with suggestions from the repositories the GitHub Apps can see that aren't registered yet. Adding one that exists changes nothing and opens its page.
+- **add or edit a group**: a key (lowercase letters, digits and hyphens), a title and a purpose. Saving an existing key changes its title and purpose.
+
+`/repos/{owner}/{name}` shows one repository:
+- the attribute form: purpose (free text, at most 1000 characters), and criticality, lifecycle and priority, each chosen from its lookup table in order;
+- a checkbox for each group;
+- its delivery settings when it is a target (base branch, acceptance check, coder and reviewer models, budget, merge method, when they were saved; an empty merge method shows "Repository default": Frosty uses the first of squash, merge and rebase that the repository allows), or a note that agents add a target with `save_target`;
+- its App and watch.
+
+Adding a repository and changing its attributes or groups, and saving a group, need no passkey, like lowering a limit (§10, §11.5): they change nothing that runs or ships. Each writes an `events` row. A value outside the lookup tables, a malformed name or an unknown group is refused with a 400 and changes nothing. Agents register repositories as a side effect of saving a target, watch, finding or draft, and read attributes with `get_repository`. They can't set them.
 
 ## 12. MCP surface
 
@@ -348,7 +360,7 @@ Prompts: `write-draft` teaches how to write a draft's title (Conventional Commit
 
 Tools (indicative names):
 
-- Read: `status`, `list_work`, `get_work`, `list_prs`, `get_pr` (with paged diff), `search_memory`, `get_memory`, and GitHub evidence ported from `githubTools.mjs`: workflow runs, jobs, job logs (paged, secret-redacted), issue, discussion, PR files, file at revision, reviews, compare.
+- Read: `status`, `list_work`, `get_work`, `list_prs`, `get_pr` (with paged diff), `search_memory`, `get_memory`, `get_repository` (attributes and groups, §11.6), and GitHub evidence ported from `githubTools.mjs`: workflow runs, jobs, job logs (paged, secret-redacted), issue, discussion, PR files, file at revision, reviews, compare.
 - Write (propose or record): `save_draft`, `delete_draft`, `submit_batch` (returns the batch id, preview and dashboard link), `withdraw`, `retry`, `prioritize`, `request_pr_review`, `request_rerun`, `save_finding`, `defer_finding`, `resolve_finding`, `save_initiative` (summary and done_when required), `save_milestone`, `link`, `save_note`, `save_watch`, `pause_watch`, `save_target` (only repositories where the App is installed can be targets).
 - Never exposed: approving or denying anything, merging, answering stage questions, sending back, changing settings or the model map.
 

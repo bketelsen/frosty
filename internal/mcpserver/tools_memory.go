@@ -23,6 +23,10 @@ type refInput struct {
 	Ref string `json:"ref" jsonschema:"finding:key, initiative:key, milestone:key, note:id or watch:owner/repo"`
 }
 
+type repositoryInput struct {
+	Repo string `json:"repo" jsonschema:"owner/repo"`
+}
+
 type findingFilter struct {
 	paging
 	Repo   string `json:"repo,omitempty" jsonschema:"Filter by owner/repo"`
@@ -105,6 +109,9 @@ func memoryTools(s *mcp.Server, a *agentapi.API) {
 	})
 	add(s, "get_memory", "Read a memory record by reference.", func(ctx context.Context, in refInput) (string, error) {
 		return jsonResult(in.Page)(a.GetMemory(ctx, in.Ref))
+	})
+	add(s, "get_repository", "Read a repository's purpose, criticality, lifecycle, priority and groups. Brian sets these on the dashboard; agents cannot.", func(ctx context.Context, in repositoryInput) (string, error) {
+		return jsonResult(1)(a.Repository(ctx, in.Repo))
 	})
 	add(s, "list_findings", "List findings, newest first.", func(ctx context.Context, in findingFilter) (string, error) {
 		return jsonResult(in.Page)(a.FindingsWithLinks(ctx, in.Repo, in.Status))
