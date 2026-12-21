@@ -131,7 +131,7 @@ func (s *Store) AddRepository(ctx context.Context, name string) (Repository, boo
 // SetRepositoryAttributes sets all four attributes of a registered
 // repository. A value outside the lookup tables is a ValidationError and
 // changes nothing.
-func (s *Store) SetRepositoryAttributes(ctx context.Context, name string, a RepositoryAttributes) error {
+func (s *Store) SetRepositoryAttributes(ctx context.Context, name string, a RepositoryAttributes) (err error) {
 	full, err := repository(name)
 	if err != nil {
 		return err
@@ -144,7 +144,7 @@ func (s *Store) SetRepositoryAttributes(ctx context.Context, name string, a Repo
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer rollback(tx, &err)
 	if err := repositoryExists(ctx, tx, full); err != nil {
 		return err
 	}

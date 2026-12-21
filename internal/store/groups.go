@@ -128,7 +128,7 @@ func (s *Store) SaveGroup(ctx context.Context, in GroupInput) (Group, error) {
 // SetRepositoryGroups replaces a registered repository's group memberships.
 // An unknown group key is a ValidationError and changes nothing; an empty
 // list removes every membership.
-func (s *Store) SetRepositoryGroups(ctx context.Context, repo string, keys []string) error {
+func (s *Store) SetRepositoryGroups(ctx context.Context, repo string, keys []string) (err error) {
 	full, err := repository(repo)
 	if err != nil {
 		return err
@@ -145,7 +145,7 @@ func (s *Store) SetRepositoryGroups(ctx context.Context, repo string, keys []str
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer rollback(tx, &err)
 	if err := repositoryExists(ctx, tx, full); err != nil {
 		return err
 	}
