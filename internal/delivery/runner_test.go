@@ -108,7 +108,13 @@ var planVersion = pipelines.Current
 
 func legacyPipelines(t *testing.T) {
 	t.Helper()
-	planVersion = 0
+	pinPipelines(t, 0)
+}
+
+// pinPipelines makes queue bind an older pipelines version for one test.
+func pinPipelines(t *testing.T, version int) {
+	t.Helper()
+	planVersion = version
 	t.Cleanup(func() { planVersion = pipelines.Current })
 }
 

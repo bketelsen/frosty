@@ -28,8 +28,10 @@ type Params struct {
 // Version 0 is the original set. Version 1 makes reviews converge and scopes
 // replay reviews to the replay (ADR-0021). Version 2 bounds the acceptance
 // check to 20 minutes (ADR-0022). Version 3 bounds each implement attempt to
-// 45 minutes and each review attempt to 20 (ADR-0025). New plans use Current.
-const Current = 3
+// 45 minutes and each review attempt to 20 (ADR-0025). Version 4 renders the
+// same templates as version 3; the updater publishes a same-patch replay
+// without a replay review (ADR-0026). New plans use Current.
+const Current = 4
 
 //go:embed implement.yaml review.yaml replay-review.yaml pr-review.yaml implement.v1.yaml review.v1.yaml replay-review.v1.yaml
 var files embed.FS
@@ -58,7 +60,7 @@ func render(name, model string, p Params) (map[string]any, error) {
 	file := name
 	switch p.Version {
 	case 0:
-	case 1, 2, 3:
+	case 1, 2, 3, 4:
 		if name != "pr-review.yaml" {
 			file = strings.TrimSuffix(name, ".yaml") + ".v1.yaml"
 		}

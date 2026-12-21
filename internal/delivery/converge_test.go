@@ -97,7 +97,9 @@ func TestConflictAllowanceThenBudget(t *testing.T) {
 	}
 }
 
+// Versions 1 to 3 still review a same-patch replay, telling the reviewer.
 func TestSamePatchReplayTellsTheReviewer(t *testing.T) {
+	pinPipelines(t, 3)
 	f := newUpdate(t, 2, successful)
 	f.move(t, "other", "ok")
 	f.refresh(t, "ci")
@@ -125,5 +127,71 @@ func TestChargedSpendsFreeAttemptsFirst(t *testing.T) {
 		if got := proof.Charged(c.start, c.free, c.budget, c.remaining); got != c.want {
 			t.Errorf("Charged%+v = %d", c, got)
 		}
+	}
+}
+
+// From version 4 a same-patch replay is published without a replay review:
+// no Stageflow run, and CI judges the new head (ADR-0026).
+func TestSamePatchReplaySkipsReview(t *testing.T) {
+	f := newUpdate(t, 2, successful)
+	ctx := t.Context()
+	before := len(f.host.Starts())
+	reviewed := f.pr.HeadSHA
+	for _, name := range []string{"other", "more"} {
+		base := f.move(t, name, "ok")
+		task := f.refresh(t, "ci")
+		if task.Candidate == reviewed || task.Verdict != "approve" || task.AttemptsUsed != 1 || task.UpdateBase != base ||
+			git(t, f.remote, "rev-list", "--parents", "-1", f.pr.Branch) != task.Candidate+" "+base {
+			t.Fatal("the replay should be pushed on the new base as the approved candidate", task)
+		}
+		reviewed = task.Candidate
+		f.pr.HeadSHA = task.Candidate
+	}
+	if starts := f.host.Starts(); len(starts) != before {
+		t.Fatal("a same-patch replay should start no Stageflow run", len(starts)-before)
+	}
+	steps, err := f.Store.Steps(ctx, f.pr.TaskID)
+	requireOK(t, err)
+	for _, s := range steps {
+		if s.Name == "replay_review" {
+			t.Fatal("a same-patch replay should record no replay review", s)
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.checks) == 0 || !strings.Contains(f.checks[len(f.checks)-2], "Same patch as") || strings.Contains(f.checks[len(f.checks)-2], "Acceptance passed") {
+		t.Fatal("the acceptance check on the new head must not claim a run that did not happen", f.checks)
+	}
+}
+
+func TestSkipsReplayReview(t *testing.T) {
+	same := store.Replay{Kind: "needs_verification", Old: "a", Commit: "b", SamePatch: true}
+	changed, conflict := same, same
+	changed.SamePatch = false
+	conflict.Kind = "conflict"
+	for _, c := range []struct {
+		version int
+		replay  store.Replay
+		want    bool
+	}{
+		{4, same, true}, {3, same, false}, {0, same, false},
+		{4, changed, false}, {4, conflict, false}, {4, store.Replay{Kind: "needs_verification", Old: "a", SamePatch: true}, false},
+	} {
+		if got := proof.SkipsReplayReview(proof.Plan{Pipelines: c.version}, c.replay); got != c.want {
+			t.Errorf("version %d, replay %+v: got %v", c.version, c.replay, got)
+		}
+	}
+}
+
+// The cost of version 4: a same-patch replay that breaks against the new base
+// is published without the local acceptance run that version 3 corrects it
+// from, and GitHub CI on the new head is what catches it (ADR-0026).
+func TestSamePatchRegressionGoesToCI(t *testing.T) {
+	f := trackUpdate(t, fixtureWithCheck(t, 2, successful, `if test -e upstream && grep -q run-1 hello.txt; then echo "upstream regression" >&2; exit 1; fi`))
+	before := len(f.host.Starts())
+	f.move(t, "upstream", "changed")
+	task := f.refresh(t, "ci")
+	if len(f.host.Starts()) != before || task.AttemptsUsed != 1 || git(t, f.remote, "rev-parse", f.pr.Branch) != task.Candidate || task.Candidate == f.pr.HeadSHA {
+		t.Fatal("the replay should go to CI without a local acceptance run", task, len(f.host.Starts())-before)
 	}
 }

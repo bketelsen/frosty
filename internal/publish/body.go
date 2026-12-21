@@ -93,9 +93,17 @@ func body(t store.Task, p proof.Plan, link string) string {
 	return output(link, parts, 0, 3, 1)
 }
 
-func checks(t store.Task, p proof.Plan, link string) []github.CheckRun {
+// checks are Frosty's check runs on the candidate. samePatchOf names the head
+// a same-patch replay was published from without a replay review (ADR-0026):
+// the runs then say what Frosty did not check on this head.
+func checks(t store.Task, p proof.Plan, link, samePatchOf string) []github.CheckRun {
+	acceptance, verdict := "Acceptance passed", "Verdict: approve"
+	if samePatchOf != "" {
+		acceptance = fmt.Sprintf("Same patch as %.7s, replayed onto the new base. Frosty did not run acceptance on this head; CI checks it.", samePatchOf)
+		verdict = fmt.Sprintf("Verdict: approve (same patch as %.7s, not reviewed again)", samePatchOf)
+	}
 	return []github.CheckRun{
-		{Name: "Frosty acceptance", HeadSHA: t.Candidate, DetailsURL: link, Summary: output(link, []string{"Acceptance passed", p.Check}, 1)},
-		{Name: "Frosty review", HeadSHA: t.Candidate, DetailsURL: link, Summary: output(link, []string{"Verdict: approve", t.Summary}, 1), Text: output(link, []string{t.PRSummary}, 0)},
+		{Name: "Frosty acceptance", HeadSHA: t.Candidate, DetailsURL: link, Summary: output(link, []string{acceptance, p.Check}, 1)},
+		{Name: "Frosty review", HeadSHA: t.Candidate, DetailsURL: link, Summary: output(link, []string{verdict, t.Summary}, 1), Text: output(link, []string{t.PRSummary}, 0)},
 	}
 }

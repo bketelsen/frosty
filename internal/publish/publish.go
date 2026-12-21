@@ -179,13 +179,13 @@ func (p *Publisher) publish(ctx context.Context, t store.Task, steps []store.Ste
 	if err = checkpoint(fmt.Sprintf("Confirmed draft PR #%d", pull.Number)); err != nil {
 		return zero, err
 	}
-	if err := p.postChecks(ctx, tok, t, plan, link, resume || found, checkpoint); err != nil {
+	if err := p.postChecks(ctx, tok, t, plan, link, "", resume || found, checkpoint); err != nil {
 		return zero, err
 	}
 	return store.PR{TaskID: t.ID, Repo: t.Repo, Number: pull.Number, URL: pull.URL, Branch: branch, HeadSHA: t.Candidate, BaseBranch: plan.BaseBranch, State: "open", Draft: true, CIState: "pending"}, nil
 }
 
-func (p *Publisher) postChecks(ctx context.Context, tok github.Token, t store.Task, plan proof.Plan, link string, reconcile bool, checkpoint func(string) error) error {
+func (p *Publisher) postChecks(ctx context.Context, tok github.Token, t store.Task, plan proof.Plan, link, samePatchOf string, reconcile bool, checkpoint func(string) error) error {
 	// A previously dispatched POST may have succeeded even if its reply was lost.
 	posted := map[string]bool{}
 	if reconcile {
@@ -203,7 +203,7 @@ func (p *Publisher) postChecks(ctx context.Context, tok github.Token, t store.Ta
 			}
 		}
 	}
-	for _, c := range checks(t, plan, link) {
+	for _, c := range checks(t, plan, link, samePatchOf) {
 		if !posted[c.Name] {
 			if err := p.GitHub.CreateCheckRun(ctx, tok, t.Repo, c); err != nil {
 				return publishError("could not post "+c.Name, err)

@@ -390,3 +390,57 @@ func TestCarryToMergeWaitRefusesWithoutChanges(t *testing.T) {
 		})
 	}
 }
+
+// A carry follows its own chain of same-patch replays: when the base moves
+// again before the carry is used, the second replay keeps the approval
+// (ADR-0026). A failed CI run, or a changed patch, drops it.
+func TestBeginUpdateCarriesAlongTheReplayChain(t *testing.T) {
+	const (
+		chainNext = "6666666666666666666666666666666666666666"
+		chainBase = "7777777777777777777777777777777777777777"
+	)
+	for _, tc := range []struct {
+		name      string
+		status    string // the task's status when the base moves again
+		samePatch bool
+		keep      bool
+	}{
+		{"same patch while CI runs", "ci", true, true},
+		{"same patch after CI passed", "your_review", true, true},
+		{"same patch after CI failed", "ci_failed", true, false},
+		{"changed patch while CI runs", "ci", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			f := newCarry(t, false, true)
+			f.baseChanged(t)
+			if err := f.s.BeginUpdate(ctx, f.pr.TaskID, Replay{Kind: "needs_verification", Old: carryOld, Base: carryNewBase, Commit: carryReplay, SamePatch: true}); err != nil {
+				t.Fatal(err)
+			}
+			// Frosty publishes the first replay and CI starts on it.
+			task := f.task(t)
+			task.Step, task.Candidate = "publish", carryReplay
+			if err := f.s.UpdateTask(ctx, task); err != nil {
+				t.Fatal(err)
+			}
+			pr := f.pr
+			pr.HeadSHA = carryReplay
+			if err := f.s.CompleteUpdate(ctx, pr, carryOld); err != nil {
+				t.Fatal(err)
+			}
+			if tc.status != "ci" {
+				f.setStatus(t, tc.status)
+			}
+			if err := f.s.BeginUpdate(ctx, f.pr.TaskID, Replay{Kind: "needs_verification", Old: carryReplay, Base: chainBase, Commit: chainNext, SamePatch: tc.samePatch}); err != nil {
+				t.Fatal(err)
+			}
+			c, ok := f.carry(t)
+			if ok != tc.keep {
+				t.Fatalf("carry %+v, found %v, want %v", c, ok, tc.keep)
+			}
+			if ok && (c.ReplayCommit != chainNext || c.Head != carryOld || c.ApprovalID != f.approval) {
+				t.Fatalf("carry %+v", c)
+			}
+		})
+	}
+}
