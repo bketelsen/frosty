@@ -2,10 +2,11 @@ package web
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/starfederation/datastar-go/datastar"
@@ -36,13 +37,28 @@ type watchRow struct {
 
 type findingRow struct {
 	store.Finding
-	Refs []string
+	// Anchor is the row's id: opaque, since a key may be scrubbed for show.
+	Anchor string
+	Fixes  []prLink
 }
+
+// findingAnchor is a finding row's id, stable and distinct for each key.
+func findingAnchor(key string) string {
+	sum := sha256.Sum256([]byte(key))
+	return "finding-" + hex.EncodeToString(sum[:8])
+}
+
+// blockerLink is a finding that blocks an initiative, with its row's id.
+type blockerLink struct{ Key, Anchor string }
+
+// prLink is a PR that fixed a finding, with its GitHub URL.
+type prLink struct{ Ref, URL string }
 
 type planRow struct {
 	store.Plan
 	Done, Percent int
 	Next          *store.Milestone
+	Blockers      []blockerLink
 }
 
 func (s *Server) readMemory(ctx context.Context) (memoryPage, error) {
@@ -76,18 +92,10 @@ func (s *Server) readMemory(ctx context.Context) (memoryPage, error) {
 		return page, err
 	}
 	for _, f := range findings {
-		ref := "finding:" + f.Key
-		links, err := s.st.LinksFor(ctx, ref)
-		if err != nil {
-			return page, err
-		}
-		row := findingRow{Finding: f}
-		for _, link := range links {
-			other := link.To
-			if other == ref {
-				other = link.From
-			}
-			row.Refs = append(row.Refs, other)
+		row := findingRow{Finding: f, Anchor: findingAnchor(f.Key)}
+		for _, ref := range f.FixedBy {
+			repo, number, _ := strings.Cut(ref, "#")
+			row.Fixes = append(row.Fixes, prLink{ref, "https://github.com/" + repo + "/pull/" + number})
 		}
 		page.Findings = append(page.Findings, row)
 	}
@@ -97,6 +105,9 @@ func (s *Server) readMemory(ctx context.Context) (memoryPage, error) {
 	}
 	for _, p := range plans {
 		row := planRow{Plan: p}
+		for _, k := range p.Initiative.BlockedBy {
+			row.Blockers = append(row.Blockers, blockerLink{k, findingAnchor(k)})
+		}
 		for i, m := range p.Milestones {
 			switch m.Status {
 			case "done":
@@ -204,24 +215,4 @@ func (s *Server) finishAction(w http.ResponseWriter, r *http.Request, err error,
 	default:
 		w.WriteHeader(http.StatusNoContent)
 	}
-}
-
-// refHref returns the dashboard path a link reference points at, or "" when
-// the reference has no page. Only task, batch and watch targets are linked.
-func refHref(ref string) string {
-	kind, key, _ := strings.Cut(ref, ":")
-	switch kind {
-	case "task", "batch":
-		if id, err := strconv.ParseInt(key, 10, 64); err == nil && id > 0 {
-			if kind == "batch" {
-				return "/batches/" + key
-			}
-			return "/tasks/" + key
-		}
-	case "watch":
-		if key != "" {
-			return "#watch-" + key
-		}
-	}
-	return ""
 }

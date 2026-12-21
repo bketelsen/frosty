@@ -80,12 +80,38 @@ func memoryDest(m *Memory, scopes *string) []any {
 }
 
 func decodeScopes(m *Memory, data string) error {
-	m.Scopes = []MemoryScope{}
-	if err := json.Unmarshal([]byte(data), &m.Scopes); err != nil {
+	scopes, err := decodeScopeList(data)
+	if err != nil {
 		return fmt.Errorf("memory %d scopes: %w", m.ID, err)
 	}
-	sortScopes(m.Scopes)
+	m.Scopes = scopes
 	return nil
+}
+
+// decodeScopeList reads the JSON array a scopes subquery returns, sorted.
+// It is never nil, so an unscoped record shows an empty list.
+func decodeScopeList(data string) ([]MemoryScope, error) {
+	scopes := []MemoryScope{}
+	if data == "" {
+		return scopes, nil
+	}
+	if err := json.Unmarshal([]byte(data), &scopes); err != nil {
+		return nil, err
+	}
+	sortScopes(scopes)
+	return scopes, nil
+}
+
+// scopesJSON is the subquery that returns an owner's scopes as a JSON array,
+// for a row whose key is the column expression keyExpr.
+func scopesJSON(o scopeOwner, keyExpr string) string {
+	return "(SELECT json_group_array(json_object('kind',kind,'group',group_key,'repo',repo)) FROM " + o.table + " WHERE " + o.column + "=" + keyExpr + ")"
+}
+
+// scopeKeys is the subquery that returns an owner's scope keys as text, for
+// SearchMemory.
+func scopeKeys(o scopeOwner, keyExpr string) string {
+	return "(SELECT group_concat(coalesce(repo,group_key,kind),' ') FROM " + o.table + " WHERE " + o.column + "=" + keyExpr + ")"
 }
 
 func scopeRank(kind string) int {
@@ -204,11 +230,29 @@ func normalizeScopes(scopes []MemoryScope) ([]MemoryScope, error) {
 	return out, nil
 }
 
-// setMemoryScopes replaces a memory's scopes, in the caller's transaction.
-// Every scope write goes through it, so a memory never ends up with no
-// scope. A repository scope registers the repository, as other agent writes
-// do; a group must already exist.
-func setMemoryScopes(ctx context.Context, tx *sql.Tx, id int64, scopes []MemoryScope) error {
+// scopeOwner names a scope table and its owner column. Memories, findings
+// and initiatives share one scope shape (migrations 0020 and 0022).
+type scopeOwner struct{ noun, table, column string }
+
+var (
+	memoryOwner     = scopeOwner{"memory", "memory_scopes", "memory_id"}
+	findingOwner    = scopeOwner{"finding", "finding_scopes", "finding_key"}
+	initiativeOwner = scopeOwner{"initiative", "initiative_scopes", "initiative_key"}
+)
+
+// setScopes replaces an owner's scopes, in the caller's transaction. Every
+// scope write goes through it. When required, an owner never ends up with
+// no scope; otherwise an empty list clears them. A repository scope
+// registers the repository, as other agent writes do; a group must already
+// exist.
+func setScopes(ctx context.Context, tx *sql.Tx, o scopeOwner, key any, scopes []MemoryScope, required bool) error {
+	if len(scopes) == 0 {
+		if required {
+			return &ValidationError{"scopes", "a " + o.noun + " needs at least one scope: org, a group or a repository"}
+		}
+		_, err := tx.ExecContext(ctx, "DELETE FROM "+o.table+" WHERE "+o.column+"=?", key)
+		return err
+	}
 	scopes, err := normalizeScopes(scopes)
 	if err != nil {
 		return err
@@ -229,12 +273,12 @@ func setMemoryScopes(ctx context.Context, tx *sql.Tx, id int64, scopes []MemoryS
 			}
 		}
 	}
-	if _, err := tx.ExecContext(ctx, "DELETE FROM memory_scopes WHERE memory_id=?", id); err != nil {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM "+o.table+" WHERE "+o.column+"=?", key); err != nil {
 		return err
 	}
 	for _, sc := range scopes {
-		if _, err := tx.ExecContext(ctx, "INSERT INTO memory_scopes(memory_id,kind,group_key,repo) VALUES(?,?,nullif(?,''),nullif(?,''))",
-			id, sc.Kind, sc.Group, sc.Repo); err != nil {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO "+o.table+"("+o.column+",kind,group_key,repo) VALUES(?,?,nullif(?,''),nullif(?,''))",
+			key, sc.Kind, sc.Group, sc.Repo); err != nil {
 			return err
 		}
 	}
@@ -259,7 +303,7 @@ func insertMemory(ctx context.Context, tx *sql.Tx, in MemoryInput) (int64, error
  VALUES(?,?,?,?,?,?,?,?) RETURNING id`, in.Type, in.Title, in.Body, in.Rationale, in.Source, in.RevisitWhen, now, now).Scan(&id); err != nil {
 		return 0, err
 	}
-	return id, setMemoryScopes(ctx, tx, id, in.Scopes)
+	return id, setScopes(ctx, tx, memoryOwner, id, in.Scopes, true)
 }
 
 func memoryEvent(id int64, summary string) Event {
@@ -303,7 +347,7 @@ func (s *Store) SetMemoryScopes(ctx context.Context, id int64, scopes []MemorySc
 		if _, err := memoryStatus(ctx, tx, id); err != nil {
 			return 0, Event{}, err
 		}
-		if err := setMemoryScopes(ctx, tx, id, scopes); err != nil {
+		if err := setScopes(ctx, tx, memoryOwner, id, scopes, true); err != nil {
 			return 0, Event{}, err
 		}
 		_, err := tx.ExecContext(ctx, "UPDATE memories SET updated_at=? WHERE id=?", stamp(time.Now()), id)

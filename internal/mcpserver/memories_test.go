@@ -187,7 +187,7 @@ func TestMemoryReadsStayValidJSONWhenScrubbed(t *testing.T) {
 		if err := json.Unmarshal([]byte(call(t, cs, "get_memory", map[string]any{"ref": ref}, false)), &v); err != nil {
 			t.Fatalf("get_memory %s returned invalid JSON: %v", ref, err)
 		}
-		if v["title"] == nil || v["links"] == nil {
+		if v["title"] == nil || v["scopes"] == nil {
 			t.Fatalf("get_memory %s lost fields: %v", ref, v)
 		}
 	}

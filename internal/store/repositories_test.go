@@ -161,6 +161,11 @@ func TestRepositoriesMigrationKeepsEachTableShape(t *testing.T) {
 	}
 	s := openStore(t, path)
 	for _, tb := range repoTables {
+		if tb == "findings" {
+			// Migration 0022 moved findings.repo into finding_scopes;
+			// TestFindingsGainScopes covers that rebuild.
+			continue
+		}
 		cols, idx, fks, trg := shape(t, s.db, tb)
 		b := before[tb]
 		if cols != b.cols {
@@ -265,7 +270,10 @@ func TestRepositoryNamesAreChecked(t *testing.T) {
 	if err := s.db.QueryRow("SELECT count(*) FROM repositories").Scan(&n); err != nil || n != 1 {
 		t.Fatal(n, err)
 	}
-	_, err := s.db.Exec(`INSERT INTO findings(key,repo,title,problem,source_url,status,created_at,updated_at) VALUES('k','unknown/repo','t','p','','open','','')`)
+	if _, err := s.db.Exec(`INSERT INTO findings(key,title,problem,source_url,status,created_at,updated_at) VALUES('k','t','p','','open','','')`); err != nil {
+		t.Fatal(err)
+	}
+	_, err := s.db.Exec(`INSERT INTO finding_scopes(finding_key,kind,repo) VALUES('k','repository','unknown/repo')`)
 	if err == nil || !strings.Contains(err.Error(), "FOREIGN KEY") {
 		t.Fatal(err)
 	}

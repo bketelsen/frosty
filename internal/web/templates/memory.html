@@ -47,10 +47,10 @@
 <section class="panel" id="findings">
   <h2>Findings <span class="count">{{len .Findings}}</span></h2>
   {{range .Findings}}
-  <div class="row">
+  <div class="row" id="{{.Anchor}}">
     <div class="main">
       <div class="title">{{.Title}}</div>
-      <div class="meta">{{.Repo}}{{with .SourceURL}} · <a href="{{.}}" rel="noreferrer">Source</a>{{end}}{{range .Refs}} · {{template "ref" .}}{{end}}</div>
+      <div class="meta">{{template "scopes" .Scopes}}{{with .SourceURL}} · <a href="{{.}}" rel="noreferrer">Source</a>{{end}}{{with .Fixes}} · Fixed by {{range $i, $p := .}}{{if $i}}, {{end}}<a href="{{$p.URL}}" rel="noreferrer">{{$p.Ref}}</a>{{end}}{{end}}</div>
       {{if eq .Status "deferred"}}<div class="meta">{{.DeferReason}} · Revisit when {{.RevisitWhen}}</div>{{end}}
     </div>
     <span class="badge {{if eq .Status "deferred"}}b-warn{{else}}b-ice{{end}}">{{.Status}}</span>
@@ -62,16 +62,16 @@
   <h2>Plans <span class="count">{{len .Plans}}</span></h2>
   {{range .Plans}}
   <article class="ms">
-    <b>{{.Initiative.Title}}</b> <span class="badge b-ice">{{.Initiative.Status}}</span>
+    <b>{{.Initiative.Title}}</b> <span class="badge b-ice">{{.Initiative.Status}}</span>{{with .Initiative.Scopes}} <span class="meta">{{template "scopes" .}}</span>{{end}}
     <div class="summary">{{.Initiative.Summary}}</div>
     <div class="done"><b>Done when</b> {{.Initiative.DoneWhen}}</div>
     <div class="links">{{.Done}}/{{len .Milestones}} milestones done</div>
     <div class="bar"><b style="width:{{.Percent}}%"></b></div>
-    {{with .Next}}<div>Next · <b>{{.Title}}</b> · {{.Acceptance}}</div>{{end}}
-    {{range .Links}}<div class="links">{{template "ref" .From}} → {{template "ref" .To}} {{.Relation}}{{with .URL}} · <a href="{{.}}" rel="noreferrer">Evidence</a>{{end}}</div>{{end}}
+    {{with .Next}}<div>Next · <b>{{.Title}}</b> · {{.Acceptance}}{{with .Prerequisites}} · after {{range $i, $k := .}}{{if $i}}, {{end}}{{scrub $k}}{{end}}{{end}}</div>{{end}}
+    {{with .Blockers}}<div class="links">Blocked by {{range $i, $b := .}}{{if $i}}, {{end}}<a href="#{{$b.Anchor}}">{{scrub $b.Key}}</a>{{end}}</div>{{end}}
   </article>
   {{else}}<div class="empty">No plans yet.</div>{{end}}
 </section>
 {{end}}
 
-{{define "ref"}}{{$h := refHref .}}{{if $h}}<a href="{{$h}}">{{.}}</a>{{else}}{{.}}{{end}}{{end}}
+{{define "scopes"}}{{range $i, $s := .}}{{if $i}}, {{end}}<span class="scope">{{if eq $s.Kind "org"}}whole org{{else if eq $s.Kind "group"}}{{$s.Group}}{{else}}{{$s.Repo}}{{end}}</span>{{end}}{{end}}

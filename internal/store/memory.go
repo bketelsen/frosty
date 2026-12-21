@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/bketelsen/frosty/internal/ghrepo"
+	"github.com/bketelsen/frosty/internal/redact"
 )
 
 var ErrNotFound = errors.New("store: not found")
@@ -167,26 +168,29 @@ type SnapshotItem struct {
 }
 
 type Finding struct {
-	Key         string    `json:"key"`
-	Repo        string    `json:"repo"`
-	Title       string    `json:"title"`
-	Problem     string    `json:"problem"`
-	SourceURL   string    `json:"source_url"`
-	Status      string    `json:"status"`
-	DeferReason string    `json:"defer_reason"`
-	RevisitWhen string    `json:"revisit_when"`
-	Resolution  string    `json:"resolution"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	Key         string        `json:"key"`
+	Scopes      []MemoryScope `json:"scopes"`
+	Title       string        `json:"title"`
+	Problem     string        `json:"problem"`
+	SourceURL   string        `json:"source_url"`
+	Status      string        `json:"status"`
+	DeferReason string        `json:"defer_reason"`
+	RevisitWhen string        `json:"revisit_when"`
+	Resolution  string        `json:"resolution"`
+	CreatedAt   time.Time     `json:"created_at"`
+	UpdatedAt   time.Time     `json:"updated_at"`
+	// FixedBy lists the PRs that fixed it, as owner/repo#N.
+	FixedBy []string `json:"fixed_by"`
 }
 
 type FindingInput struct {
-	Key       string `json:"key,omitempty" jsonschema:"Stable record key"`
-	Repo      string `json:"repo" jsonschema:"GitHub owner/repo"`
-	Title     string `json:"title" jsonschema:"Title"`
-	Problem   string `json:"problem" jsonschema:"Problem"`
-	SourceURL string `json:"source_url,omitempty" jsonschema:"Source url"`
-	Status    string `json:"status,omitempty" jsonschema:"open, in_progress, resolved or dismissed"`
+	Key       string        `json:"key,omitempty" jsonschema:"Stable record key"`
+	Repo      string        `json:"repo,omitempty" jsonschema:"Shorthand for one repository scope (owner/repo); give this or scopes"`
+	Scopes    []MemoryScope `json:"scopes,omitempty" jsonschema:"Where it applies: one org scope, or groups and repositories. A new finding needs scopes or repo; an update without either keeps them"`
+	Title     string        `json:"title" jsonschema:"Title"`
+	Problem   string        `json:"problem" jsonschema:"Problem"`
+	SourceURL string        `json:"source_url,omitempty" jsonschema:"Source url"`
+	Status    string        `json:"status,omitempty" jsonschema:"open, in_progress, resolved or dismissed"`
 }
 
 type Initiative struct {
@@ -198,6 +202,10 @@ type Initiative struct {
 	Position  int       `json:"position"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+	// Scopes is empty for an unscoped initiative.
+	Scopes []MemoryScope `json:"scopes"`
+	// BlockedBy lists the keys of findings that block it.
+	BlockedBy []string `json:"blocked_by"`
 }
 
 type InitiativeInput struct {
@@ -207,6 +215,10 @@ type InitiativeInput struct {
 	DoneWhen string `json:"done_when" jsonschema:"How to verify the outcome"`
 	Status   string `json:"status,omitempty" jsonschema:"proposed, active, done or dropped"`
 	Position *int   `json:"position,omitempty" jsonschema:"Sort order"`
+	// Scopes: nil keeps them, an empty list clears them.
+	Scopes []MemoryScope `json:"scopes,omitempty" jsonschema:"Where it applies: one org scope, or groups and repositories. Omit to keep the current scopes; an empty list leaves it unscoped"`
+	// BlockedBy: nil keeps the blockers, an empty list clears them.
+	BlockedBy []string `json:"blocked_by,omitempty" jsonschema:"Keys of the findings that block it. Omit to keep the current ones; an empty list clears them"`
 }
 
 type Milestone struct {
@@ -216,35 +228,26 @@ type Milestone struct {
 	Acceptance    string    `json:"acceptance"`
 	Evidence      string    `json:"evidence"`
 	Status        string    `json:"status"`
-	Prerequisites string    `json:"prerequisites"`
+	Prerequisites []string  `json:"prerequisites"`
 	Position      int       `json:"position"`
 	CreatedAt     time.Time `json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`
 }
 
 type MilestoneInput struct {
-	Key           string `json:"key" jsonschema:"Stable record key"`
-	Initiative    string `json:"initiative" jsonschema:"Parent initiative key"`
-	Title         string `json:"title" jsonschema:"Title"`
-	Acceptance    string `json:"acceptance" jsonschema:"Acceptance"`
-	Evidence      string `json:"evidence,omitempty" jsonschema:"Evidence"`
-	Status        string `json:"status,omitempty" jsonschema:"planned, in_progress, done or dropped"`
-	Prerequisites string `json:"prerequisites,omitempty" jsonschema:"Prerequisites"`
-	Position      *int   `json:"position,omitempty" jsonschema:"Sort order"`
+	Key           string   `json:"key" jsonschema:"Stable record key"`
+	Initiative    string   `json:"initiative" jsonschema:"Parent initiative key"`
+	Title         string   `json:"title" jsonschema:"Title"`
+	Acceptance    string   `json:"acceptance" jsonschema:"Acceptance"`
+	Evidence      string   `json:"evidence,omitempty" jsonschema:"Evidence"`
+	Status        string   `json:"status,omitempty" jsonschema:"planned, in_progress, done or dropped"`
+	Prerequisites []string `json:"prerequisites,omitempty" jsonschema:"Keys of the milestones that must be done first. Omit to keep the current ones; an empty list clears them"`
+	Position      *int     `json:"position,omitempty" jsonschema:"Sort order"`
 }
 
 type Plan struct {
 	Initiative Initiative  `json:"initiative"`
 	Milestones []Milestone `json:"milestones"`
-	Links      []Link      `json:"links"`
-}
-
-type Link struct {
-	From      string    `json:"from"`
-	To        string    `json:"to"`
-	Relation  string    `json:"relation"`
-	URL       string    `json:"url"`
-	CreatedAt time.Time `json:"created_at"`
 }
 
 type MemoryHit struct {
@@ -355,36 +358,174 @@ func (s *Store) LatestSnapshot(ctx context.Context, repo string) (Snapshot, []Sn
 	return snap, items, err == nil, err
 }
 
-const findingFields = "key,repo,title,problem,source_url,status,defer_reason,revisit_when,resolution,created_at,updated_at"
+// findingSelect reads a finding row aliased f, with its scopes as JSON.
+// It also reads the PRs that fixed it.
+var findingSelect = "f.key,f.title,f.problem,f.source_url,f.status,f.defer_reason,f.revisit_when,f.resolution,f.created_at,f.updated_at," +
+	scopesJSON(findingOwner, "f.key") + ",(SELECT json_group_array(repo||'#'||number) FROM finding_fixes WHERE finding_key=f.key)"
 
 func scanFinding(r scanner) (Finding, error) {
 	var f Finding
-	err := r.Scan(&f.Key, &f.Repo, &f.Title, &f.Problem, &f.SourceURL, &f.Status, &f.DeferReason, &f.RevisitWhen, &f.Resolution, (*timestamp)(&f.CreatedAt), (*timestamp)(&f.UpdatedAt))
+	var scopes, fixes string
+	err := r.Scan(&f.Key, &f.Title, &f.Problem, &f.SourceURL, &f.Status, &f.DeferReason, &f.RevisitWhen, &f.Resolution, (*timestamp)(&f.CreatedAt), (*timestamp)(&f.UpdatedAt), &scopes, &fixes)
+	if err == nil {
+		f.Scopes, err = decodeScopeList(scopes)
+	}
+	if err == nil {
+		f.FixedBy, err = decodeStringList(fixes)
+		slices.SortFunc(f.FixedBy, comparePRRefs)
+	}
 	return f, err
 }
 
-func (s *Store) SaveFinding(ctx context.Context, in FindingInput) (Finding, error) {
-	repo, err := repository(in.Repo)
+// decodeStringList reads a JSON array of strings, sorted; never nil.
+func decodeStringList(data string) ([]string, error) {
+	out := []string{}
+	if data == "" {
+		return out, nil
+	}
+	if err := json.Unmarshal([]byte(data), &out); err != nil {
+		return nil, err
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+// parsePRRef reads owner/repo#N, normalizing the repository name.
+// The error names the ref by its position, never by its text, which could
+// hold a credential that quoting would hide from scrubbing.
+func parsePRRef(i int, ref string) (repo string, number int, err error) {
+	bad := &ValidationError{"fixed_by", "ref " + strconv.Itoa(i+1) + " isn't owner/repo#N"}
+	name, num, ok := strings.Cut(strings.TrimSpace(ref), "#")
+	if !ok {
+		return "", 0, bad
+	}
+	if repo, err = repository(name); err != nil {
+		return "", 0, bad
+	}
+	if number, err = strconv.Atoi(num); err != nil || number < 1 || strconv.Itoa(number) != num {
+		return "", 0, bad
+	}
+	return repo, number, nil
+}
+
+// comparePRRefs orders owner/repo#N refs by repository, then number.
+func comparePRRefs(a, b string) int {
+	ar, an, _ := strings.Cut(a, "#")
+	br, bn, _ := strings.Cut(b, "#")
+	if c := strings.Compare(ar, br); c != 0 {
+		return c
+	}
+	ai, _ := strconv.Atoi(an)
+	bi, _ := strconv.Atoi(bn)
+	return ai - bi
+}
+
+func readFinding(ctx context.Context, q querier, key string) (Finding, error) {
+	return one(q.QueryRowContext(ctx, "SELECT "+findingSelect+" FROM findings f WHERE f.key=?", key), scanFinding)
+}
+
+// findingWrite runs fn in a write transaction and returns the finding as it
+// stands at the end of it. A non-empty summary records an event in the same
+// transaction.
+func (s *Store) findingWrite(ctx context.Context, key, summary string, fn func(*sql.Tx) error) (f Finding, err error) {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Finding{}, err
 	}
+	defer rollback(tx, &err)
+	if err = fn(tx); err != nil {
+		return Finding{}, err
+	}
+	if summary != "" {
+		event := Event{Kind: "memory.finding", Subject: redact.Scrub(key), Summary: redact.Scrub(summary)}
+		if _, err = insertEvent(ctx, tx, event); err != nil {
+			return Finding{}, err
+		}
+	}
+	if f, err = readFinding(ctx, tx, key); err != nil {
+		return Finding{}, err
+	}
+	if err = tx.Commit(); err != nil {
+		return Finding{}, err
+	}
+	s.notify()
+	return f, nil
+}
+
+// SaveFinding creates or updates a finding. A new finding needs scopes, or
+// repo as shorthand for one repository scope; an update with neither keeps
+// its scopes.
+func (s *Store) SaveFinding(ctx context.Context, in FindingInput) (Finding, error) {
 	if err := required("key", in.Key, "title", in.Title, "problem", in.Problem); err != nil {
 		return Finding{}, err
 	}
 	if err := statusOK(in.Status, "open", "in_progress", "resolved", "dismissed"); err != nil {
 		return Finding{}, err
 	}
-	if err = ensureRepository(ctx, s.db, repo); err != nil {
-		return Finding{}, err
+	scopes, repo := in.Scopes, ""
+	if strings.TrimSpace(in.Repo) != "" {
+		if scopes != nil {
+			return Finding{}, &ValidationError{"scopes", "give scopes or repo, not both"}
+		}
+		var err error
+		if repo, err = repository(strings.TrimSpace(in.Repo)); err != nil {
+			return Finding{}, err
+		}
+		scopes = []MemoryScope{{Kind: scopeRepository, Repo: repo}}
 	}
-	return saved(s, s.db.QueryRowContext(ctx, `INSERT INTO findings(key,repo,title,problem,source_url,status,created_at,updated_at)
- VALUES(?1,?2,?3,?4,?5,coalesce(nullif(?6,''),'open'),?7,?7)
- ON CONFLICT(key) DO UPDATE SET repo=?2,title=?3,problem=?4,source_url=coalesce(nullif(?5,''),source_url),updated_at=?7,
- status=coalesce(nullif(?6,''),status),
- defer_reason=CASE WHEN ?6='' THEN defer_reason ELSE '' END,
- revisit_when=CASE WHEN ?6='' THEN revisit_when ELSE '' END,
- resolution=CASE WHEN ?6='' OR ?6=status THEN resolution ELSE '' END RETURNING `+findingFields,
-		in.Key, repo, in.Title, in.Problem, in.SourceURL, in.Status, stamp(time.Now())), scanFinding)
+	return s.findingWrite(ctx, in.Key, "", func(tx *sql.Tx) error {
+		var exists bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM findings WHERE key=?)", in.Key).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists && scopes == nil {
+			return &ValidationError{"scopes", "a new finding needs scopes, or repo for one repository"}
+		}
+		if exists && repo != "" {
+			// Agents send repo on routine updates. A repository the finding
+			// already applies to keeps all its scopes; any other would change
+			// where it applies, which is set_finding_scopes' job.
+			var has bool
+			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM finding_scopes WHERE finding_key=? AND kind='repository' AND repo=?)", in.Key, repo).Scan(&has); err != nil {
+				return err
+			}
+			if !has {
+				return &ValidationError{"repo", "finding " + in.Key + " doesn't apply to " + repo + "; use set_finding_scopes to change where it applies"}
+			}
+			scopes = nil
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO findings(key,title,problem,source_url,status,created_at,updated_at)
+ VALUES(?1,?2,?3,?4,coalesce(nullif(?5,''),'open'),?6,?6)
+ ON CONFLICT(key) DO UPDATE SET title=?2,problem=?3,source_url=coalesce(nullif(?4,''),source_url),updated_at=?6,
+ status=coalesce(nullif(?5,''),status),
+ defer_reason=CASE WHEN ?5='' THEN defer_reason ELSE '' END,
+ revisit_when=CASE WHEN ?5='' THEN revisit_when ELSE '' END,
+ resolution=CASE WHEN ?5='' OR ?5=status THEN resolution ELSE '' END`,
+			in.Key, in.Title, in.Problem, in.SourceURL, in.Status, stamp(time.Now())); err != nil {
+			return err
+		}
+		if scopes == nil {
+			return nil
+		}
+		return setScopes(ctx, tx, findingOwner, in.Key, scopes, true)
+	})
+}
+
+// SetFindingScopes replaces a finding's scopes, recording its event in the
+// same transaction. A finding always keeps at least one scope.
+func (s *Store) SetFindingScopes(ctx context.Context, key string, scopes []MemoryScope) (Finding, error) {
+	return s.findingWrite(ctx, key, "Rescoped finding "+key, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, "UPDATE findings SET updated_at=? WHERE key=?", stamp(time.Now()), key)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil {
+			return err
+		} else if n == 0 {
+			return ErrNotFound
+		}
+		return setScopes(ctx, tx, findingOwner, key, scopes, true)
+	})
 }
 
 func (s *Store) DeferFinding(ctx context.Context, key, reason, revisitWhen string) error {
@@ -394,68 +535,255 @@ func (s *Store) DeferFinding(ctx context.Context, key, reason, revisitWhen strin
 	return s.change(ctx, `UPDATE findings SET status='deferred',defer_reason=?,revisit_when=?,resolution='',updated_at=? WHERE key=?`, reason, revisitWhen, stamp(time.Now()), key)
 }
 
-func (s *Store) ResolveFinding(ctx context.Context, key, status, resolution string) error {
+// ResolveFinding resolves or dismisses a finding and records the PRs that
+// fixed it (owner/repo#N), adding to any it already has. A malformed ref
+// changes nothing.
+func (s *Store) ResolveFinding(ctx context.Context, key, status, resolution string, fixedBy []string) error {
 	if status != "resolved" && status != "dismissed" {
 		return &ValidationError{"status", "expected resolved or dismissed"}
 	}
-	return s.change(ctx, `UPDATE findings SET status=?,resolution=?,defer_reason='',revisit_when='',updated_at=? WHERE key=?`, status, resolution, stamp(time.Now()), key)
+	type fix struct {
+		repo   string
+		number int
+	}
+	fixes := make([]fix, 0, len(fixedBy))
+	for i, ref := range fixedBy {
+		repo, number, err := parsePRRef(i, ref)
+		if err != nil {
+			return err
+		}
+		fixes = append(fixes, fix{repo, number})
+	}
+	_, err := s.findingWrite(ctx, key, "", func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE findings SET status=?,resolution=?,defer_reason='',revisit_when='',updated_at=? WHERE key=?`, status, resolution, stamp(time.Now()), key)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil {
+			return err
+		} else if n == 0 {
+			return ErrNotFound
+		}
+		for _, f := range fixes {
+			if err := ensureRepository(ctx, tx, f.repo); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO finding_fixes(finding_key,repo,number) VALUES(?,?,?)", key, f.repo, f.number); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return err
 }
 
 func (s *Store) UndeferFinding(ctx context.Context, key string) error {
 	return s.change(ctx, `UPDATE findings SET status='open',defer_reason='',revisit_when='',updated_at=? WHERE key=? AND status='deferred'`, stamp(time.Now()), key)
 }
 
+// Findings lists findings, newest first. A repository matches findings that
+// have it as a repository scope, in any letter case.
 func (s *Store) Findings(ctx context.Context, repo, status string) ([]Finding, error) {
-	return collect(ctx, s, scanFinding, `SELECT `+findingFields+` FROM findings WHERE (?1='' OR repo=?1) AND (?2='' OR status=?2) ORDER BY updated_at DESC,key`, repo, status)
+	return collect(ctx, s, scanFinding, `SELECT `+findingSelect+` FROM findings f
+ WHERE (?1='' OR EXISTS(SELECT 1 FROM finding_scopes fs WHERE fs.finding_key=f.key AND fs.kind='repository' AND fs.repo=?1))
+ AND (?2='' OR f.status=?2) ORDER BY f.updated_at DESC,f.key`, strings.TrimSpace(repo), status)
 }
 
-const initiativeFields = "key,title,summary,done_when,status,position,created_at,updated_at"
+// initiativeSelect reads an initiative row aliased i, with its scopes as JSON.
+// It also reads the findings that block it.
+var initiativeSelect = "i.key,i.title,i.summary,i.done_when,i.status,i.position,i.created_at,i.updated_at," +
+	scopesJSON(initiativeOwner, "i.key") + ",(SELECT json_group_array(finding_key) FROM initiative_blockers WHERE initiative=i.key)"
 
 func scanInitiative(r scanner) (Initiative, error) {
 	var i Initiative
-	err := r.Scan(&i.Key, &i.Title, &i.Summary, &i.DoneWhen, &i.Status, &i.Position, (*timestamp)(&i.CreatedAt), (*timestamp)(&i.UpdatedAt))
+	var scopes, blockers string
+	err := r.Scan(&i.Key, &i.Title, &i.Summary, &i.DoneWhen, &i.Status, &i.Position, (*timestamp)(&i.CreatedAt), (*timestamp)(&i.UpdatedAt), &scopes, &blockers)
+	if err == nil {
+		i.Scopes, err = decodeScopeList(scopes)
+	}
+	if err == nil {
+		i.BlockedBy, err = decodeStringList(blockers)
+	}
 	return i, err
 }
 
-func (s *Store) SaveInitiative(ctx context.Context, in InitiativeInput) (Initiative, error) {
+// keyList drops duplicate keys. Keys are matched exactly, as they were
+// saved; a blank key, or one that holds what looks like a credential, is
+// refused, since relation keys are shown on the dashboard.
+func keyList(field string, keys []string) ([]string, error) {
+	out := make([]string, 0, len(keys))
+	for _, k := range keys {
+		if strings.TrimSpace(k) == "" {
+			return nil, &ValidationError{field, "an empty key"}
+		}
+		if redact.Scrub(k) != k {
+			return nil, &ValidationError{field, "a key that looks like it holds a credential"}
+		}
+		if !slices.Contains(out, k) {
+			out = append(out, k)
+		}
+	}
+	return out, nil
+}
+
+// setInitiativeBlockers replaces an initiative's blockers, in the caller's
+// transaction. Every key must name a finding.
+func setInitiativeBlockers(ctx context.Context, tx *sql.Tx, initiative string, findings []string) error {
+	findings, err := keyList("blocked_by", findings)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM initiative_blockers WHERE initiative=?", initiative); err != nil {
+		return err
+	}
+	for _, f := range findings {
+		res, err := tx.ExecContext(ctx, "INSERT INTO initiative_blockers(initiative,finding_key) SELECT ?,key FROM findings WHERE key=?", initiative, f)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil {
+			return err
+		} else if n == 0 {
+			return &ValidationError{"blocked_by", "unknown finding " + f}
+		}
+	}
+	return nil
+}
+
+// SaveInitiative creates or updates an initiative. Scopes and blockers are
+// optional: nil keeps them and an empty list clears them.
+func (s *Store) SaveInitiative(ctx context.Context, in InitiativeInput) (i Initiative, err error) {
 	if err := required("summary", in.Summary, "done_when", in.DoneWhen, "key", in.Key, "title", in.Title); err != nil {
 		return Initiative{}, err
 	}
 	if err := statusOK(in.Status, "proposed", "active", "done", "dropped"); err != nil {
 		return Initiative{}, err
 	}
-	return saved(s, s.db.QueryRowContext(ctx, `INSERT INTO initiatives(`+initiativeFields+`)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Initiative{}, err
+	}
+	defer rollback(tx, &err)
+	if _, err = tx.ExecContext(ctx, `INSERT INTO initiatives(key,title,summary,done_when,status,position,created_at,updated_at)
  VALUES(?1,?2,?3,?4,coalesce(nullif(?5,''),'proposed'),coalesce(?6,0),?7,?7)
  ON CONFLICT(key) DO UPDATE SET title=?2,summary=?3,done_when=?4,status=coalesce(nullif(?5,''),status),
- position=coalesce(?6,position),updated_at=?7 RETURNING `+initiativeFields,
-		in.Key, in.Title, in.Summary, in.DoneWhen, in.Status, in.Position, stamp(time.Now())), scanInitiative)
+ position=coalesce(?6,position),updated_at=?7`,
+		in.Key, in.Title, in.Summary, in.DoneWhen, in.Status, in.Position, stamp(time.Now())); err != nil {
+		return Initiative{}, err
+	}
+	if in.Scopes != nil {
+		if err = setScopes(ctx, tx, initiativeOwner, in.Key, in.Scopes, false); err != nil {
+			return Initiative{}, err
+		}
+	}
+	if in.BlockedBy != nil {
+		if err = setInitiativeBlockers(ctx, tx, in.Key, in.BlockedBy); err != nil {
+			return Initiative{}, err
+		}
+	}
+	if i, err = one(tx.QueryRowContext(ctx, "SELECT "+initiativeSelect+" FROM initiatives i WHERE i.key=?", in.Key), scanInitiative); err != nil {
+		return Initiative{}, err
+	}
+	if err = tx.Commit(); err != nil {
+		return Initiative{}, err
+	}
+	s.notify()
+	return i, nil
 }
 
-const milestoneFields = "key,initiative,title,acceptance,evidence,status,prerequisites,position,created_at,updated_at"
+// milestoneSelect reads a milestone row aliased mi, with its prerequisites.
+const milestoneSelect = `mi.key,mi.initiative,mi.title,mi.acceptance,mi.evidence,mi.status,mi.position,mi.created_at,mi.updated_at,
+ (SELECT json_group_array(prerequisite) FROM milestone_dependencies WHERE milestone=mi.key)`
 
 func scanMilestone(r scanner) (Milestone, error) {
 	var m Milestone
-	err := r.Scan(&m.Key, &m.Initiative, &m.Title, &m.Acceptance, &m.Evidence, &m.Status, &m.Prerequisites, &m.Position, (*timestamp)(&m.CreatedAt), (*timestamp)(&m.UpdatedAt))
+	var prerequisites string
+	err := r.Scan(&m.Key, &m.Initiative, &m.Title, &m.Acceptance, &m.Evidence, &m.Status, &m.Position, (*timestamp)(&m.CreatedAt), (*timestamp)(&m.UpdatedAt), &prerequisites)
+	if err == nil {
+		m.Prerequisites, err = decodeStringList(prerequisites)
+	}
 	return m, err
 }
 
-func (s *Store) SaveMilestone(ctx context.Context, in MilestoneInput) (Milestone, error) {
+// SaveMilestone creates or updates a milestone. Prerequisites are milestone
+// keys: nil keeps them, an empty list clears them, and an unknown key, the
+// milestone itself or a cycle is refused with nothing written.
+func (s *Store) SaveMilestone(ctx context.Context, in MilestoneInput) (m Milestone, err error) {
 	if err := required("initiative", in.Initiative, "key", in.Key, "title", in.Title, "acceptance", in.Acceptance); err != nil {
 		return Milestone{}, err
 	}
 	if err := statusOK(in.Status, "planned", "in_progress", "done", "dropped"); err != nil {
 		return Milestone{}, err
 	}
-	m, err := saved(s, s.db.QueryRowContext(ctx, `INSERT INTO milestones(`+milestoneFields+`)
- SELECT ?1,?2,?3,?4,?5,coalesce(nullif(?6,''),'planned'),?7,coalesce(?8,0),?9,?9 FROM initiatives WHERE key=?2
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Milestone{}, err
+	}
+	defer rollback(tx, &err)
+	res, err := tx.ExecContext(ctx, `INSERT INTO milestones(key,initiative,title,acceptance,evidence,status,position,created_at,updated_at)
+ SELECT ?1,?2,?3,?4,?5,coalesce(nullif(?6,''),'planned'),coalesce(?7,0),?8,?8 FROM initiatives WHERE key=?2
  ON CONFLICT(key) DO UPDATE SET initiative=?2,title=?3,acceptance=?4,
  evidence=coalesce(nullif(?5,''),evidence),status=coalesce(nullif(?6,''),status),
- prerequisites=coalesce(nullif(?7,''),prerequisites),position=coalesce(?8,position),updated_at=?9 RETURNING `+milestoneFields,
-		in.Key, in.Initiative, in.Title, in.Acceptance, in.Evidence, in.Status, in.Prerequisites, in.Position, stamp(time.Now())), scanMilestone)
-	if errors.Is(err, ErrNotFound) {
-		err = &ValidationError{"initiative", "not found"}
+ position=coalesce(?7,position),updated_at=?8`,
+		in.Key, in.Initiative, in.Title, in.Acceptance, in.Evidence, in.Status, in.Position, stamp(time.Now()))
+	if err != nil {
+		return Milestone{}, err
 	}
-	return m, err
+	if n, err := res.RowsAffected(); err != nil {
+		return Milestone{}, err
+	} else if n == 0 {
+		return Milestone{}, &ValidationError{"initiative", "not found"}
+	}
+	if in.Prerequisites != nil {
+		if err = setMilestonePrerequisites(ctx, tx, in.Key, in.Prerequisites); err != nil {
+			return Milestone{}, err
+		}
+	}
+	if m, err = one(tx.QueryRowContext(ctx, "SELECT "+milestoneSelect+" FROM milestones mi WHERE mi.key=?", in.Key), scanMilestone); err != nil {
+		return Milestone{}, err
+	}
+	if err = tx.Commit(); err != nil {
+		return Milestone{}, err
+	}
+	s.notify()
+	return m, nil
+}
+
+// setMilestonePrerequisites replaces a milestone's prerequisites, in the
+// caller's transaction, and refuses a cycle.
+func setMilestonePrerequisites(ctx context.Context, tx *sql.Tx, key string, prerequisites []string) error {
+	prerequisites, err := keyList("prerequisites", prerequisites)
+	if err != nil {
+		return err
+	}
+	if slices.Contains(prerequisites, key) {
+		return &ValidationError{"prerequisites", key + " can't be its own prerequisite"}
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM milestone_dependencies WHERE milestone=?", key); err != nil {
+		return err
+	}
+	for _, p := range prerequisites {
+		res, err := tx.ExecContext(ctx, "INSERT INTO milestone_dependencies(milestone,prerequisite) SELECT ?,key FROM milestones WHERE key=?", key, p)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil {
+			return err
+		} else if n == 0 {
+			return &ValidationError{"prerequisites", "unknown milestone " + p}
+		}
+	}
+	var cycle bool
+	if err := tx.QueryRowContext(ctx, `WITH RECURSIVE reach(k) AS (
+ SELECT prerequisite FROM milestone_dependencies WHERE milestone=?1
+ UNION SELECT d.prerequisite FROM milestone_dependencies d JOIN reach ON d.milestone=reach.k)
+ SELECT EXISTS(SELECT 1 FROM reach WHERE k=?1)`, key).Scan(&cycle); err != nil {
+		return err
+	}
+	if cycle {
+		return &ValidationError{"prerequisites", key + " would depend on itself through " + strings.Join(prerequisites, ", ")}
+	}
+	return nil
 }
 
 func (s *Store) Plans(ctx context.Context, status string) ([]Plan, error) {
@@ -463,7 +791,7 @@ func (s *Store) Plans(ctx context.Context, status string) ([]Plan, error) {
 }
 
 func (s *Store) plans(ctx context.Context, status, key string) ([]Plan, error) {
-	initiatives, err := collect(ctx, s, scanInitiative, `SELECT `+initiativeFields+` FROM initiatives WHERE (?1='' OR status=?1) AND (?2='' OR key=?2) ORDER BY position,key`, status, key)
+	initiatives, err := collect(ctx, s, scanInitiative, `SELECT `+initiativeSelect+` FROM initiatives i WHERE (?1='' OR i.status=?1) AND (?2='' OR i.key=?2) ORDER BY i.position,i.key`, status, key)
 	if err != nil {
 		return nil, err
 	}
@@ -471,37 +799,12 @@ func (s *Store) plans(ctx context.Context, status, key string) ([]Plan, error) {
 	for i, v := range initiatives {
 		p := &plans[i]
 		p.Initiative = v
-		p.Milestones, err = collect(ctx, s, scanMilestone, "SELECT "+milestoneFields+" FROM milestones WHERE initiative=? ORDER BY position,key", v.Key)
-		if err != nil {
-			return nil, err
-		}
-		p.Links, err = collect(ctx, s, scanLink, `WITH refs(ref) AS (SELECT 'initiative:'||?1 UNION ALL SELECT 'milestone:'||key FROM milestones WHERE initiative=?1)
- SELECT `+linkFields+` FROM links WHERE from_ref IN refs OR to_ref IN refs ORDER BY created_at`, v.Key)
+		p.Milestones, err = collect(ctx, s, scanMilestone, "SELECT "+milestoneSelect+" FROM milestones mi WHERE mi.initiative=? ORDER BY mi.position,mi.key", v.Key)
 		if err != nil {
 			return nil, err
 		}
 	}
 	return plans, nil
-}
-
-const linkFields = "from_ref,to_ref,relation,url,created_at"
-
-func scanLink(r scanner) (Link, error) {
-	var l Link
-	err := r.Scan(&l.From, &l.To, &l.Relation, &l.URL, (*timestamp)(&l.CreatedAt))
-	return l, err
-}
-
-func (s *Store) SaveLink(ctx context.Context, l Link) error {
-	if err := required("from", l.From, "to", l.To); err != nil {
-		return err
-	}
-	return s.change(ctx, `INSERT INTO links(`+linkFields+`) VALUES(?,?,?,?,?)
- ON CONFLICT(from_ref,to_ref,relation) DO UPDATE SET url=excluded.url`, l.From, l.To, l.Relation, l.URL, stamp(time.Now()))
-}
-
-func (s *Store) LinksFor(ctx context.Context, ref string) ([]Link, error) {
-	return collect(ctx, s, scanLink, "SELECT "+linkFields+" FROM links WHERE from_ref=?1 OR to_ref=?1 ORDER BY created_at", ref)
 }
 
 func (s *Store) SearchMemory(ctx context.Context, query string, limit int) ([]MemoryHit, error) {
@@ -514,11 +817,14 @@ func (s *Store) SearchMemory(ctx context.Context, query string, limit int) ([]Me
 		err := r.Scan(&h.Ref, &h.Title, &h.Snippet)
 		return h, err
 	}, `WITH memory(ref,title,body,updated) AS (
- SELECT 'finding:'||key,title,concat_ws(' ',problem,source_url,defer_reason,revisit_when,resolution,repo),updated_at FROM findings
- UNION ALL SELECT 'initiative:'||key,title,summary||' '||done_when,updated_at FROM initiatives
- UNION ALL SELECT 'milestone:'||key,title,concat_ws(' ',acceptance,evidence,prerequisites),updated_at FROM milestones
+ SELECT 'finding:'||key,title,concat_ws(' ',problem,source_url,defer_reason,revisit_when,resolution,`+scopeKeys(findingOwner, "findings.key")+`,
+  (SELECT group_concat(repo||'#'||number,' ') FROM finding_fixes WHERE finding_key=findings.key)),updated_at FROM findings
+ UNION ALL SELECT 'initiative:'||key,title,concat_ws(' ',summary,done_when,`+scopeKeys(initiativeOwner, "initiatives.key")+`,
+  (SELECT group_concat(finding_key,' ') FROM initiative_blockers WHERE initiative=initiatives.key)),updated_at FROM initiatives
+ UNION ALL SELECT 'milestone:'||key,title,concat_ws(' ',acceptance,evidence,
+  (SELECT group_concat(prerequisite,' ') FROM milestone_dependencies WHERE milestone=milestones.key)),updated_at FROM milestones
  UNION ALL SELECT 'memory:'||id,title,concat_ws(' ',body,rationale,source,status,type,revisit_when,ended_reason,
-  (SELECT group_concat(coalesce(repo,group_key,kind),' ') FROM memory_scopes WHERE memory_id=memories.id)),updated_at FROM memories)
+  `+scopeKeys(memoryOwner, "memories.id")+`),updated_at FROM memories)
  SELECT ref,title,substr(body,1,240) FROM memory WHERE ref LIKE ?1 ESCAPE '!' OR title LIKE ?1 ESCAPE '!' OR body LIKE ?1 ESCAPE '!'
  ORDER BY updated DESC,ref LIMIT ?2`, pattern, limit)
 }
@@ -530,7 +836,7 @@ func (s *Store) GetMemory(ctx context.Context, ref string) (any, error) {
 	}
 	switch kind {
 	case "finding":
-		return one(s.db.QueryRowContext(ctx, "SELECT "+findingFields+" FROM findings WHERE key=?", key), scanFinding)
+		return readFinding(ctx, s.db, key)
 	case "initiative":
 		plans, err := s.plans(ctx, "", key)
 		if err != nil {
@@ -540,7 +846,7 @@ func (s *Store) GetMemory(ctx context.Context, ref string) (any, error) {
 			return plans[0], nil
 		}
 	case "milestone":
-		return one(s.db.QueryRowContext(ctx, "SELECT "+milestoneFields+" FROM milestones WHERE key=?", key), scanMilestone)
+		return one(s.db.QueryRowContext(ctx, "SELECT "+milestoneSelect+" FROM milestones mi WHERE mi.key=?", key), scanMilestone)
 	case "memory":
 		id, err := strconv.ParseInt(key, 10, 64)
 		if err != nil || id < 1 {

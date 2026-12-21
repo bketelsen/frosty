@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/url"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -66,12 +65,13 @@ func TestWritesAppendEvents(t *testing.T) {
 	f, err := a.SaveFinding(c, finding())
 	check(err)
 	check(a.DeferFinding(c, f.Key, "busy", "tomorrow"))
-	check(a.ResolveFinding(c, f.Key, "resolved", "fixed"))
+	check(a.ResolveFinding(c, f.Key, "resolved", "fixed", []string{"a/b#1"}))
 	_, err = a.SaveInitiative(c, store.InitiativeInput{Key: "i", Title: "Plan", Summary: "Summary.", DoneWhen: "done", Status: "active"})
 	check(err)
 	_, err = a.SaveMilestone(c, store.MilestoneInput{Key: "m", Title: "Step", Initiative: "i", Acceptance: "ready"})
 	check(err)
-	check(a.Link(c, store.Link{From: "milestone:m", To: "finding:" + f.Key, Relation: "tracks"}))
+	_, err = a.SetFindingScopes(c, f.Key, []store.MemoryScope{{Kind: "org"}})
+	check(err)
 	m, err := a.SaveMemory(c, store.MemoryInput{Type: "fact", Title: "Memo", Body: "body", Source: "s", Scopes: []store.MemoryScope{{Kind: "org"}}})
 	check(err)
 	_, err = a.SetMemoryScopes(c, m.ID, []store.MemoryScope{{Kind: "repository", Repo: "a/b"}})
@@ -225,30 +225,15 @@ func TestSaveFindingRejectsBlankExplicitKey(t *testing.T) {
 	}
 }
 
-func TestLinkTaskBatchAndWatchRefs(t *testing.T) {
-	a, st := setup(t)
-	c := t.Context()
-	f, err := a.SaveFinding(c, finding())
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := st.CreateBatch(c, "digest", []store.Task{{Name: "fix", Repo: "a/b", PlanJSON: "{}"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := a.SaveWatch(c, store.WatchInput{Repo: "a/b"}); err != nil {
-		t.Fatal(err)
-	}
-	from := "finding:" + f.Key
-	for _, to := range []string{"task:1", "task:01", "batch:0" + strconv.FormatInt(b.ID, 10), "batch:" + strconv.FormatInt(b.ID, 10), "watch:a/b"} {
-		if err := a.Link(c, store.Link{From: from, To: to}); err != nil {
-			t.Errorf("%s: %v", to, err)
-		}
-	}
-	for _, to := range []string{"task:999", "batch:999", "task:abc", "batch:", "task:0", "task:-1", "task:+1", "batch:x", "watch:c/d", "watch:nope", "watch:a/b/c", "watch:", "other:1"} {
-		err := a.Link(c, store.Link{From: from, To: to})
-		if err == nil {
-			t.Errorf("%s accepted", to)
-		}
+func TestSaveFindingDerivesKeyFromItsOneRepositoryScope(t *testing.T) {
+	a, _ := setup(t)
+	f, err := a.SaveFinding(t.Context(), store.FindingInput{
+		Scopes:    []store.MemoryScope{{Kind: " repository ", Repo: " Frostyard/Sled "}},
+		Title:     "Bug",
+		Problem:   "Broken",
+		SourceURL: "https://github.com/frostyard/sled/issues/12",
+	})
+	if err != nil || f.Key != "frostyard/sled#12" {
+		t.Fatalf("SaveFinding = %+v, %v; want key frostyard/sled#12", f, err)
 	}
 }
