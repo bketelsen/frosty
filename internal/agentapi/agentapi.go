@@ -3,11 +3,9 @@ package agentapi
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"net/url"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -73,18 +71,25 @@ func (a *API) record(ctx context.Context, err error, verb, noun, key string) err
 
 var issuePath = regexp.MustCompile(`^/([^/]+/[^/]+)/(?:issues|pull)/([1-9][0-9]*)/?$`)
 
+// SaveFinding saves a finding. Without a key, a GitHub issue or PR source
+// URL in the finding's one repository gives it one.
 func (a *API) SaveFinding(ctx context.Context, in store.FindingInput) (store.Finding, error) {
-	repo, err := ghread.ValidRepo(in.Repo)
-	if err != nil {
-		return store.Finding{}, err
+	repo := ""
+	if strings.TrimSpace(in.Repo) != "" {
+		var err error
+		if repo, err = ghread.ValidRepo(in.Repo); err != nil {
+			return store.Finding{}, err
+		}
+		in.Repo = repo
+	} else if len(in.Scopes) == 1 && in.Scopes[0].Kind == "repository" {
+		repo, _ = ghread.ValidRepo(in.Scopes[0].Repo)
 	}
-	in.Repo = repo
 	if in.Key != "" {
 		in.Key = strings.ToLower(strings.TrimSpace(in.Key))
 	} else {
 		u, err := url.Parse(in.SourceURL)
 		if err == nil && u.Scheme == "https" && strings.EqualFold(u.Host, "github.com") && u.User == nil {
-			if m := issuePath.FindStringSubmatch(u.Path); m != nil && strings.EqualFold(m[1], repo) {
+			if m := issuePath.FindStringSubmatch(u.Path); m != nil && repo != "" && strings.EqualFold(m[1], repo) {
 				in.Key = repo + "#" + m[2]
 			}
 		}
@@ -97,12 +102,20 @@ func (a *API) DeferFinding(ctx context.Context, key, reason, revisitWhen string)
 	return a.record(ctx, a.st.DeferFinding(ctx, key, reason, revisitWhen), "Deferred", "finding", key)
 }
 
-func (a *API) ResolveFinding(ctx context.Context, key, status, resolution string) error {
+// ResolveFinding resolves or dismisses a finding, recording the PRs that
+// fixed it as owner/repo#N.
+func (a *API) ResolveFinding(ctx context.Context, key, status, resolution string, fixedBy []string) error {
 	verb := "Resolved"
 	if status == "dismissed" {
 		verb = "Dismissed"
 	}
-	return a.record(ctx, a.st.ResolveFinding(ctx, key, status, resolution), verb, "finding", key)
+	return a.record(ctx, a.st.ResolveFinding(ctx, key, status, resolution, fixedBy), verb, "finding", key)
+}
+
+// SetFindingScopes replaces where a finding applies.
+func (a *API) SetFindingScopes(ctx context.Context, key string, scopes []store.MemoryScope) (store.Finding, error) {
+	f, err := a.st.SetFindingScopes(ctx, key, scopes)
+	return f, a.record(ctx, err, "Rescoped", "finding", key)
 }
 
 func (a *API) SaveInitiative(ctx context.Context, in store.InitiativeInput) (store.Initiative, error) {
@@ -113,69 +126,6 @@ func (a *API) SaveInitiative(ctx context.Context, in store.InitiativeInput) (sto
 func (a *API) SaveMilestone(ctx context.Context, in store.MilestoneInput) (store.Milestone, error) {
 	m, err := a.st.SaveMilestone(ctx, in)
 	return m, a.record(ctx, err, "Saved", "milestone", m.Key)
-}
-
-func (a *API) Link(ctx context.Context, l store.Link) error {
-	for _, ref := range []*string{&l.From, &l.To} {
-		kind, key, _ := strings.Cut(*ref, ":")
-		if strings.TrimSpace(key) == "" {
-			return &store.ValidationError{Field: "ref", Message: "expected kind:value"}
-		}
-		switch kind {
-		case "finding", "initiative", "milestone", "url":
-		case "pr", "issue":
-			repo, n, _ := strings.Cut(key, "#")
-			if _, err := ghread.ValidRepo(repo); err != nil {
-				return err
-			}
-			if number, err := strconv.Atoi(n); err != nil || number < 1 {
-				return &store.ValidationError{Field: "ref", Message: "expected owner/repo#number"}
-			}
-		case "task", "batch":
-			id, err := strconv.ParseInt(key, 10, 64)
-			if err != nil || id < 1 || strings.Trim(key, "0123456789") != "" {
-				return &store.ValidationError{Field: "ref", Message: "expected " + kind + ":positive number"}
-			}
-			if kind == "task" {
-				_, err = a.st.Task(ctx, id)
-			} else {
-				_, _, err = a.st.Batch(ctx, id)
-			}
-			if errors.Is(err, store.ErrNotFound) {
-				return &store.ValidationError{Field: "ref", Message: kind + " not found"}
-			}
-			if err != nil {
-				return err
-			}
-			*ref = kind + ":" + strconv.FormatInt(id, 10)
-		case "memory":
-			id, err := strconv.ParseInt(key, 10, 64)
-			if err != nil || id < 1 || strings.Trim(key, "0123456789") != "" {
-				return &store.ValidationError{Field: "ref", Message: "expected memory:positive number"}
-			}
-			canonical := "memory:" + strconv.FormatInt(id, 10)
-			if _, err = a.st.GetMemory(ctx, canonical); errors.Is(err, store.ErrNotFound) {
-				return &store.ValidationError{Field: "ref", Message: "memory not found"}
-			} else if err != nil {
-				return err
-			}
-			*ref = canonical
-		case "watch":
-			repo, err := ghread.ValidRepo(key)
-			if err != nil {
-				return err
-			}
-			if _, err = a.st.GetMemory(ctx, "watch:"+repo); errors.Is(err, store.ErrNotFound) {
-				return &store.ValidationError{Field: "ref", Message: "watch not found"}
-			} else if err != nil {
-				return err
-			}
-			*ref = "watch:" + repo
-		default:
-			return &store.ValidationError{Field: "ref", Message: "unknown kind"}
-		}
-	}
-	return a.record(ctx, a.st.SaveLink(ctx, l), "Saved", "link", l.From+" to "+l.To)
 }
 
 // scrubMemoryInput scrubs the free text an agent sends, before it is
@@ -309,9 +259,5 @@ func (a *API) Repository(ctx context.Context, repo string) (RepositoryView, erro
 }
 
 func (a *API) GetMemory(ctx context.Context, ref string) (any, error) {
-	rec, err := a.st.GetMemory(ctx, ref)
-	if err != nil {
-		return nil, err
-	}
-	return a.withLinks(ctx, rec)
+	return a.st.GetMemory(ctx, ref)
 }

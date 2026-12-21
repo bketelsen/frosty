@@ -57,16 +57,15 @@ type deferInput struct {
 }
 
 type resolveInput struct {
-	Key        string `json:"key" jsonschema:"Finding key"`
-	Status     string `json:"status" jsonschema:"resolved or dismissed"`
-	Resolution string `json:"resolution" jsonschema:"What happened"`
+	Key        string   `json:"key" jsonschema:"Finding key"`
+	Status     string   `json:"status" jsonschema:"resolved or dismissed"`
+	Resolution string   `json:"resolution" jsonschema:"What happened"`
+	FixedBy    []string `json:"fixed_by,omitempty" jsonschema:"The PRs that fixed it, as owner/repo#N, including PRs Frosty didn't open. Adds to those already recorded"`
 }
 
-type linkInput struct {
-	From     string `json:"from" jsonschema:"Source reference, kind:value"`
-	To       string `json:"to" jsonschema:"Target reference, kind:value"`
-	Relation string `json:"relation,omitempty" jsonschema:"How they are related"`
-	URL      string `json:"url,omitempty" jsonschema:"Supporting URL"`
+type findingScopesInput struct {
+	Key    string              `json:"key" jsonschema:"Finding key"`
+	Scopes []store.MemoryScope `json:"scopes" jsonschema:"Where it applies: one org scope, or groups and repositories"`
 }
 
 type retireInput struct {
@@ -186,9 +185,9 @@ func memoryTools(s *mcp.Server, a *agentapi.API) {
 		return jsonResult(in.Page)(a.Repository(ctx, in.Repo))
 	})
 	add(s, "list_findings", "List findings, newest first.", func(ctx context.Context, in findingFilter) (string, error) {
-		return jsonResult(in.Page)(a.FindingsWithLinks(ctx, in.Repo, in.Status))
+		return jsonResult(in.Page)(a.Findings(ctx, in.Repo, in.Status))
 	})
-	add(s, "list_plans", "List initiatives with milestones and linked work.", func(ctx context.Context, in planFilter) (string, error) {
+	add(s, "list_plans", "List initiatives with their scopes and blocking findings, and their milestones with prerequisites.", func(ctx context.Context, in planFilter) (string, error) {
 		return jsonResult(in.Page)(a.Plans(ctx, in.Status))
 	})
 	add(s, "list_watches", "Show watches, collection errors and attention.", func(ctx context.Context, in paging) (string, error) { return jsonResult(in.Page)(a.Watches(ctx)) })
@@ -215,18 +214,18 @@ func memoryTools(s *mcp.Server, a *agentapi.API) {
 		}
 		return text, err
 	})
-	save(s, "save_finding", "Create or update a finding. Use defer_finding to defer.", a.SaveFinding)
+	save(s, "save_finding", "Create or update a finding, scoped like a memory; repo is shorthand for one repository scope. Use defer_finding to defer.", a.SaveFinding)
 	add(s, "defer_finding", "Defer a finding with a reason and revisit condition.", func(ctx context.Context, in deferInput) (string, error) {
 		return "Deferred.", a.DeferFinding(ctx, in.Key, in.Reason, in.RevisitWhen)
 	})
-	add(s, "resolve_finding", "Resolve or dismiss a finding.", func(ctx context.Context, in resolveInput) (string, error) {
-		return "Recorded.", a.ResolveFinding(ctx, in.Key, in.Status, in.Resolution)
+	add(s, "resolve_finding", "Resolve or dismiss a finding, with the PRs that fixed it.", func(ctx context.Context, in resolveInput) (string, error) {
+		return "Recorded.", a.ResolveFinding(ctx, in.Key, in.Status, in.Resolution, in.FixedBy)
 	})
-	save(s, "save_initiative", "Record an outcome with a summary and done-when condition.", a.SaveInitiative)
-	save(s, "save_milestone", "Record an initiative milestone and its acceptance criteria.", a.SaveMilestone)
-	add(s, "link", "Link two references. Kinds: finding:<key>, initiative:<key>, milestone:<key>, memory:<id>, url:<url>, pr:owner/repo#n, issue:owner/repo#n, task:<id>, batch:<id> (task and batch must exist) and watch:owner/repo (must be watched).", func(ctx context.Context, in linkInput) (string, error) {
-		return "Linked.", a.Link(ctx, store.Link{From: in.From, To: in.To, Relation: in.Relation, URL: in.URL})
+	save(s, "set_finding_scopes", "Correct where a finding applies.", func(ctx context.Context, in findingScopesInput) (store.Finding, error) {
+		return a.SetFindingScopes(ctx, in.Key, in.Scopes)
 	})
+	save(s, "save_initiative", "Record an outcome with a summary and done-when condition, optionally scoped, with the findings that block it.", a.SaveInitiative)
+	save(s, "save_milestone", "Record an initiative milestone, its acceptance criteria and the milestones it needs first.", a.SaveMilestone)
 	add(s, "save_memory", "Record a memory. Decisions, principles and goals come only from Brian's explicit words, and source says when and where he said them; anyone may record questions, aspirations and facts. Scope it to the org, or to groups and repositories.", func(ctx context.Context, in store.MemoryInput) (string, error) {
 		return memoryResult(a.SaveMemory(ctx, in))
 	})
