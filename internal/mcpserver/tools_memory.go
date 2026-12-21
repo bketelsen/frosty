@@ -115,14 +115,15 @@ func memoryTools(s *mcp.Server, a *agentapi.API) {
 		if err != nil {
 			return "", err
 		}
-		data, err := json.Marshal(repo)
-		if err != nil {
-			return "", err
+		// Scrub each value and then marshal. A pass over the serialized text
+		// can cut a line short or eat the backslash of an escaped quote.
+		repo.FullName, repo.Purpose = redact.Scrub(repo.FullName), redact.Scrub(repo.Purpose)
+		repo.Criticality, repo.Lifecycle, repo.Priority = redact.Scrub(repo.Criticality), redact.Scrub(repo.Lifecycle), redact.Scrub(repo.Priority)
+		for i, g := range repo.Groups {
+			repo.Groups[i] = redact.Scrub(g)
 		}
-		// Scrub each value, not the serialized line: some patterns run to the
-		// end of a line and would cut the JSON short.
-		clean, _, err := redact.ScrubJSON(data)
-		return clean, err
+		data, err := json.Marshal(repo)
+		return string(data), err
 	})
 	add(s, "list_findings", "List findings, newest first.", func(ctx context.Context, in findingFilter) (string, error) {
 		return jsonResult(in.Page)(a.FindingsWithLinks(ctx, in.Repo, in.Status))

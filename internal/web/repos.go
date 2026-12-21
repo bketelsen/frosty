@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/bketelsen/frosty/internal/redact"
 	"github.com/bketelsen/frosty/internal/store"
 	"github.com/bketelsen/frosty/internal/tsauth"
 )
@@ -123,6 +124,11 @@ func (s *Server) repos(w http.ResponseWriter, r *http.Request) {
 	seen := map[string]bool{}
 	for _, in := range p.installed {
 		key := strings.ToLower(in.FullName)
+		// A name from GitHub that the redactor would change is not offered:
+		// showing it could expose a credential-shaped value.
+		if redact.Scrub(key) != key {
+			continue
+		}
 		if !registered[key] && !seen[key] {
 			seen[key] = true
 			page.Suggestions = append(page.Suggestions, key)

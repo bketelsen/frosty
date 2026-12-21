@@ -322,7 +322,7 @@ func TestPortfolioAppWatchAndSuggestions(t *testing.T) {
 	g := githubWebServerAt(t, time.Now)
 	saveRepoFixtures(t, g.st)
 	ctx := t.Context()
-	if err := g.st.ReplaceInstallationRepos(ctx, "personal", 73, "acme", []store.InstallationRepo{{FullName: "acme/first"}, {FullName: "acme/third"}}); err != nil {
+	if err := g.st.ReplaceInstallationRepos(ctx, "personal", 73, "acme", []store.InstallationRepo{{FullName: "acme/first"}, {FullName: "acme/third"}, {FullName: "acme/ghp_" + strings.Repeat("a", 30)}}); err != nil {
 		t.Fatal(err)
 	}
 	on, off := true, false

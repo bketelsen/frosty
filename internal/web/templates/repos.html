@@ -46,8 +46,8 @@
   {{else}}<p class="empty">No groups yet. A repository can be in several groups, such as GUI apps and Go apps.</p>{{end}}
   <form class="panel decision" data-action="/groups/save" aria-label="Add or edit a group">
     <label>Key <input name="key" required pattern="[a-z0-9][a-z0-9\-]*" maxlength="40" placeholder="gui-apps"></label>
-    <label>Title <input name="title" required maxlength="100" placeholder="GUI apps"></label>
-    <label>Purpose <input name="purpose" maxlength="1000"></label>
+    <label>Title <input name="title" required placeholder="GUI apps"></label>
+    <label>Purpose <input name="purpose"></label>
     <button class="btn" type="submit">Save group</button>
   </form>
   <p class="hint">Saving an existing key changes its title and purpose.</p>

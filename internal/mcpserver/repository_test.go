@@ -52,6 +52,18 @@ func TestGetRepositoryReadsAttributesAndGroups(t *testing.T) {
 	if strings.Contains(got.Purpose, "headers") || got.Priority != "invest" || !slices.Equal(got.Groups, []string{"gui-apps"}) {
 		t.Fatalf("scrubbed get_repository = %+v", got)
 	}
+	// Nor may a pass over the serialized text eat the backslash of an
+	// escaped quote.
+	if err := st.SetRepositoryAttributes(ctx, "frostyard/chairlift", store.RepositoryAttributes{Purpose: `Handle password=""`, Criticality: "high", Lifecycle: "growing", Priority: "invest"}); err != nil {
+		t.Fatal(err)
+	}
+	got = store.Repository{}
+	if err := json.Unmarshal([]byte(call(t, cs, "get_repository", map[string]any{"repo": "frostyard/chairlift"}, false)), &got); err != nil {
+		t.Fatalf("get_repository returned invalid JSON for an escaped quote: %v", err)
+	}
+	if got.Priority != "invest" || !slices.Equal(got.Groups, []string{"gui-apps"}) {
+		t.Fatalf("get_repository with an escaped quote = %+v", got)
+	}
 	if !strings.Contains(call(t, cs, "get_repository", map[string]any{"repo": "frostyard/missing"}, true), "not found") {
 		t.Error("unregistered repository is not reported as not found")
 	}

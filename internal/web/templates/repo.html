@@ -5,7 +5,7 @@
 
   <h2>Attributes</h2>
   <form class="panel repo-form" data-action="/repos/{{.Repo.FullName}}/attributes" aria-label="Attributes">
-    <label>Purpose <textarea name="purpose" rows="2" maxlength="1000">{{.Repo.Purpose}}</textarea></label>
+    <label>Purpose <textarea name="purpose" rows="2">{{.Repo.Purpose}}</textarea></label>
     {{$repo := .Repo}}
     <label>Criticality <select name="criticality">{{range .Choices.Criticalities}}<option value="{{.}}"{{if eq . $repo.Criticality}} selected{{end}}>{{.}}</option>{{end}}</select></label>
     <label>Lifecycle <select name="lifecycle">{{range .Choices.Lifecycles}}<option value="{{.}}"{{if eq . $repo.Lifecycle}} selected{{end}}>{{.}}</option>{{end}}</select></label>
