@@ -293,7 +293,7 @@ Marking ready only after Brian approves means workflows gated on `ready_for_revi
 
 Mockup: `docs/mockups/dashboard-v2.html`. Server-rendered HTML with Go `html/template` **(my call; templ is fine if the builder prefers)**, Datastar for live updates: each page opens one SSE stream (`datastar.NewSSE`) and the server patches elements as the worker's event feed reports changes. No other front-end framework.
 
-Navigation: **Work**, **Pull requests**, **Memory**, **Settings** (`/settings`). Header shows the live indicator and who is connected (login and Tailscale device).
+Navigation: **Work**, **Pull requests**, **Memory**, **Repositories**, **Settings** (`/settings`). Header shows the live indicator and who is connected (login and Tailscale device).
 
 Every page ends with a footer reading "Frosty <version>", the value `frosty version` prints. A version of 7 to 40 lowercase hex digits (a commit prefix from the release build) links to that commit on GitHub; any other value, such as `dev`, is plain text.
 
@@ -332,6 +332,10 @@ Every task's spec (expandable), repo and base SHA, check command, coder and revi
 Lowering a limit, or clearing an override that lowers it, applies at once without a passkey. Raising a limit, or clearing an override that raises it, goes through the passkey flow of §10 as the kind `change_limits`, bound to the exact new values the owner saw. Every change, with or without a passkey, writes an `approvals` row. Overrides are stored in the settings table; the scheduler reads the limits before each pick, so a change to the task limits applies to the next task picked and never stops a running one. The default budget is different: it is resolved when a draft plan is saved, so it applies to plans drafted after the change, and an already approved plan keeps the budget it was approved with. A change writes all its settings in one transaction and the scheduler reads them in one query, so a pick never sees a half-applied set.
 
 The page links to `/settings/passkeys` and, when a GitHub App is configured, `/settings/github`. The Settings navigation item is current on all three pages.
+
+### 11.6 Repositories
+
+`/repos` is a read-only list of every configured repository (every saved target), one row per repository in repository order. Each row shows the repository (linked to GitHub), base branch, acceptance check, coder and reviewer models, budget, merge method and when the settings were last saved. An empty merge method shows "Repository default": Frosty uses the first of squash, merge and rebase that the repository allows. Two cross-references come from data Frosty already stores, with no GitHub calls: when GitHub is configured, the App whose installation covers the repository (or a "No App installed" warning, since Frosty cannot publish there), and the repository's watch (every N hours, paused or none). The page has no forms or buttons; targets are edited through the MCP `save_target` tool, and with no targets the page says so.
 
 ## 12. MCP surface
 

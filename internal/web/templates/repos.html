@@ -1,0 +1,28 @@
+{{define "repos"}}
+<main class="body" aria-label="Repositories">
+  <h1>Repositories</h1>
+  {{if .Rows}}
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Repository</th><th>Base branch</th><th>Check</th><th>Coder</th><th>Reviewer</th><th>Budget</th><th>Merge method</th>{{if .GitHubConfigured}}<th>GitHub App</th>{{end}}<th>Watch</th><th>Saved</th></tr></thead>
+      <tbody>
+        {{range .Rows}}
+        <tr>
+          <td class="repo"><a href="https://github.com/{{.Repo}}">{{.Repo}}</a></td>
+          <td>{{with .BaseBranch}}{{scrub .}}{{else}}—{{end}}</td>
+          <td>{{with .Check}}<code>{{scrub .}}</code>{{else}}—{{end}}</td>
+          <td>{{with .Coder}}{{scrub .}}{{else}}—{{end}}</td>
+          <td>{{with .Reviewer}}{{scrub .}}{{else}}—{{end}}</td>
+          <td>{{.Budget}}</td>
+          <td>{{with .MergeMethod}}{{scrub .}}{{else}}<span title="Frosty uses the first of squash, merge and rebase that the repository allows.">Repository default</span>{{end}}</td>
+          {{if $.GitHubConfigured}}<td>{{if .App}}{{.App}}{{else}}<span class="badge b-warn">No App installed</span>{{end}}</td>{{end}}
+          <td>{{.Watch}}</td>
+          <td><time datetime="{{.UpdatedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.UpdatedAt.Format "2006-01-02 15:04 MST"}}</time></td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{else}}<div class="empty">No repositories configured. Agents add repositories through the MCP save_target tool.</div>{{end}}
+</main>
+{{end}}
