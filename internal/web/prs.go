@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/starfederation/datastar-go/datastar"
@@ -19,6 +20,9 @@ import (
 	"github.com/bketelsen/frosty/internal/store"
 	"github.com/bketelsen/frosty/internal/tsauth"
 )
+
+// prListFetches bounds how many open PR rows the list reads from GitHub at once.
+const prListFetches = 4
 
 type prRow struct {
 	store.PR
@@ -74,15 +78,31 @@ func (s *Server) prs(w http.ResponseWriter, r *http.Request) {
 		}
 		return b.UpdatedAt.Compare(a.UpdatedAt)
 	})
-	for _, pr := range prs {
+	rows := make([]prRow, len(prs))
+	errs := make([]error, len(prs))
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, prListFetches)
+	for i, pr := range prs {
 		// The stored state decides, before any GitHub call: merged and closed
 		// rows are built from the store.
 		if pr.State == "merged" || pr.State == "closed" {
-			page.Settled = append(page.Settled, s.storedRow(ctx, pr.PR))
+			rows[i] = s.storedRow(ctx, pr.PR)
 			continue
 		}
-		row, _, err := s.prRow(ctx, pr.PR)
-		if err != nil {
+		wg.Go(func() {
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			rows[i], _, errs[i] = s.prRow(ctx, pr.PR)
+		})
+	}
+	wg.Wait()
+	for i, pr := range prs {
+		row := rows[i]
+		if pr.State == "merged" || pr.State == "closed" {
+			page.Settled = append(page.Settled, row)
+			continue
+		}
+		if errs[i] != nil {
 			row.BaseStatus = "Unavailable"
 		}
 		if row.State == "open" {
