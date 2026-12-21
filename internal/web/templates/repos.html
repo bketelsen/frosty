@@ -25,7 +25,7 @@
   </div>
   {{else}}<div class="empty">No repositories yet. Add one below, or agents register one when they save a target, watch, finding or draft for it.</div>{{end}}
 
-  <form class="panel decision" data-action="/repos/add" aria-label="Add a repository">
+  <form method="post" action="/repos/add" class="panel decision" data-action="/repos/add" aria-label="Add a repository">
     <label>Add a repository <input name="repo" required placeholder="owner/name" list="app-repos" autocomplete="off"></label>
     <datalist id="app-repos">{{range .Suggestions}}<option value="{{.}}">{{end}}</datalist>
     <button class="btn" type="submit">Add</button>
@@ -44,7 +44,7 @@
     </table>
   </div>
   {{else}}<p class="empty">No groups yet. A repository can be in several groups, such as GUI apps and Go apps.</p>{{end}}
-  <form class="panel decision" data-action="/groups/save" aria-label="Add or edit a group">
+  <form method="post" action="/groups/save" class="panel decision" data-action="/groups/save" aria-label="Add or edit a group">
     <label>Key <input name="key" required pattern="[a-z0-9][a-z0-9\-]*" maxlength="40" placeholder="gui-apps"></label>
     <label>Title <input name="title" required placeholder="GUI apps"></label>
     <label>Purpose <input name="purpose"></label>

@@ -4,7 +4,7 @@
   <p><a href="https://github.com/{{.Repo.FullName}}">Open on GitHub</a> · <a href="/repos">All repositories</a></p>
 
   <h2>Attributes</h2>
-  <form class="panel repo-form" data-action="/repos/{{.Repo.FullName}}/attributes" aria-label="Attributes">
+  <form method="post" action="/repos/{{.Repo.FullName}}/attributes" class="panel repo-form" data-action="/repos/{{.Repo.FullName}}/attributes" aria-label="Attributes">
     <label>Purpose <textarea name="purpose" rows="2">{{.Repo.Purpose}}</textarea></label>
     {{$repo := .Repo}}
     <label>Criticality <select name="criticality">{{range .Choices.Criticalities}}<option value="{{.}}"{{if eq . $repo.Criticality}} selected{{end}}>{{.}}</option>{{end}}</select></label>
@@ -15,7 +15,7 @@
 
   <h2>Groups</h2>
   {{if .Groups}}
-  <form class="panel repo-form" data-action="/repos/{{.Repo.FullName}}/groups" data-arrays="groups" aria-label="Groups">
+  <form method="post" action="/repos/{{.Repo.FullName}}/groups" class="panel repo-form" data-action="/repos/{{.Repo.FullName}}/groups" data-arrays="groups" aria-label="Groups">
     <fieldset><legend>Member of</legend>
       {{range .Groups}}<label class="check"><input type="checkbox" name="groups" value="{{.Key}}"{{if index $.Member .Key}} checked{{end}}> {{scrub .Title}} <code>{{.Key}}</code></label>{{end}}
     </fieldset>

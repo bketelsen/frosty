@@ -118,6 +118,13 @@ func TestPortfolioListsEveryRepository(t *testing.T) {
 	if len(find(doc, func(n *html.Node) bool { return n.Data == "form" && attr(n, "data-action") == "/repos/add" })) != 1 {
 		t.Error("no add form")
 	}
+	// Without the script, a form must not fall back to a GET that puts its
+	// values in the URL.
+	for _, f := range find(doc, func(n *html.Node) bool { return n.Data == "form" }) {
+		if attr(f, "method") != "post" || attr(f, "action") != attr(f, "data-action") {
+			t.Errorf("form %q has method %q action %q", attr(f, "data-action"), attr(f, "method"), attr(f, "action"))
+		}
+	}
 	groups := tableRows(t, doc, "groups")
 	if len(groups) != 1 || groups[0][0] != "go-apps" || groups[0][1] != "Go apps" || groups[0][3] != "1" {
 		t.Errorf("groups %v", groups)
