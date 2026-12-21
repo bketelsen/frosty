@@ -122,7 +122,7 @@ func (a *API) Link(ctx context.Context, l store.Link) error {
 			return &store.ValidationError{Field: "ref", Message: "expected kind:value"}
 		}
 		switch kind {
-		case "finding", "initiative", "milestone", "note", "url":
+		case "finding", "initiative", "milestone", "url":
 		case "pr", "issue":
 			repo, n, _ := strings.Cut(key, "#")
 			if _, err := ghread.ValidRepo(repo); err != nil {
@@ -148,6 +148,18 @@ func (a *API) Link(ctx context.Context, l store.Link) error {
 				return err
 			}
 			*ref = kind + ":" + strconv.FormatInt(id, 10)
+		case "note":
+			id, err := strconv.ParseInt(key, 10, 64)
+			if err != nil || id < 1 || strings.Trim(key, "0123456789") != "" {
+				return &store.ValidationError{Field: "ref", Message: "expected note:positive number"}
+			}
+			canonical := "note:" + strconv.FormatInt(id, 10)
+			if _, err = a.st.GetMemory(ctx, canonical); errors.Is(err, store.ErrNotFound) {
+				return &store.ValidationError{Field: "ref", Message: "note not found"}
+			} else if err != nil {
+				return err
+			}
+			*ref = canonical
 		case "watch":
 			repo, err := ghread.ValidRepo(key)
 			if err != nil {
@@ -232,5 +244,9 @@ func (a *API) SearchMemory(ctx context.Context, query string, limit int) ([]stor
 }
 
 func (a *API) GetMemory(ctx context.Context, ref string) (any, error) {
-	return a.st.GetMemory(ctx, ref)
+	rec, err := a.st.GetMemory(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	return a.withLinks(ctx, rec)
 }
