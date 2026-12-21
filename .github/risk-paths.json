@@ -128,6 +128,11 @@
       "why": "secrets and credentials: the scrubbing of credentials from drafts, logs and pages"
     },
     {
+      "glob": "internal/store/scrubfunc.go",
+      "level": "L1",
+      "why": "secrets and credentials: the SQL function migrations use to scrub credentials from stored text"
+    },
+    {
       "glob": "deploy/systemd/**",
       "level": "L1",
       "why": "secrets and credentials: how systemd hands the App keys and tokens to each service"

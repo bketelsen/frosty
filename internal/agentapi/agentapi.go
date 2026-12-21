@@ -207,6 +207,11 @@ func (a *API) SupersedeMemory(ctx context.Context, id int64, in store.MemoryInpu
 }
 
 func (a *API) PromoteMemory(ctx context.Context, id int64, initiative, reason string) (store.Memory, error) {
+	// The key is a foreign key, so it can't be scrubbed: one that looks like
+	// a credential is refused instead of stored.
+	if redact.Scrub(initiative) != initiative {
+		return store.Memory{}, &store.ValidationError{Field: "initiative", Message: "the key looks like a credential; rename the initiative first"}
+	}
 	return a.st.PromoteMemory(ctx, id, initiative, redact.Scrub(reason))
 }
 

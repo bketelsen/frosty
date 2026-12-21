@@ -59,6 +59,8 @@ func TestNotesBecomeMemories(t *testing.T) {
 		{7, "\t\n", "\x00", "frosty", "2026-12-20T17:00:00.000000000Z"},
 		{8, "Dashboard: Brian's decisions", "Brian's answers", "o/app", "2026-12-20T18:00:00.000000000Z"},
 		{9, "Decision: from an agent", "agent summary of Brian", "o/app", "2026-12-20T19:00:00.000000000Z"},
+		{11, "Waiting for Brian's decision", "Brian, in chat", "o/app", "2026-12-20T20:00:00.000000000Z"},
+		{12, "Decision: someone else's", "Brianna, in chat", "o/app", "2026-12-20T21:00:00.000000000Z"},
 	} {
 		mustExec(t, db, "INSERT INTO notes(id,title,body,source,scope,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
 			n.id, n.title, "body "+n.title, n.source, n.scope, n.when, n.when)
@@ -72,6 +74,11 @@ func TestNotesBecomeMemories(t *testing.T) {
 	mustExec(t, db, "INSERT INTO links(from_ref,to_ref,relation,url,created_at) VALUES('finding:x','note:01','about','',?)", at)
 	mustExec(t, db, "INSERT INTO links(from_ref,to_ref,relation,url,created_at) VALUES('note:004','finding:y','about','',?)", at)
 	mustExec(t, db, "INSERT INTO links(from_ref,to_ref,relation,url,created_at) VALUES('finding:x','note:99','about','',?)", at)
+	// Spellings the old lookup (id = text) also resolved.
+	mustExec(t, db, "INSERT INTO links(from_ref,to_ref,relation,url,created_at) VALUES('note: 2','finding:z','about','',?)", at)
+	mustExec(t, db, "INSERT INTO links(from_ref,to_ref,relation,url,created_at) VALUES('finding:z','note:3 ','about','',?)", at)
+	mustExec(t, db, "INSERT INTO links(from_ref,to_ref,relation,url,created_at) VALUES('note:+4','finding:w','about','',?)", at)
+	mustExec(t, db, "INSERT INTO links(from_ref,to_ref,relation,url,created_at) VALUES('note:abc','finding:w','about','',?)", at)
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -95,6 +102,10 @@ func TestNotesBecomeMemories(t *testing.T) {
 		9: {"decision", "Dashboard: Brian's decisions", "Brian's answers", []MemoryScope{repoScope("o/app")}, "2026-12-20T18:00:00Z", ""},
 		// Marked as a decision, but the source doesn't start with Brian.
 		10: {"fact", "Decision: from an agent", "agent summary of Brian", []MemoryScope{repoScope("o/app")}, "2026-12-20T19:00:00Z", ""},
+		// Mentions Brian's decision without being one, and a source that only
+		// starts with the letters of his name.
+		12: {"fact", "Waiting for Brian's decision", "Brian, in chat", []MemoryScope{repoScope("o/app")}, "2026-12-20T20:00:00Z", ""},
+		13: {"fact", "Decision: someone else's", "Brianna, in chat", []MemoryScope{repoScope("o/app")}, "2026-12-20T21:00:00Z", ""},
 	}
 	for id, w := range want {
 		m, err := s.Memory(ctx, id)
@@ -126,8 +137,8 @@ func TestNotesBecomeMemories(t *testing.T) {
 	if hits, err := s.SearchMemory(ctx, "password=example", 10); err != nil || len(hits) != 0 {
 		t.Fatalf("search still finds the credential: %+v, %v", hits, err)
 	}
-	if got := countRows(t, s, "memories"); got != 11 {
-		t.Fatalf("memories = %d, want 11", got)
+	if got := countRows(t, s, "memories"); got != 13 {
+		t.Fatalf("memories = %d, want 13", got)
 	}
 	var notes int
 	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE name='notes'").Scan(&notes); err != nil {
@@ -149,7 +160,7 @@ func TestNotesBecomeMemories(t *testing.T) {
 		links = append(links, l)
 	}
 	rows.Close()
-	if !slices.Equal(links, []string{"finding:x>memory:2", "memory:3>finding:x", "memory:5>finding:y"}) {
+	if !slices.Equal(links, []string{"finding:x>memory:2", "finding:z>memory:4", "memory:3>finding:x", "memory:3>finding:z", "memory:5>finding:w", "memory:5>finding:y"}) {
 		t.Fatalf("links = %v", links)
 	}
 	var problems int

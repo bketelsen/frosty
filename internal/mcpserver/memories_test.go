@@ -258,3 +258,16 @@ func TestListGroupsAndLargeGroupAck(t *testing.T) {
 		t.Fatalf("groupResult(large) = %.120q, %v", got, err)
 	}
 }
+
+func TestPromoteRefusesACredentialShapedInitiativeKey(t *testing.T) {
+	st, cs := memoryServer(t)
+	ctx := t.Context()
+	if _, err := st.SaveInitiative(ctx, store.InitiativeInput{Key: "password=example", Title: "T", Summary: "S.", DoneWhen: "D."}); err != nil {
+		t.Fatal(err)
+	}
+	call(t, cs, "save_memory", map[string]any{"type": "question", "title": "Q", "source": "s", "scopes": orgOnly}, false)
+	call(t, cs, "promote_memory", map[string]any{"id": 1, "initiative": "password=example"}, true)
+	if m, err := st.Memory(ctx, 1); err != nil || m.Status != "active" {
+		t.Fatalf("memory after a refused promotion = %+v, %v", m, err)
+	}
+}
