@@ -149,7 +149,11 @@ func (w *Watcher) Check(ctx context.Context, taskID int64) (bool, error) {
 		return true, nil
 	}
 	if pr.Repo != task.Repo || pr.HeadSHA == "" || task.Candidate != "" && pr.HeadSHA != task.Candidate {
-		return false, errors.New("ci: PR does not match the published candidate")
+		err := errors.New("ci: PR does not match the published candidate")
+		if w.recordRetry(ctx, pr, err) {
+			return true, nil
+		}
+		return false, err
 	}
 
 	now := w.now
@@ -185,6 +189,9 @@ func (w *Watcher) Check(ctx context.Context, taskID int64) (bool, error) {
 		}
 		d = decision{status: "ci", state: "pending", summary: fmt.Sprintf("GitHub API error (%d) polling CI for at least 10 minutes. Retrying.", api.Status)}
 	case err != nil:
+		if w.recordRetry(ctx, pr, err) {
+			return true, nil
+		}
 		return false, err
 	case d.status == "stopped":
 		return true, nil
@@ -206,6 +213,16 @@ func (w *Watcher) Check(ctx context.Context, taskID int64) (bool, error) {
 		}
 	}
 	return err == nil && d.status != "ci", err
+}
+
+// recordRetry shows a poll error on the PR at once. redact.Scrub replaces
+// GitHub token formats. Any other write failure is left to the next poll.
+// It reports whether a concurrent close, merge or head change won, so the
+// caller stops polling as it does for any other guarded write.
+func (w *Watcher) recordRetry(ctx context.Context, pr store.PR, cause error) bool {
+	pr.CIState = "pending"
+	err := w.Store.RecordCI(ctx, pr, "ci", "Retrying CI poll: "+redact.Scrub(cause.Error()), nil)
+	return errors.Is(err, store.ErrNotFound)
 }
 
 type decision struct {

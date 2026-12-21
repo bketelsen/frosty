@@ -24,6 +24,9 @@ type taskPage struct {
 	Plan  delivery.Plan
 	Steps []store.Step
 	PR    *store.PRDetails
+	// RefreshNote is the last PR refresh failure, empty once the task is
+	// finished.
+	RefreshNote string
 	// ActiveRun reports a running Stageflow run that Stop can cancel.
 	ActiveRun bool
 }
@@ -44,6 +47,11 @@ func (s *Server) readTask(ctx context.Context, id int64) (taskPage, error) {
 	}
 	if p.Steps, err = s.st.Steps(ctx, id); err != nil {
 		return p, fmt.Errorf("load steps: %w", err)
+	}
+	switch task.Status {
+	case "merged", "closed", "withdrawn", "denied":
+	default:
+		p.RefreshNote = task.RefreshError
 	}
 	for _, step := range p.Steps {
 		if step.FinishedAt == nil {

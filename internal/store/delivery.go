@@ -70,17 +70,20 @@ type Task struct {
 	// task stopped (ADR-0020). Budget stays the approved plan's budget.
 	Granted int `json:"granted,omitempty"`
 	// Priority 1 puts a queued task ahead of the others (ADR-0023).
-	Priority   int        `json:"priority,omitempty"`
-	Candidate  string     `json:"candidate"`
-	Verdict    string     `json:"verdict"`
-	Feedback   string     `json:"feedback"`
-	Summary    string     `json:"summary"`
-	PRSummary  string     `json:"pr_summary"`
-	Error      string     `json:"error"`
-	CreatedAt  time.Time  `json:"created_at"`
-	UpdatedAt  time.Time  `json:"updated_at"`
-	StartedAt  *time.Time `json:"started_at"`
-	FinishedAt *time.Time `json:"finished_at"`
+	Priority  int    `json:"priority,omitempty"`
+	Candidate string `json:"candidate"`
+	Verdict   string `json:"verdict"`
+	Feedback  string `json:"feedback"`
+	Summary   string `json:"summary"`
+	PRSummary string `json:"pr_summary"`
+	Error     string `json:"error"`
+	// RefreshError is the last finished PR refresh's failure note. It is not
+	// serialized, so MCP get_work never shows it.
+	RefreshError string     `json:"-"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
+	StartedAt    *time.Time `json:"started_at"`
+	FinishedAt   *time.Time `json:"finished_at"`
 }
 
 type Step struct {
@@ -299,13 +302,13 @@ func (s *Store) BatchesAwaiting(ctx context.Context) ([]Batch, error) {
 }
 
 const taskCols = `id,batch_id,position,name,title,repo,plan_json,plan_digest,status,step,attempts_used,round,budget,
- candidate,verdict,feedback,summary,pr_summary,error,created_at,updated_at,started_at,finished_at,update_base,external,granted,priority`
+ candidate,verdict,feedback,summary,pr_summary,error,created_at,updated_at,started_at,finished_at,update_base,external,granted,priority,refresh_error`
 
 func scanTask(row scanner) (Task, error) {
 	var t Task
 	var start, end timestamp
 	err := row.Scan(&t.ID, &t.BatchID, &t.Position, &t.Name, &t.Title, &t.Repo, &t.PlanJSON, &t.PlanDigest, &t.Status, &t.Step, &t.AttemptsUsed, &t.Round, &t.Budget,
-		&t.Candidate, &t.Verdict, &t.Feedback, &t.Summary, &t.PRSummary, &t.Error, (*timestamp)(&t.CreatedAt), (*timestamp)(&t.UpdatedAt), &start, &end, &t.UpdateBase, &t.External, &t.Granted, &t.Priority)
+		&t.Candidate, &t.Verdict, &t.Feedback, &t.Summary, &t.PRSummary, &t.Error, (*timestamp)(&t.CreatedAt), (*timestamp)(&t.UpdatedAt), &start, &end, &t.UpdateBase, &t.External, &t.Granted, &t.Priority, &t.RefreshError)
 	t.StartedAt, t.FinishedAt = optionalTime(start), optionalTime(end)
 	return t, err
 }
@@ -509,4 +512,15 @@ func (s *Store) RetryTask(ctx context.Context, id int64) error {
 func (s *Store) MarkRunCancelled(ctx context.Context, step Step) error {
 	return s.change(ctx, `UPDATE steps SET status='cancelled',run_id=?
  WHERE id=? AND finished_at='' AND EXISTS (SELECT 1 FROM tasks WHERE id=steps.task_id AND status='error')`, step.RunID, step.ID)
+}
+
+// SetRefreshOutcome stores the note about the last finished PR refresh. An
+// empty msg clears it. It changes nothing else and has no guard: whichever
+// refresh finishes last wins.
+func (s *Store) SetRefreshOutcome(ctx context.Context, taskID int64, msg string) error {
+	if _, err := s.db.ExecContext(ctx, `UPDATE tasks SET refresh_error=? WHERE id=?`, msg, taskID); err != nil {
+		return err
+	}
+	s.notify()
+	return nil
 }

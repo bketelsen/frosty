@@ -15,6 +15,7 @@
   <a href="/">← Work</a> · <a href="/batches/{{.Task.BatchID}}">Batch #{{.Task.BatchID}}</a>
   <h1>{{if .Task.Title}}{{scrub .Task.Title}}{{else}}{{.Task.Name}}{{end}} <span class="task-id">#{{.Task.ID}}</span> <span class="badge b-ice">{{.Task.Status}}</span></h1>
   {{with .Task.Error}}<p class="row b-warn">{{scrub .}}</p>{{end}}
+  {{if .RefreshNote}}<p class="row b-warn" id="refresh-note">Last PR refresh failed: {{scrub .RefreshNote}}</p>{{end}}
   <div id="task-actions" class="row">{{template "task-actions" (taskActions .Task .PR .ActiveRun)}}</div>
   {{/* Sections carry ids so Datastar's morph pairs them by identity: without
   them a new PR section is matched to the old Plan section and the readers'

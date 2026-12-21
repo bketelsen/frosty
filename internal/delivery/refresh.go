@@ -2,6 +2,8 @@ package delivery
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -9,6 +11,8 @@ import (
 	"time"
 
 	"github.com/bketelsen/frosty/internal/config"
+	"github.com/bketelsen/frosty/internal/github"
+	"github.com/bketelsen/frosty/internal/redact"
 )
 
 // Coalesce base pushes per tracked PR. The scheduler owns the timer and
@@ -198,7 +202,9 @@ func (s *Scheduler) watchUpdates(ctx context.Context) {
 				busy++
 				byRepo[t.Repo]++
 				workers.Go(func() {
-					if err := s.Updater.Refresh(ctx, id); err != nil && s.Log != nil && ctx.Err() == nil {
+					err := s.Updater.Refresh(ctx, id)
+					s.recordRefreshOutcome(ctx, id, err)
+					if err != nil && s.Log != nil && ctx.Err() == nil {
 						s.Log.Warn("could not refresh PR", "task", id)
 					}
 					select {
@@ -280,4 +286,26 @@ func holdSlot(held map[int64]string, id int64, repo string) {
 		}
 	}
 	held[id] = repo
+}
+
+// recordRefreshOutcome saves the result of a finished refresh for the task
+// page. The last refresh to finish wins. Only a status code is kept for a
+// GitHub API error, because its text carries the response body.
+func (s *Scheduler) recordRefreshOutcome(ctx context.Context, id int64, err error) {
+	if ctx.Err() != nil {
+		return
+	}
+	msg := ""
+	var api *github.APIError
+	switch {
+	case errors.As(err, &api):
+		msg = fmt.Sprintf("GitHub API error (%d)", api.Status)
+	case err != nil:
+		msg = redact.Scrub(err.Error())
+	}
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if serr := s.Store.SetRefreshOutcome(saveCtx, id, msg); serr != nil && s.Log != nil {
+		s.Log.Warn("could not save PR refresh outcome", "task", id)
+	}
 }
