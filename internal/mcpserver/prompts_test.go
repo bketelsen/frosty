@@ -45,6 +45,7 @@ func TestPromptsListedAndServed(t *testing.T) {
 		"Name the mechanism", "Accepted outcomes", "For the reviewer", "highest-ID step", "Give a rule with a fallback", "out of layout tasks",
 		"Check every claim about today's code", "identifiers keep today's handling", "Make the path rules agree with the tests",
 		"Keep the specs in a batch consistent", "Never build an identifier", "starts from the same base",
+		"including mid-flight", "last outcome wins", "Name the encoder", "correct by construction",
 	} {
 		if !strings.Contains(strings.ToLower(draft), strings.ToLower(want)) {
 			t.Errorf("write-draft lacks %q", want)
