@@ -227,6 +227,107 @@ func (w *Watcher) pollMerge(ctx context.Context, p store.PR, m store.MergeWait, 
 	return true, w.Store.EndMergeWait(ctx, p, m.ApprovalID, "")
 }
 
+// CarryWindow is how old the owner's passkey approval may be when it carries
+// to a same-patch replay (ADR-0024).
+const CarryWindow = 24 * time.Hour
+
+// carryApproval turns an approval carried across a base change into a merge
+// wait for the replayed head, after CI passed on it (ADR-0024). It runs right
+// after the task moved to your_review. Every guard failure drops the carry and
+// leaves the task in your_review, as if there had been no carry.
+func (w *Watcher) carryApproval(ctx context.Context, task store.Task, pr store.PR) error {
+	// As in actPR: take the lock before reading the carry and the task, so a
+	// send-back or replay cannot start between these reads, the GitHub
+	// approval and the recorded wait.
+	unlock := w.Store.LockPRDecision()
+	defer unlock()
+	c, ok, err := w.Store.CarriedApproval(ctx, task.ID)
+	if err != nil || !ok {
+		return err
+	}
+	// drop logs only the reason and an API status: an error can hold a
+	// response body or a token.
+	drop := func(reason string, cause error) error {
+		if w.Log != nil {
+			args := []any{"task", task.ID, "reason", reason}
+			var api *github.APIError
+			if errors.As(cause, &api) {
+				args = append(args, "status", api.Status)
+			}
+			w.Log.Warn("merge approval not carried", args...)
+		}
+		return w.Store.DropCarriedApproval(ctx, c)
+	}
+	if c.ReplayCommit == "" || c.ReplayCommit != pr.HeadSHA {
+		return drop("head is not the same-patch replay", nil)
+	}
+	t, err := w.Store.Task(ctx, task.ID)
+	if err != nil {
+		return err
+	}
+	if t.Status != "your_review" || t.Candidate != pr.HeadSHA || t.Verdict != "approve" || t.External {
+		return drop("task is not waiting for review of the replay", nil)
+	}
+	if w.now().Sub(c.ApprovedAt) > CarryWindow {
+		return drop("approval is older than 24 hours", nil)
+	}
+	tok, err := w.GitHub.RepoToken(ctx, pr.Repo, github.ReadPermissions)
+	if err != nil {
+		return drop("could not read the PR", err)
+	}
+	live, err := w.GitHub.GetPull(ctx, tok, pr.Repo, pr.Number)
+	if err != nil {
+		return drop("could not read the PR", err)
+	}
+	if live.State != "open" || live.Merged || live.HeadSHA != pr.HeadSHA || live.BaseRef != pr.BaseBranch || live.HeadRef != pr.Branch || live.NodeID == "" {
+		return drop("PR changed", nil)
+	}
+	current, err := w.GitHub.ContainsBase(ctx, tok, pr.Repo, pr.BaseBranch, pr.HeadSHA)
+	if err != nil {
+		return drop("could not compare the head with the base branch", err)
+	}
+	if !current {
+		return drop("head lacks the base branch tip", nil)
+	}
+	if w.Users == nil {
+		return drop("no user authorization", nil)
+	}
+	app, _, err := w.GitHub.InstallationForRepo(ctx, pr.Repo)
+	if err != nil {
+		return drop("no user token", err)
+	}
+	access, err := w.Users.Access(ctx, app)
+	if err != nil {
+		// Covers github.ErrUserNotLinked. Never log the error itself.
+		return drop("no user token", nil)
+	}
+	user := github.Token{Value: access}
+	if err = w.GitHub.ApprovePull(ctx, user, pr.Repo, pr.Number, pr.HeadSHA); err != nil {
+		return drop("could not approve the replayed head", err)
+	}
+	// As in actPR: count workflows from the second the ready request begins.
+	since := w.now().Truncate(time.Second)
+	if live.Draft {
+		if err = w.GitHub.MarkReady(ctx, user, live.NodeID); err != nil {
+			return drop("could not mark the PR ready", err)
+		}
+		if live, err = w.GitHub.GetPull(ctx, tok, pr.Repo, pr.Number); err != nil {
+			return drop("could not read the PR", err)
+		}
+		if live.Draft {
+			return drop("PR is still a draft", nil)
+		}
+	}
+	wait := store.MergeWait{ApprovalID: c.ApprovalID, Head: pr.HeadSHA, BaseSHA: live.BaseSHA, Method: c.Method, WorkflowSince: since, StartedAt: w.now()}
+	if err = w.Store.CarryToMergeWait(ctx, pr, c, wait); err != nil {
+		if derr := drop("could not record the merge wait", nil); derr != nil || errors.Is(err, store.ErrNotFound) {
+			return derr
+		}
+		return err
+	}
+	return nil
+}
+
 // requiredFailing keeps the failing names that are named required checks.
 func requiredFailing(required, failing []string) []string {
 	var out []string

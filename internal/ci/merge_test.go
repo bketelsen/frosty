@@ -51,7 +51,8 @@ func headComparisons(f *prtest.Fixture) int {
 }
 
 // checkStaleBase asserts the outcome of the existing base-change path: no
-// merge, the task stale_base, the wait gone and the approval refused.
+// merge, the task stale_base, the wait gone and the approval carried to a
+// same-patch replay (ADR-0024).
 func checkStaleBase(t *testing.T, f *prtest.Fixture) {
 	t.Helper()
 	ctx := t.Context()
@@ -59,14 +60,14 @@ func checkStaleBase(t *testing.T, f *prtest.Fixture) {
 		t.Fatal("merged a head that lacks the base tip:", f.Operations())
 	}
 	task, err := f.Task(ctx, f.PR.TaskID)
-	if err != nil || task.Status != "stale_base" || task.Error != "PR base changed before merge" {
+	if err != nil || task.Status != "stale_base" || task.Error != store.BaseChangedCarried {
 		t.Fatalf("task %q %q, err %v", task.Status, task.Error, err)
 	}
 	if _, ok, err := f.MergeWait(ctx, f.PR.TaskID); err != nil || ok {
 		t.Fatal("merge wait remains", ok, err)
 	}
 	rows, err := f.Approvals(ctx)
-	if err != nil || len(rows) != 2 || rows[1].Kind != "approve_merge" || rows[1].Binding != prtest.Head || rows[1].Outcome != "refused: head moved before merge" {
+	if err != nil || len(rows) != 2 || rows[1].Kind != "approve_merge" || rows[1].Binding != prtest.Head || rows[1].Outcome != "carried: base moved before merge; waiting for a same-patch replay" {
 		t.Fatal(rows, err)
 	}
 }

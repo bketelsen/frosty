@@ -51,3 +51,4 @@ and GitHub account linking. Linking uses OAuth without a passkey assertion.
 - Shapes: [design: Frosty](../design/frosty.md), [spec: Stageflow integration](../specs/stageflow-integration.md)
 - Builds on: [ADR-0005](0005-drive-stageflow-as-a-black-box-delivery-engine.md), [ADR-0006](0006-authenticate-with-tailscale-identity-on-tagged-nodes.md)
 - Extended by: [ADR-0019](0019-merge-other-pull-requests-after-an-approving-advisory-review.md)
+- Amended by: [ADR-0024](0024-carry-a-merge-approval-across-a-same-patch-replay.md)

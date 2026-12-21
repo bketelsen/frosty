@@ -353,6 +353,10 @@ func build(t *testing.T, owner string, linked bool, status string, external bool
 			default:
 				fmt.Fprintf(w, `{"status":%q}`, f.HeadComparison)
 			}
+		case root + "/compare/" + f.Base + "...main":
+			// The CI watcher checks that the base branch still contains a
+			// replay's base; the base tip is that base.
+			fmt.Fprint(w, `{"status":"identical"}`)
 		case root + "/compare/" + f.Base + "..." + f.Head:
 			fmt.Fprintf(w, `{"status":"diverged","merge_base_commit":{"sha":%q}}`, MergeBase)
 		case root + "/compare/" + MergeBase + "..." + f.Head:
