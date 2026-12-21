@@ -216,8 +216,11 @@ func TestPushNoticeSchedulesRefresh(t *testing.T) {
 		scheduler := &delivery.Scheduler{Store: st, Updater: calls}
 		h := noticeHandler{st: st, scheduler: scheduler}
 		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		go scheduler.Loop(ctx)
+		done := make(chan struct{})
+		go func() { defer close(done); scheduler.Loop(ctx) }()
+		// Wait for the loop and its refreshes, so none is left blocked in the
+		// bubble (for example in SQLite's busy handler) when the test returns.
+		defer func() { cancel(); <-done }()
 		synctest.Wait()
 		// Due refreshes live only in memory, so the scheduler sweeps open PRs
 		// once at start.

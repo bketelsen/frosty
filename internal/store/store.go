@@ -62,7 +62,11 @@ func openWithoutMigrating(path string) (*Store, error) {
 		return nil, err
 	}
 
-	dsn := url.URL{Scheme: "file", Path: filepath.ToSlash(abs), RawQuery: "_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)"}
+	// Every transaction here writes, so each one begins IMMEDIATE and takes the
+	// write lock at BEGIN, waiting up to the busy timeout. A deferred
+	// transaction that reads first and then writes fails at once with
+	// SQLITE_BUSY when another connection commits in between.
+	dsn := url.URL{Scheme: "file", Path: filepath.ToSlash(abs), RawQuery: "_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_txlock=immediate"}
 	db, err := sql.Open("sqlite", dsn.String())
 	if err != nil {
 		return nil, err
