@@ -25,6 +25,9 @@ func scanRerun(row scanner) (Rerun, error) {
 }
 
 func (s *Store) RequestRerun(ctx context.Context, r Rerun) (int64, error) {
+	if err := ensureRepository(ctx, s.db, r.Repo); err != nil {
+		return 0, err
+	}
 	row, err := saved(s, s.db.QueryRowContext(ctx, `INSERT INTO reruns(run_id,attempt,repo,head_sha,requested_by,reason,status,workflow,event)
  SELECT ?,?,?,?,?,?,'requested',?,? WHERE
  EXISTS (SELECT 1 FROM watches WHERE repo=? AND enabled=1) OR

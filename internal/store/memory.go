@@ -292,6 +292,9 @@ func (s *Store) SaveWatch(ctx context.Context, in WatchInput) (Watch, error) {
 	if in.MinFailures != nil && *in.MinFailures < 0 {
 		return Watch{}, &ValidationError{"min_failures", "must be nonnegative"}
 	}
+	if err = ensureRepository(ctx, s.db, repo); err != nil {
+		return Watch{}, err
+	}
 	return saved(s, s.db.QueryRowContext(ctx, `INSERT INTO watches(repo,enabled,every_hours,min_prs,min_failures,updated_at)
  VALUES(?1,coalesce(?2,1),coalesce(?3,1),coalesce(?4,1),coalesce(?5,1),?6)
  ON CONFLICT(repo) DO UPDATE SET enabled=coalesce(?2,enabled),every_hours=coalesce(?3,every_hours),
@@ -335,6 +338,9 @@ func (s *Store) SaveSnapshot(ctx context.Context, snap Snapshot, items []Snapsho
 		return err
 	}
 	defer rollback(tx, &err)
+	if err = ensureRepository(ctx, tx, repo); err != nil {
+		return err
+	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO snapshots(id,repo,observed_at,snapshot,items) VALUES(?,?,?,?,?)`, snap.ID, repo, stamp(snap.ObservedAt), string(data), string(evidence)); err != nil {
 		return err
 	}
@@ -383,6 +389,9 @@ func (s *Store) SaveFinding(ctx context.Context, in FindingInput) (Finding, erro
 		return Finding{}, err
 	}
 	if err := statusOK(in.Status, "open", "in_progress", "resolved", "dismissed"); err != nil {
+		return Finding{}, err
+	}
+	if err = ensureRepository(ctx, s.db, repo); err != nil {
 		return Finding{}, err
 	}
 	return saved(s, s.db.QueryRowContext(ctx, `INSERT INTO findings(key,repo,title,problem,source_url,status,created_at,updated_at)

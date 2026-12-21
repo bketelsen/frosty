@@ -47,6 +47,9 @@ func (s *Store) QueuePRReview(ctx context.Context, r PRReview) (int64, error) {
  AND (status IN ('queued','running','cancelling') OR (status='done' AND finished_at>=?)) ORDER BY id DESC LIMIT 1`
 	cutoff := stamp(time.Now().Add(-24 * time.Hour))
 	var id int64
+	if err := ensureRepository(ctx, s.db, r.Repo); err != nil {
+		return 0, err
+	}
 	err := s.db.QueryRowContext(ctx, `INSERT INTO pr_reviews(repo,number,focus,reviewer,title,body,branch,head_sha,base_sha,status)
  SELECT ?,?,?,?,?,?,?,?,?,'queued' WHERE NOT EXISTS (`+duplicate+`)
  AND (SELECT count(*) FROM pr_reviews WHERE status IN ('queued','running','cancelling')) < 5 RETURNING id`,

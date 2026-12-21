@@ -155,6 +155,9 @@ func (s *Store) SaveTarget(ctx context.Context, t Target) error {
 		return err
 	}
 	return s.deliveryWrite(ctx, "saved target", func(tx *sql.Tx) (string, error) {
+		if err := ensureRepository(ctx, tx, repo); err != nil {
+			return "", err
+		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO targets (`+targetCols+`) VALUES(?,?,?,?,?,?,?,?)
  ON CONFLICT(repo) DO UPDATE SET base_branch=excluded.base_branch,check_command=excluded.check_command,
  coder=excluded.coder,reviewer=excluded.reviewer,budget=excluded.budget,updated_at=excluded.updated_at,merge_method=excluded.merge_method`,
@@ -187,6 +190,9 @@ func (s *Store) SaveDraft(ctx context.Context, d Draft) error {
 	}
 	return s.deliveryWrite(ctx, "saved draft", func(tx *sql.Tx) (string, error) {
 		now := stamp(time.Now())
+		if err := ensureRepository(ctx, tx, repo); err != nil {
+			return "", err
+		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO drafts (`+draftCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?)
  ON CONFLICT(name) DO UPDATE SET title=excluded.title,repo=excluded.repo,base_branch=excluded.base_branch,spec=excluded.spec,check_command=excluded.check_command,
  coder=excluded.coder,reviewer=excluded.reviewer,budget=excluded.budget,updated_at=excluded.updated_at`,
@@ -247,6 +253,9 @@ func (s *Store) CreateBatch(ctx context.Context, digest string, tasks []Task) (B
 		for i, t := range tasks {
 			repo, err := repository(t.Repo)
 			if err != nil {
+				return "", err
+			}
+			if err = ensureRepository(ctx, tx, repo); err != nil {
 				return "", err
 			}
 			if _, err = tx.ExecContext(ctx, `INSERT INTO tasks(batch_id,position,name,title,repo,plan_json,plan_digest,status,budget,created_at,updated_at)
