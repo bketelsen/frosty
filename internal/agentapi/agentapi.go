@@ -186,30 +186,28 @@ func scrubMemoryInput(in store.MemoryInput) store.MemoryInput {
 	return in
 }
 
+// The memory writes record their events in the store, in the same
+// transaction as the change.
+
 func (a *API) SaveMemory(ctx context.Context, in store.MemoryInput) (store.Memory, error) {
-	m, err := a.st.SaveMemory(ctx, scrubMemoryInput(in))
-	return m, a.record(ctx, err, "Saved", "memory", strconv.FormatInt(m.ID, 10))
+	return a.st.SaveMemory(ctx, scrubMemoryInput(in))
 }
 
 func (a *API) SetMemoryScopes(ctx context.Context, id int64, scopes []store.MemoryScope) (store.Memory, error) {
-	m, err := a.st.SetMemoryScopes(ctx, id, scopes)
-	return m, a.record(ctx, err, "Rescoped", "memory", strconv.FormatInt(id, 10))
+	return a.st.SetMemoryScopes(ctx, id, scopes)
 }
 
 func (a *API) RetireMemory(ctx context.Context, id int64, reason string) (store.Memory, error) {
-	m, err := a.st.RetireMemory(ctx, id, redact.Scrub(reason))
-	return m, a.record(ctx, err, "Retired", "memory", strconv.FormatInt(id, 10))
+	return a.st.RetireMemory(ctx, id, redact.Scrub(reason))
 }
 
 // SupersedeMemory returns the replacement.
 func (a *API) SupersedeMemory(ctx context.Context, id int64, in store.MemoryInput, reason string) (store.Memory, error) {
-	m, err := a.st.SupersedeMemory(ctx, id, scrubMemoryInput(in), redact.Scrub(reason))
-	return m, a.record(ctx, err, "Superseded", "memory", strconv.FormatInt(id, 10)+" with "+strconv.FormatInt(m.ID, 10))
+	return a.st.SupersedeMemory(ctx, id, scrubMemoryInput(in), redact.Scrub(reason))
 }
 
 func (a *API) PromoteMemory(ctx context.Context, id int64, initiative, reason string) (store.Memory, error) {
-	m, err := a.st.PromoteMemory(ctx, id, initiative, redact.Scrub(reason))
-	return m, a.record(ctx, err, "Promoted", "memory", strconv.FormatInt(id, 10)+" to "+initiative)
+	return a.st.PromoteMemory(ctx, id, initiative, redact.Scrub(reason))
 }
 
 func (a *API) SaveWatch(ctx context.Context, in store.WatchInput) (store.Watch, error) {
@@ -280,6 +278,9 @@ func (a *API) SaveGroup(ctx context.Context, in store.GroupInput) (store.Group, 
 	return a.st.SaveGroup(ctx, in)
 }
 
+// Groups lists every group with its members.
+func (a *API) Groups(ctx context.Context) ([]store.Group, error) { return a.st.Groups(ctx) }
+
 // SetGroupMembers replaces a group's members. The store records the event.
 func (a *API) SetGroupMembers(ctx context.Context, group string, repos []string) (store.Group, error) {
 	return a.st.SetGroupMembers(ctx, group, repos)
@@ -295,11 +296,7 @@ type RepositoryView struct {
 // what applies to it: its own memories, its groups' and the org's, each
 // with the routes by which it applies.
 func (a *API) Repository(ctx context.Context, repo string) (RepositoryView, error) {
-	r, err := a.st.Repository(ctx, repo)
-	if err != nil {
-		return RepositoryView{}, err
-	}
-	applies, err := a.st.MemoriesFor(ctx, r.FullName)
+	r, applies, err := a.st.RepositoryWithMemories(ctx, repo)
 	if err != nil {
 		return RepositoryView{}, err
 	}

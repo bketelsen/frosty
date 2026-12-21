@@ -8,8 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/bketelsen/frosty/internal/redact"
 )
 
 // Scope kinds of a memory.
@@ -128,16 +131,21 @@ func (s *Store) Memory(ctx context.Context, id int64) (Memory, error) {
 	return readMemory(ctx, s.db, id)
 }
 
-// memoryWrite runs fn in one transaction and returns the memory whose id fn
-// returns, as committed.
-func (s *Store) memoryWrite(ctx context.Context, fn func(*sql.Tx) (int64, error)) (m Memory, err error) {
+// memoryWrite runs fn in one transaction, records the event fn describes in
+// the same transaction, and returns the memory whose id fn returns, as
+// committed.
+func (s *Store) memoryWrite(ctx context.Context, fn func(*sql.Tx) (int64, Event, error)) (m Memory, err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Memory{}, err
 	}
 	defer rollback(tx, &err)
-	id, err := fn(tx)
+	id, event, err := fn(tx)
 	if err != nil {
+		return Memory{}, err
+	}
+	event.Kind, event.Summary = "memory.memory", redact.Scrub(event.Summary)
+	if _, err = insertEvent(ctx, tx, event); err != nil {
 		return Memory{}, err
 	}
 	if m, err = readMemory(ctx, tx, id); err != nil {
@@ -254,9 +262,16 @@ func insertMemory(ctx context.Context, tx *sql.Tx, in MemoryInput) (int64, error
 	return id, setMemoryScopes(ctx, tx, id, in.Scopes)
 }
 
+func memoryEvent(id int64, summary string) Event {
+	return Event{Subject: strconv.FormatInt(id, 10), Summary: summary}
+}
+
 // SaveMemory records a new active memory with its scopes.
 func (s *Store) SaveMemory(ctx context.Context, in MemoryInput) (Memory, error) {
-	return s.memoryWrite(ctx, func(tx *sql.Tx) (int64, error) { return insertMemory(ctx, tx, in) })
+	return s.memoryWrite(ctx, func(tx *sql.Tx) (int64, Event, error) {
+		id, err := insertMemory(ctx, tx, in)
+		return id, memoryEvent(id, fmt.Sprintf("Saved memory %d", id)), err
+	})
 }
 
 // memoryStatus reads a memory's status; an unknown id is ErrNotFound.
@@ -284,15 +299,15 @@ func requireActive(ctx context.Context, tx *sql.Tx, id int64) error {
 // SetMemoryScopes corrects where a memory applies, without superseding it.
 // Changing what a memory says is a supersede.
 func (s *Store) SetMemoryScopes(ctx context.Context, id int64, scopes []MemoryScope) (Memory, error) {
-	return s.memoryWrite(ctx, func(tx *sql.Tx) (int64, error) {
+	return s.memoryWrite(ctx, func(tx *sql.Tx) (int64, Event, error) {
 		if _, err := memoryStatus(ctx, tx, id); err != nil {
-			return 0, err
+			return 0, Event{}, err
 		}
 		if err := setMemoryScopes(ctx, tx, id, scopes); err != nil {
-			return 0, err
+			return 0, Event{}, err
 		}
 		_, err := tx.ExecContext(ctx, "UPDATE memories SET updated_at=? WHERE id=?", stamp(time.Now()), id)
-		return id, err
+		return id, memoryEvent(id, fmt.Sprintf("Rescoped memory %d", id)), err
 	})
 }
 
@@ -303,14 +318,14 @@ func (s *Store) RetireMemory(ctx context.Context, id int64, reason string) (Memo
 	if reason == "" {
 		return Memory{}, &ValidationError{"reason", "required"}
 	}
-	return s.memoryWrite(ctx, func(tx *sql.Tx) (int64, error) {
+	return s.memoryWrite(ctx, func(tx *sql.Tx) (int64, Event, error) {
 		if err := requireActive(ctx, tx, id); err != nil {
-			return 0, err
+			return 0, Event{}, err
 		}
 		now := stamp(time.Now())
 		_, err := tx.ExecContext(ctx, "UPDATE memories SET status='retired',ended_reason=?,ended_at=?,updated_at=? WHERE id=? AND status='active'",
 			reason, now, now, id)
-		return id, err
+		return id, memoryEvent(id, fmt.Sprintf("Retired memory %d", id)), err
 	})
 }
 
@@ -319,25 +334,25 @@ func (s *Store) RetireMemory(ctx context.Context, id int64, reason string) (Memo
 // superseded and a pointer to its replacement. With no scopes in the input,
 // the replacement takes the old memory's scopes.
 func (s *Store) SupersedeMemory(ctx context.Context, id int64, in MemoryInput, reason string) (Memory, error) {
-	return s.memoryWrite(ctx, func(tx *sql.Tx) (int64, error) {
+	return s.memoryWrite(ctx, func(tx *sql.Tx) (int64, Event, error) {
 		if err := requireActive(ctx, tx, id); err != nil {
-			return 0, err
+			return 0, Event{}, err
 		}
 		if len(in.Scopes) == 0 {
 			old, err := readMemory(ctx, tx, id)
 			if err != nil {
-				return 0, err
+				return 0, Event{}, err
 			}
 			in.Scopes = old.Scopes
 		}
 		next, err := insertMemory(ctx, tx, in)
 		if err != nil {
-			return 0, err
+			return 0, Event{}, err
 		}
 		now := stamp(time.Now())
 		_, err = tx.ExecContext(ctx, "UPDATE memories SET status='superseded',superseded_by=?,ended_reason=?,ended_at=?,updated_at=? WHERE id=? AND status='active'",
 			next, strings.TrimSpace(reason), now, now, id)
-		return next, err
+		return next, memoryEvent(id, fmt.Sprintf("Superseded memory %d with %d", id, next)), err
 	})
 }
 
@@ -348,21 +363,21 @@ func (s *Store) PromoteMemory(ctx context.Context, id int64, initiative, reason 
 	if strings.TrimSpace(initiative) == "" {
 		return Memory{}, &ValidationError{"initiative", "required"}
 	}
-	return s.memoryWrite(ctx, func(tx *sql.Tx) (int64, error) {
+	return s.memoryWrite(ctx, func(tx *sql.Tx) (int64, Event, error) {
 		if err := requireActive(ctx, tx, id); err != nil {
-			return 0, err
+			return 0, Event{}, err
 		}
 		var ok bool
 		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM initiatives WHERE key=?)", initiative).Scan(&ok); err != nil {
-			return 0, err
+			return 0, Event{}, err
 		}
 		if !ok {
-			return 0, &ValidationError{"initiative", "unknown initiative " + initiative}
+			return 0, Event{}, &ValidationError{"initiative", "unknown initiative " + initiative}
 		}
 		now := stamp(time.Now())
 		_, err := tx.ExecContext(ctx, "UPDATE memories SET status='promoted',promoted_to=?,ended_reason=?,ended_at=?,updated_at=? WHERE id=? AND status='active'",
 			initiative, strings.TrimSpace(reason), now, now, id)
-		return id, err
+		return id, memoryEvent(id, fmt.Sprintf("Promoted memory %d to %s", id, initiative)), err
 	})
 }
 
@@ -383,7 +398,12 @@ func (s *Store) MemoriesFor(ctx context.Context, repo string) ([]AppliedMemory, 
 	if !registered {
 		return nil, ErrNotFound
 	}
-	rows, err := s.db.QueryContext(ctx, `WITH routes(memory_id,kind,group_key,repo) AS (
+	return appliedMemories(ctx, s.db, full)
+}
+
+// appliedMemories runs the what-applies query for a registered repository.
+func appliedMemories(ctx context.Context, q querier, full string) ([]AppliedMemory, error) {
+	rows, err := q.QueryContext(ctx, `WITH routes(memory_id,kind,group_key,repo) AS (
  SELECT memory_id,'org','','' FROM memory_scopes WHERE kind='org'
  UNION ALL SELECT memory_id,'repository','',repo FROM memory_scopes WHERE kind='repository' AND repo=?1
  UNION ALL SELECT ms.memory_id,'group',ms.group_key,'' FROM memory_scopes ms JOIN group_members gm ON gm.group_key=ms.group_key

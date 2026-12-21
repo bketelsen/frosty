@@ -157,6 +157,23 @@ func memoryResult(m store.Memory, err error) (string, error) {
 	return clean, nil
 }
 
+// groupResult returns a written group, or, when it is too large for one
+// page, an acknowledgement: the write has committed, and a retry would
+// repeat it.
+func groupResult(g store.Group, err error) (string, error) {
+	if err != nil {
+		return "", err
+	}
+	clean, err := cleanJSON(g)
+	if err != nil {
+		return "", err
+	}
+	if len(clean) > 59000 {
+		return fmt.Sprintf("Saved group %s with %d members. Read it with list_groups.", redact.Scrub(g.Key), len(g.Members)), nil
+	}
+	return clean, nil
+}
+
 func memoryTools(s *mcp.Server, a *agentapi.API) {
 	add(s, "status", "Show service version and memory counts.", func(ctx context.Context, _ struct{}) (string, error) { return jsonResult(1)(a.Status(ctx)) })
 	add(s, "search_memory", "Search findings, initiatives, milestones and memories.", func(ctx context.Context, in searchInput) (string, error) {
@@ -165,7 +182,7 @@ func memoryTools(s *mcp.Server, a *agentapi.API) {
 	add(s, "get_memory", "Read a memory record by reference.", func(ctx context.Context, in refInput) (string, error) {
 		return jsonResult(in.Page)(a.GetMemory(ctx, in.Ref))
 	})
-	add(s, "get_repository", "Read a repository's purpose, criticality, lifecycle, priority and groups, and the memories that apply to it: its own, its groups' and the org's, each with how it applies. Call it first when triaging, planning or specifying anything for a repository. Brian sets the attributes and groups on the dashboard; agents cannot.", func(ctx context.Context, in repositoryInput) (string, error) {
+	add(s, "get_repository", "Read a repository's purpose, criticality, lifecycle, priority and groups, and the memories that apply to it: its own, its groups' and the org's, each with how it applies. Call it first when triaging, planning or specifying anything for a repository. Only Brian sets the attributes, on the dashboard; agents manage groups with save_group and set_group_members.", func(ctx context.Context, in repositoryInput) (string, error) {
 		return jsonResult(in.Page)(a.Repository(ctx, in.Repo))
 	})
 	add(s, "list_findings", "List findings, newest first.", func(ctx context.Context, in findingFilter) (string, error) {
@@ -225,12 +242,17 @@ func memoryTools(s *mcp.Server, a *agentapi.API) {
 	add(s, "set_memory_scopes", "Correct where a memory applies without changing what it says.", func(ctx context.Context, in scopesInput) (string, error) {
 		return memoryResult(a.SetMemoryScopes(ctx, in.ID, in.Scopes))
 	})
-	save(s, "save_group", "Create a group of repositories, such as GUI apps or Go apps, or change its title and purpose.", a.SaveGroup)
+	add(s, "list_groups", "List groups of repositories with their members.", func(ctx context.Context, in paging) (string, error) {
+		return jsonResult(in.Page)(a.Groups(ctx))
+	})
+	add(s, "save_group", "Create a group of repositories, such as GUI apps or Go apps, or change its title and purpose. Check list_groups first.", func(ctx context.Context, in store.GroupInput) (string, error) {
+		return groupResult(a.SaveGroup(ctx, in))
+	})
 	add(s, "set_group_members", "Set every member of a group. A repository Frosty hasn't seen is registered with unset attributes.", func(ctx context.Context, in groupMembersInput) (string, error) {
 		if in.Repos == nil {
 			return "", &store.ValidationError{Field: "repos", Message: "expected a list; send [] to empty the group"}
 		}
-		return jsonResult(1)(a.SetGroupMembers(ctx, in.Group, in.Repos))
+		return groupResult(a.SetGroupMembers(ctx, in.Group, in.Repos))
 	})
 	save(s, "save_watch", "Save a repository watch and refresh it when enabled.", a.SaveWatch)
 	add(s, "pause_watch", "Pause or resume a watch.", func(ctx context.Context, in pauseInput) (string, error) {

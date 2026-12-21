@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -231,5 +232,23 @@ func TestGetRepositoryPages(t *testing.T) {
 	second := call(t, cs, "get_repository", map[string]any{"repo": "o/app", "page": 2}, false)
 	if second == "" || second == first {
 		t.Fatal("page 2 is empty or repeats page 1")
+	}
+}
+
+func TestListGroupsAndLargeGroupAck(t *testing.T) {
+	_, cs := memoryServer(t)
+	call(t, cs, "save_group", map[string]any{"key": "gui-apps", "title": "GUI apps"}, false)
+	call(t, cs, "set_group_members", map[string]any{"group": "gui-apps", "repos": []any{"o/a", "o/b"}}, false)
+	var groups []store.Group
+	if err := json.Unmarshal([]byte(call(t, cs, "list_groups", nil, false)), &groups); err != nil || len(groups) != 1 || len(groups[0].Members) != 2 {
+		t.Fatalf("list_groups = %+v, %v", groups, err)
+	}
+	big := store.Group{Key: "big", Members: make([]string, 3000)}
+	for i := range big.Members {
+		big.Members[i] = fmt.Sprintf("owner/repository-%04d", i)
+	}
+	got, err := groupResult(big, nil)
+	if err != nil || got != "Saved group big with 3000 members. Read it with list_groups." {
+		t.Fatalf("groupResult(large) = %.120q, %v", got, err)
 	}
 }

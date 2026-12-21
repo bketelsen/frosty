@@ -12,6 +12,7 @@ On 2026-12-21 the owner decided that agents should be able to create groups and 
 ## Decision
 
 Agents manage groups over MCP:
+- `list_groups` lists groups with their members;
 - `save_group` creates a group or changes its title and purpose;
 - `set_group_members` replaces a group's members. A repository Frosty hasn't seen is registered with unset attributes, as other agent writes do.
 

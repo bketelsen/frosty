@@ -177,6 +177,12 @@ func TestSearchMemoryFindsMemoriesByScope(t *testing.T) {
 	check(t, err)
 	_, err = s.SaveMemory(c, MemoryInput{Type: "fact", Title: "Scoped", Source: "s", Scopes: []MemoryScope{{Kind: "repository", Repo: "o/app"}, {Kind: "group", Group: "gui-apps"}}})
 	check(t, err)
+	if _, err := s.SaveMemory(c, MemoryInput{Type: "question", Title: "Later", Source: "s", RevisitWhen: "after the spring release", Scopes: []MemoryScope{{Kind: "org"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if hits, err := s.SearchMemory(c, "spring release", 10); err != nil || len(hits) != 1 || hits[0].Ref != "memory:2" {
+		t.Fatalf("search by revisit condition = %+v, %v", hits, err)
+	}
 	for _, q := range []string{"o/app", "gui-apps"} {
 		hits, err := s.SearchMemory(c, q, 10)
 		check(t, err)

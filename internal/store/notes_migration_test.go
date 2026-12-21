@@ -54,6 +54,8 @@ func TestNotesBecomeMemories(t *testing.T) {
 		{3, "Unregistered repository", "gh api", "o/unregistered", "2026-12-20T13:00:00.000000000Z"},
 		{4, "A list of DECISIONS", "  ", "", "2026-12-20T14:00:00.000000000Z"},
 		{5, "Tab-padded scope", "gh api", "\to/app\n", "2026-12-20T15:00:00.000000000Z"},
+		{6, "No decision yet", "an agent", "frosty", "2026-12-20T16:00:00.000000000Z"},
+		{7, "\t\n", "\x00", "frosty", "2026-12-20T17:00:00.000000000Z"},
 	} {
 		mustExec(t, db, "INSERT INTO notes(id,title,body,source,scope,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
 			n.id, n.title, "body "+n.title, n.source, n.scope, n.when, n.when)
@@ -74,13 +76,16 @@ func TestNotesBecomeMemories(t *testing.T) {
 	want := map[int64]struct {
 		typ, title, source string
 		scopes             []MemoryScope
-		when               string
+		when, body         string
 	}{
-		2: {"fact", "o/app onboarding", "gh api", []MemoryScope{repoScope("o/app")}, "2026-12-20T11:00:00Z"},
-		3: {"decision", "Decision: no workflow edits", "Brian", []MemoryScope{orgScope}, "2026-12-20T12:00:00Z"},
-		4: {"fact", "Unregistered repository", "gh api", []MemoryScope{orgScope}, "2026-12-20T13:00:00Z"},
-		5: {"decision", "A list of DECISIONS", "note 4", []MemoryScope{orgScope}, "2026-12-20T14:00:00Z"},
-		6: {"fact", "Tab-padded scope", "gh api", []MemoryScope{repoScope("o/app")}, "2026-12-20T15:00:00Z"},
+		2: {"fact", "o/app onboarding", "gh api", []MemoryScope{repoScope("o/app")}, "2026-12-20T11:00:00Z", ""},
+		3: {"decision", "Decision: no workflow edits", "Brian", []MemoryScope{orgScope}, "2026-12-20T12:00:00Z", ""},
+		4: {"fact", "Unregistered repository", "gh api", []MemoryScope{orgScope}, "2026-12-20T13:00:00Z", ""},
+		// "decision" in the title, but the source doesn't name Brian.
+		5: {"fact", "A list of DECISIONS", "note 4", []MemoryScope{orgScope}, "2026-12-20T14:00:00Z", ""},
+		6: {"fact", "Tab-padded scope", "gh api", []MemoryScope{repoScope("o/app")}, "2026-12-20T15:00:00Z", ""},
+		7: {"fact", "No decision yet", "an agent", []MemoryScope{orgScope}, "2026-12-20T16:00:00Z", ""},
+		8: {"fact", "note 7", "note 7", []MemoryScope{orgScope}, "2026-12-20T17:00:00Z", "body \t\n"},
 	}
 	for id, w := range want {
 		m, err := s.Memory(ctx, id)
@@ -88,7 +93,11 @@ func TestNotesBecomeMemories(t *testing.T) {
 			t.Fatalf("memory %d: %v", id, err)
 		}
 		when, _ := time.Parse(time.RFC3339, w.when)
-		if m.Type != w.typ || m.Title != w.title || m.Body != "body "+w.title || m.Source != w.source || m.Status != "active" ||
+		body := w.body
+		if body == "" {
+			body = "body " + w.title
+		}
+		if m.Type != w.typ || m.Title != w.title || m.Body != body || m.Source != w.source || m.Status != "active" ||
 			!reflect.DeepEqual(m.Scopes, w.scopes) || !m.CreatedAt.Equal(when) || !m.UpdatedAt.Equal(when) {
 			t.Errorf("memory %d = %+v, want %+v", id, m, w)
 		}
@@ -96,8 +105,8 @@ func TestNotesBecomeMemories(t *testing.T) {
 	if existing, err := s.Memory(ctx, 1); err != nil || existing.Title != "existing" {
 		t.Fatalf("the existing memory changed: %+v, %v", existing, err)
 	}
-	if got := countRows(t, s, "memories"); got != 6 {
-		t.Fatalf("memories = %d, want 6", got)
+	if got := countRows(t, s, "memories"); got != 8 {
+		t.Fatalf("memories = %d, want 8", got)
 	}
 	var notes int
 	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE name='notes'").Scan(&notes); err != nil {

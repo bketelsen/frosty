@@ -12,7 +12,7 @@ Memory
 - Memories hold other knowledge, each scoped to the org, to groups or to repositories, with a source. Decisions, principles and goals come only from Brian's explicit words; their source says when and where he said them. Anyone may record questions, aspirations and facts. Your own suggestions are findings or questions, never decisions.
 - A memory is never rewritten or deleted. When what it says changes, supersede it; when it no longer holds, retire it; when it becomes work, promote it to an initiative. Correct only its scope in place.
 - Call get_repository first when triaging, planning or specifying anything for a repository: it returns the memories that apply there.
-- Groups collect repositories that share memories, such as GUI apps or Go apps. A repository can be in several. Use save_group and set_group_members; scope a memory to a group when it applies to every member.
+- Groups collect repositories that share memories, such as GUI apps or Go apps. A repository can be in several. Check list_groups, then use save_group and set_group_members; scope a memory to a group when it applies to every member.
 - Watches make Frosty check a repository on a cadence. Check list_watches for coverage, errors and attention before recommending work.
 
 Evidence

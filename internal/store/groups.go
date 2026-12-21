@@ -42,11 +42,15 @@ type membership struct{ group, repo string }
 // memberships lists group memberships ordered by group key, for one
 // repository or, when repo is empty, for all.
 func (s *Store) memberships(ctx context.Context, repo string) ([]membership, error) {
+	return membershipsIn(ctx, s.db, repo)
+}
+
+func membershipsIn(ctx context.Context, db querier, repo string) ([]membership, error) {
 	q, args := "SELECT group_key, repo FROM group_members ORDER BY group_key, repo", []any{}
 	if repo != "" {
 		q, args = "SELECT group_key, repo FROM group_members WHERE repo=? ORDER BY group_key", []any{repo}
 	}
-	rows, err := s.db.QueryContext(ctx, q, args...)
+	rows, err := db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}

@@ -348,7 +348,7 @@ Below the rows, the owner can:
 - its delivery settings when it is a target (base branch, acceptance check, coder and reviewer models, budget, merge method, when they were saved; an empty merge method shows "Repository default": Frosty uses the first of squash, merge and rebase that the repository allows), or a note that agents add a target with `save_target`;
 - its App and watch.
 
-Adding a repository and changing its attributes or groups, and saving a group, need no passkey, like lowering a limit (§10, §11.5): they change nothing that runs or ships. Each writes an `events` row. A value outside the lookup tables, a malformed name or an unknown group is refused with a 400 and changes nothing. Agents register repositories as a side effect of saving a target, watch, finding, draft or group membership, and read attributes, groups and the memories that apply with `get_repository`. They manage groups with `save_group` and `set_group_members` ([ADR-0028](../adr/0028-let-agents-manage-repository-groups.md)), but can't set a repository's attributes.
+Adding a repository and changing its attributes or groups, and saving a group, need no passkey, like lowering a limit (§10, §11.5): they change nothing that runs or ships. Each writes an `events` row. A value outside the lookup tables, a malformed name or an unknown group is refused with a 400 and changes nothing. Agents register repositories as a side effect of saving a target, watch, finding, draft or group membership, and read attributes, groups and the memories that apply with `get_repository`. They list groups with `list_groups` and manage them with `save_group` and `set_group_members` ([ADR-0028](../adr/0028-let-agents-manage-repository-groups.md)), but can't set a repository's attributes.
 
 ## 12. MCP surface
 
@@ -360,7 +360,7 @@ Prompts: `write-draft` teaches how to write a draft's title (Conventional Commit
 
 Tools (indicative names):
 
-- Read: `status`, `list_work`, `get_work`, `list_prs`, `get_pr` (with paged diff), `search_memory`, `get_memory`, `get_repository` (attributes and groups, §11.6, and the memories that apply, each with its routes: the org, a group or the repository), and GitHub evidence ported from `githubTools.mjs`: workflow runs, jobs, job logs (paged, secret-redacted), issue, discussion, PR files, file at revision, reviews, compare.
+- Read: `status`, `list_work`, `get_work`, `list_prs`, `get_pr` (with paged diff), `search_memory`, `get_memory`, `get_repository` (attributes and groups, §11.6, and the memories that apply, each with its routes: the org, a group or the repository), `list_groups`, and GitHub evidence ported from `githubTools.mjs`: workflow runs, jobs, job logs (paged, secret-redacted), issue, discussion, PR files, file at revision, reviews, compare.
 - Write (propose or record): `save_draft`, `delete_draft`, `submit_batch` (returns the batch id, preview and dashboard link), `withdraw`, `retry`, `prioritize`, `request_pr_review`, `request_rerun`, `save_finding`, `defer_finding`, `resolve_finding`, `save_initiative` (summary and done_when required), `save_milestone`, `link`, `save_memory`, `supersede_memory`, `retire_memory`, `promote_memory`, `set_memory_scopes`, `save_group`, `set_group_members`, `save_watch`, `pause_watch`, `save_target` (only repositories where the App is installed can be targets).
 - Never exposed: approving or denying anything, merging, answering stage questions, sending back, changing settings or the model map.
 

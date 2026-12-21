@@ -1,5 +1,6 @@
 -- Memory schema phase 2, part 3: every note becomes a memory, and notes go.
--- Type: decision when the title says so, otherwise fact. Scope: the
+-- Type: decision only when the title says so and the source names Brian,
+-- since decisions come only from his words; otherwise fact. Scope: the
 -- repository the note names, when it is registered, otherwise the org.
 -- Memory ids are offset past any memory that already exists, and links that
 -- name a note are rewritten to name its memory. Scopes are trimmed of
@@ -9,10 +10,12 @@ CREATE TEMP TABLE note_memory AS
 
 INSERT INTO memories(id, type, title, body, source, created_at, updated_at)
 SELECT nm.memory_id,
-       CASE WHEN lower(n.title) LIKE '%decision%' THEN 'decision' ELSE 'fact' END,
-       CASE WHEN trim(n.title) = '' THEN 'note ' || n.id ELSE n.title END,
+       CASE WHEN lower(n.title) LIKE '%decision%' AND lower(n.source) LIKE '%brian%' THEN 'decision' ELSE 'fact' END,
+       -- A blank title or source falls back to "note N". length() stops at a
+       -- NUL, as the destination CHECKs do.
+       CASE WHEN length(trim(n.title, ' ' || char(9, 10, 13))) > 0 THEN n.title ELSE 'note ' || n.id END,
        n.body,
-       CASE WHEN trim(n.source) = '' THEN 'note ' || n.id ELSE n.source END,
+       CASE WHEN length(trim(n.source, ' ' || char(9, 10, 13))) > 0 THEN n.source ELSE 'note ' || n.id END,
        n.created_at, n.updated_at
 FROM notes n JOIN note_memory nm ON nm.note_id = n.id;
 

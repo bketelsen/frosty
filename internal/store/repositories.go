@@ -90,13 +90,45 @@ func (s *Store) Repository(ctx context.Context, name string) (Repository, error)
 	if err != nil {
 		return Repository{}, err
 	}
-	r, err := scanRepository(s.db.QueryRowContext(ctx, "SELECT "+repositoryFields+" FROM repositories WHERE full_name=?", full))
+	return readRepository(ctx, s.db, full)
+}
+
+// RepositoryWithMemories reads a registered repository and what applies to
+// it from one snapshot, so its groups and the routes of its memories agree.
+func (s *Store) RepositoryWithMemories(ctx context.Context, name string) (r Repository, applies []AppliedMemory, err error) {
+	full, err := repository(name)
+	if err != nil {
+		return Repository{}, nil, err
+	}
+	// Read-only begins a deferred transaction: a snapshot, without the write
+	// lock every other store transaction takes.
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return Repository{}, nil, err
+	}
+	defer rollback(tx, &err)
+	if r, err = readRepository(ctx, tx, full); err != nil {
+		return Repository{}, nil, err
+	}
+	if applies, err = appliedMemories(ctx, tx, full); err != nil {
+		return Repository{}, nil, err
+	}
+	return r, applies, nil
+}
+
+type querier interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func readRepository(ctx context.Context, q querier, full string) (Repository, error) {
+	r, err := scanRepository(q.QueryRowContext(ctx, "SELECT "+repositoryFields+" FROM repositories WHERE full_name=?", full))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Repository{}, ErrNotFound
 	} else if err != nil {
 		return Repository{}, err
 	}
-	members, err := s.memberships(ctx, full)
+	members, err := membershipsIn(ctx, q, full)
 	if err != nil {
 		return Repository{}, err
 	}
