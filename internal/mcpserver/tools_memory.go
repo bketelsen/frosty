@@ -107,7 +107,7 @@ func memoryTools(s *mcp.Server, a *agentapi.API) {
 		return jsonResult(in.Page)(a.GetMemory(ctx, in.Ref))
 	})
 	add(s, "list_findings", "List findings, newest first.", func(ctx context.Context, in findingFilter) (string, error) {
-		return jsonResult(in.Page)(a.Findings(ctx, in.Repo, in.Status))
+		return jsonResult(in.Page)(a.FindingsWithLinks(ctx, in.Repo, in.Status))
 	})
 	add(s, "list_plans", "List initiatives with milestones and linked work.", func(ctx context.Context, in planFilter) (string, error) {
 		return jsonResult(in.Page)(a.Plans(ctx, in.Status))
