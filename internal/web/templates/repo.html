@@ -1,0 +1,43 @@
+{{define "repo"}}
+<main class="body portfolio" aria-label="{{.Repo.FullName}}">
+  <h1>{{.Repo.FullName}}</h1>
+  <p><a href="https://github.com/{{.Repo.FullName}}">Open on GitHub</a> · <a href="/repos">All repositories</a></p>
+
+  <h2>Attributes</h2>
+  <form method="post" action="/repos/{{.Repo.FullName}}/attributes" class="panel repo-form" data-action="/repos/{{.Repo.FullName}}/attributes" aria-label="Attributes">
+    <label>Purpose <textarea name="purpose" rows="2">{{.Repo.Purpose}}</textarea></label>
+    {{$repo := .Repo}}
+    <label>Criticality <select name="criticality">{{range .Choices.Criticalities}}<option value="{{.}}"{{if eq . $repo.Criticality}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+    <label>Lifecycle <select name="lifecycle">{{range .Choices.Lifecycles}}<option value="{{.}}"{{if eq . $repo.Lifecycle}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+    <label>Priority <select name="priority">{{range .Choices.Priorities}}<option value="{{.}}"{{if eq . $repo.Priority}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+    <button class="btn" type="submit">Save attributes</button>
+  </form>
+
+  <h2>Groups</h2>
+  {{if .Groups}}
+  <form method="post" action="/repos/{{.Repo.FullName}}/groups" class="panel repo-form" data-action="/repos/{{.Repo.FullName}}/groups" data-arrays="groups" aria-label="Groups">
+    <fieldset><legend>Member of</legend>
+      {{range .Groups}}<label class="check"><input type="checkbox" name="groups" value="{{.Key}}"{{if index $.Member .Key}} checked{{end}}> {{scrub .Title}} <code>{{.Key}}</code></label>{{end}}
+    </fieldset>
+    <button class="btn" type="submit">Save groups</button>
+  </form>
+  {{else}}<p class="empty">No groups yet. Add one on <a href="/repos">Repositories</a>.</p>{{end}}
+
+  <h2>Delivery</h2>
+  {{with .Target}}
+  <dl class="panel settings-list">
+    <dt>Base branch</dt><dd>{{scrub .BaseBranch}}</dd>
+    <dt>Check</dt><dd><code>{{scrub .Check}}</code></dd>
+    <dt>Coder</dt><dd>{{scrub .Coder}}</dd>
+    <dt>Reviewer</dt><dd>{{scrub .Reviewer}}</dd>
+    <dt>Budget</dt><dd>{{.Budget}}</dd>
+    <dt>Merge method</dt><dd>{{with .MergeMethod}}{{scrub .}}{{else}}<span title="Frosty uses the first of squash, merge and rebase that the repository allows.">Repository default</span>{{end}}</dd>
+    <dt>Saved</dt><dd><time datetime="{{.UpdatedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.UpdatedAt.Format "2006-01-02 15:04 MST"}}</time></dd>
+  </dl>
+  {{else}}<p class="empty">No target. Agents add one with save_target, for a repository a GitHub App is installed on.</p>{{end}}
+  <dl class="panel settings-list">
+    {{if .GitHubConfigured}}<dt>GitHub App</dt><dd>{{if .App}}{{.App}}{{else}}<span class="badge b-warn">No App installed</span>{{end}}</dd>{{end}}
+    <dt>Watch</dt><dd>{{.Watch}}</dd>
+  </dl>
+</main>
+{{end}}

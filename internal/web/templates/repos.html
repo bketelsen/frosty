@@ -1,28 +1,55 @@
+{{define "attr"}}{{if eq . "unset"}}<span class="badge b-warn">Unset</span>{{else}}{{.}}{{end}}{{end}}
 {{define "repos"}}
-<main class="body" aria-label="Repositories">
+<main class="body portfolio" aria-label="Repositories">
   <h1>Repositories</h1>
   {{if .Rows}}
   <div class="table-wrap">
-    <table>
-      <thead><tr><th>Repository</th><th>Base branch</th><th>Check</th><th>Coder</th><th>Reviewer</th><th>Budget</th><th>Merge method</th>{{if .GitHubConfigured}}<th>GitHub App</th>{{end}}<th>Watch</th><th>Saved</th></tr></thead>
+    <table id="portfolio">
+      <thead><tr><th>Repository</th><th>Purpose</th><th>Criticality</th><th>Lifecycle</th><th>Priority</th><th>Groups</th><th>Target</th>{{if .GitHubConfigured}}<th>GitHub App</th>{{end}}<th>Watch</th></tr></thead>
       <tbody>
         {{range .Rows}}
         <tr>
-          <td class="repo"><a href="https://github.com/{{.Repo}}">{{.Repo}}</a></td>
-          <td>{{with .BaseBranch}}{{scrub .}}{{else}}—{{end}}</td>
-          <td>{{with .Check}}<code>{{scrub .}}</code>{{else}}—{{end}}</td>
-          <td>{{with .Coder}}{{scrub .}}{{else}}—{{end}}</td>
-          <td>{{with .Reviewer}}{{scrub .}}{{else}}—{{end}}</td>
-          <td>{{.Budget}}</td>
-          <td>{{with .MergeMethod}}{{scrub .}}{{else}}<span title="Frosty uses the first of squash, merge and rebase that the repository allows.">Repository default</span>{{end}}</td>
+          <td class="repo"><a href="/repos/{{.FullName}}">{{.FullName}}</a></td>
+          <td>{{with .Purpose}}{{scrub .}}{{else}}—{{end}}</td>
+          <td>{{template "attr" .Criticality}}</td>
+          <td>{{template "attr" .Lifecycle}}</td>
+          <td>{{template "attr" .Priority}}</td>
+          <td>{{range $i, $g := .Groups}}{{if $i}}, {{end}}{{$g}}{{else}}—{{end}}</td>
+          <td>{{if .Target}}Configured{{else}}—{{end}}</td>
           {{if $.GitHubConfigured}}<td>{{if .App}}{{.App}}{{else}}<span class="badge b-warn">No App installed</span>{{end}}</td>{{end}}
           <td>{{.Watch}}</td>
-          <td><time datetime="{{.UpdatedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.UpdatedAt.Format "2006-01-02 15:04 MST"}}</time></td>
         </tr>
         {{end}}
       </tbody>
     </table>
   </div>
-  {{else}}<div class="empty">No repositories configured. Agents add repositories through the MCP save_target tool.</div>{{end}}
+  {{else}}<div class="empty">No repositories yet. Add one below, or agents register one when they save a target, watch, finding or draft for it.</div>{{end}}
+
+  <form method="post" action="/repos/add" class="panel decision" data-action="/repos/add" aria-label="Add a repository">
+    <label>Add a repository <input name="repo" required placeholder="owner/name" list="app-repos" autocomplete="off"></label>
+    <datalist id="app-repos">{{range .Suggestions}}<option value="{{.}}">{{end}}</datalist>
+    <button class="btn" type="submit">Add</button>
+  </form>
+
+  <h2>Groups</h2>
+  {{if .Groups}}
+  <div class="table-wrap">
+    <table id="groups">
+      <thead><tr><th>Key</th><th>Title</th><th>Purpose</th><th>Members</th></tr></thead>
+      <tbody>
+        {{range .Groups}}
+        <tr><td><code>{{.Key}}</code></td><td>{{scrub .Title}}</td><td>{{with .Purpose}}{{scrub .}}{{else}}—{{end}}</td><td>{{len .Members}}</td></tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{else}}<p class="empty">No groups yet. A repository can be in several groups, such as GUI apps and Go apps.</p>{{end}}
+  <form method="post" action="/groups/save" class="panel decision" data-action="/groups/save" aria-label="Add or edit a group">
+    <label>Key <input name="key" required pattern="[a-z0-9][a-z0-9\-]*" maxlength="40" placeholder="gui-apps"></label>
+    <label>Title <input name="title" required placeholder="GUI apps"></label>
+    <label>Purpose <input name="purpose"></label>
+    <button class="btn" type="submit">Save group</button>
+  </form>
+  <p class="hint">Saving an existing key changes its title and purpose.</p>
 </main>
 {{end}}

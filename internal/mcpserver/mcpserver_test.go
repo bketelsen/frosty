@@ -83,7 +83,7 @@ func names(t *testing.T) []string {
 }
 
 func TestToolListExact(t *testing.T) {
-	want := strings.Fields("status search_memory get_memory list_findings list_plans list_watches get_snapshot gh_runs gh_jobs gh_job_log gh_issue gh_discussion gh_pr_files gh_file gh_compare save_finding defer_finding resolve_finding save_initiative save_milestone link save_note save_watch pause_watch save_draft delete_draft list_drafts save_target list_targets submit_batch list_work get_work list_prs get_pr withdraw retry prioritize request_rerun request_pr_review get_pr_review cancel_pr_review list_pr_reviews list_reruns")
+	want := strings.Fields("status search_memory get_memory get_repository list_findings list_plans list_watches get_snapshot gh_runs gh_jobs gh_job_log gh_issue gh_discussion gh_pr_files gh_file gh_compare save_finding defer_finding resolve_finding save_initiative save_milestone link save_note save_watch pause_watch save_draft delete_draft list_drafts save_target list_targets submit_batch list_work get_work list_prs get_pr withdraw retry prioritize request_rerun request_pr_review get_pr_review cancel_pr_review list_pr_reviews list_reruns")
 	slices.Sort(want)
 	if got := names(t); !slices.Equal(got, want) {
 		t.Fatal(got)

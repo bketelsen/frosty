@@ -16,12 +16,14 @@ const button = (action, payload, confirm) => {
 };
 
 let listener;
+let submitListener;
 let live = [];
+let liveForms = [];
 const result = { textContent: "start" };
 globalThis.document = {
-  addEventListener: (type, fn) => { if (type === "click") listener = fn; },
+  addEventListener: (type, fn) => { if (type === "click") listener = fn; if (type === "submit") submitListener = fn; },
   getElementById: (id) => (id === "action-result" ? result : null),
-  querySelectorAll: () => live,
+  querySelectorAll: (selector) => (selector.startsWith("form") ? liveForms : live),
 };
 await import("../internal/web/static/actions.js");
 
@@ -144,4 +146,135 @@ test("a network error while reading a failed body shows the fixed text, no retry
   await tick();
   assert.equal(n, 1);
   assert.equal(result.textContent, "The action failed; check your connection.");
+});
+
+// Forms: fields stand in for FormData's entries, in document order.
+const form = (action, fields, arrays) => {
+  const f = attrs({ "data-action": action, ...(arrays ? { "data-arrays": arrays } : {}) });
+  f.fields = fields;
+  f.closest = () => f;
+  return f;
+};
+globalThis.FormData = class { constructor(f) { this.fields = f.fields; } [Symbol.iterator]() { return this.fields[Symbol.iterator](); } };
+const nav = { reloads: 0, assigned: [] };
+globalThis.location = { reload: () => { nav.reloads++; }, assign: (p) => { nav.assigned.push(p); } };
+const formReply = (status, body = "", headers = {}) => ({ ...reply(status, body), headers: { get: (k) => headers[k] ?? null } });
+const submit = async (f) => { let prevented = false; await submitListener({ target: f, preventDefault: () => { prevented = true; } }); return prevented; };
+
+test("a form posts its fields as JSON with arrays, then reloads", async () => {
+  const calls = [];
+  globalThis.fetch = async (path, init) => { calls.push([path, init]); return formReply(204); };
+  nav.reloads = 0;
+  const f = form("/repos/o/r/groups", [["purpose", "x"], ["groups", "a"], ["groups", "b"]], "groups");
+  assert.equal(await submit(f), true);
+  assert.equal(calls.length, 1);
+  const [path, init] = calls[0];
+  assert.equal(path, "/repos/o/r/groups");
+  assert.equal(init.method, "POST");
+  assert.equal(init.headers["Datastar-Request"], "true");
+  assert.equal(init.headers["Content-Type"], "application/json");
+  assert.deepEqual(JSON.parse(init.body), { groups: ["a", "b"], purpose: "x" });
+  assert.equal(nav.reloads, 1);
+  assert.equal(f.busy, null);
+});
+
+test("an array with nothing checked is sent as [] and Frosty-Location navigates", async () => {
+  let sent;
+  globalThis.fetch = async (path, init) => { sent = JSON.parse(init.body); return formReply(204, "", { "Frosty-Location": "/repos/o/r" }); };
+  nav.reloads = 0; nav.assigned = [];
+  await submit(form("/repos/add", [["repo", "o/r"]], "groups"));
+  assert.deepEqual(sent, { groups: [], repo: "o/r" });
+  assert.deepEqual(nav.assigned, ["/repos/o/r"]);
+  assert.equal(nav.reloads, 0);
+});
+
+test("a Frosty-Location that is not a path is ignored", async () => {
+  globalThis.fetch = async () => formReply(204, "", { "Frosty-Location": "https://example.com/" });
+  nav.reloads = 0; nav.assigned = [];
+  await submit(form("/repos/add", [["repo", "o/r"]]));
+  assert.deepEqual(nav.assigned, []);
+  assert.equal(nav.reloads, 1);
+});
+
+test("a failed form shows the answer and stays on the page", async () => {
+  globalThis.fetch = async () => formReply(400, "Use owner/name, for example frostyard/nsl.\n");
+  nav.reloads = 0; nav.assigned = [];
+  const f = form("/repos/add", [["repo", "https://github.com/o/r"]]);
+  await submit(f);
+  assert.equal(result.textContent, "Use owner/name, for example frostyard/nsl.");
+  assert.equal(nav.reloads, 0);
+  assert.equal(f.busy, null);
+  globalThis.fetch = async () => { throw new Error("offline"); };
+  await submit(f);
+  assert.equal(result.textContent, "The action failed; check your connection.");
+});
+
+test("a save keeps the page when another form has unsaved edits", async () => {
+  globalThis.fetch = async () => formReply(204);
+  nav.reloads = 0;
+  const saved = form("/repos/o/r/attributes", [["purpose", "x"]]);
+  const other = form("/repos/o/r/groups", [], "groups");
+  other.elements = [{ type: "checkbox", checked: true, defaultChecked: false }];
+  liveForms = [saved, other];
+  await submit(saved);
+  assert.equal(nav.reloads, 0);
+  assert.match(result.textContent, /unsaved changes/);
+  other.elements = [{ type: "checkbox", checked: false, defaultChecked: false }, { tagName: "SELECT", options: [{ selected: true, defaultSelected: true }] }, { type: "text", value: "a", defaultValue: "a" }];
+  await submit(saved);
+  assert.equal(nav.reloads, 1);
+  assert.equal(result.textContent, "");
+  liveForms = [];
+});
+
+test("a protocol-relative Frosty-Location is ignored", async () => {
+  globalThis.fetch = async () => formReply(204, "", { "Frosty-Location": "//example.com/x" });
+  nav.reloads = 0; nav.assigned = [];
+  await submit(form("/repos/add", [["repo", "o/r"]]));
+  assert.deepEqual(nav.assigned, []);
+  assert.equal(nav.reloads, 1);
+});
+
+const field = (value) => ({ type: "text", value, defaultValue: value, disabled: false });
+
+test("a form is locked while it saves and its saved values become the baseline", async () => {
+  let release;
+  globalThis.fetch = () => new Promise((r) => { release = () => r(formReply(204)); });
+  nav.reloads = 0;
+  const purpose = field("old");
+  const saved = form("/repos/o/r/attributes", [["purpose", "new"]]);
+  saved.elements = [purpose];
+  purpose.value = "new";
+  const other = form("/repos/o/r/groups", [], "groups");
+  const box = { type: "checkbox", checked: true, defaultChecked: false, disabled: false };
+  other.elements = [box];
+  liveForms = [saved, other];
+  const pending = submit(saved);
+  await tick();
+  assert.equal(purpose.disabled, true);
+  release();
+  await pending;
+  assert.equal(purpose.disabled, false);
+  assert.equal(purpose.defaultValue, "new");
+  assert.equal(nav.reloads, 0);
+  // Saving the other form next finds nothing unsaved, so the page reloads.
+  globalThis.fetch = async () => formReply(204);
+  await submit(other);
+  assert.equal(box.defaultChecked, true);
+  assert.equal(nav.reloads, 1);
+  liveForms = [];
+});
+
+test("adding a repository doesn't navigate away from unsaved edits", async () => {
+  globalThis.fetch = async () => formReply(204, "", { "Frosty-Location": "/repos/o/r" });
+  nav.reloads = 0; nav.assigned = [];
+  const add = form("/repos/add", [["repo", "o/r"]]);
+  const group = form("/groups/save", []);
+  group.elements = [field("")];
+  group.elements[0].value = "GUI apps";
+  liveForms = [add, group];
+  await submit(add);
+  assert.deepEqual(nav.assigned, []);
+  assert.equal(nav.reloads, 0);
+  assert.match(result.textContent, /\/repos\/o\/r/);
+  liveForms = [];
 });

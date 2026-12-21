@@ -243,6 +243,12 @@ func (a *API) SearchMemory(ctx context.Context, query string, limit int) ([]stor
 	return a.st.SearchMemory(ctx, query, limit)
 }
 
+// Repository reads a registered repository's attributes and groups. Agents
+// can read them; only the owner sets them, on the dashboard.
+func (a *API) Repository(ctx context.Context, repo string) (store.Repository, error) {
+	return a.st.Repository(ctx, repo)
+}
+
 func (a *API) GetMemory(ctx context.Context, ref string) (any, error) {
 	rec, err := a.st.GetMemory(ctx, ref)
 	if err != nil {

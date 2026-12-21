@@ -39,6 +39,7 @@ Docs are split by the question they answer:
 - [0024 — Carry a merge approval across a same-patch replay](adr/0024-carry-a-merge-approval-across-a-same-patch-replay.md)
 - [0025 — Bound each implement and review attempt](adr/0025-bound-each-implement-and-review-attempt.md)
 - [0026 — Publish a same-patch replay without a replay review, and carry an approval along its replay chain](adr/0026-publish-a-same-patch-replay-without-a-replay-review.md)
+- [0027 — Keep memory in a relational schema around repositories](adr/0027-keep-memory-in-a-relational-schema-around-repositories.md)
 
 ### Org-wide decisions
 

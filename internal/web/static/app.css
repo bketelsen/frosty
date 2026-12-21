@@ -208,3 +208,13 @@ footer.build a { color: inherit; }
 .clamp-more .less, .clamp-toggle:checked ~ .clamp-more .more { display: none; }
 .clamp-toggle:checked ~ .clamp-more .less { display: inline; }
 .clamp-toggle:focus-visible ~ .clamp-more { outline: 2px solid var(--ice); }
+.portfolio h2 { margin: 18px 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.portfolio form.panel { margin: 10px 0; }
+.repo-form label { display: block; margin: 0 0 8px; }
+.repo-form textarea, .repo-form select { display: block; margin-top: 4px; width: 100%; max-width: 40rem; }
+.repo-form fieldset { border: 0; padding: 0; margin: 0 0 8px; }
+.repo-form label.check { display: inline-flex; align-items: center; gap: 6px; margin-right: 14px; }
+.settings-list { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; margin: 10px 0; }
+.settings-list dt { color: var(--muted); }
+.settings-list dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.hint { color: var(--muted); font-size: 12px; }

@@ -103,6 +103,11 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/work/{id}/{action}", protect(http.HandlerFunc(s.workAction)))
 	mux.HandleFunc("GET /memory", s.memory)
 	mux.HandleFunc("GET /repos", s.repos)
+	mux.HandleFunc("GET /repos/{owner}/{name}", s.repo)
+	mux.Handle("/repos/add", protect(http.HandlerFunc(s.addRepository)))
+	mux.Handle("/repos/{owner}/{name}/attributes", protect(http.HandlerFunc(s.setRepositoryAttributes)))
+	mux.Handle("/repos/{owner}/{name}/groups", protect(http.HandlerFunc(s.setRepositoryGroups)))
+	mux.Handle("/groups/save", protect(http.HandlerFunc(s.saveGroup)))
 	mux.HandleFunc("GET /live/memory", s.liveMemory)
 	mux.Handle("/memory/watches/pause", protect(http.HandlerFunc(s.pauseWatch)))
 	if s.canCheck() {

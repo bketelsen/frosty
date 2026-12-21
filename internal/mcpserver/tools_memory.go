@@ -23,6 +23,10 @@ type refInput struct {
 	Ref string `json:"ref" jsonschema:"finding:key, initiative:key, milestone:key, note:id or watch:owner/repo"`
 }
 
+type repositoryInput struct {
+	Repo string `json:"repo" jsonschema:"owner/repo"`
+}
+
 type findingFilter struct {
 	paging
 	Repo   string `json:"repo,omitempty" jsonschema:"Filter by owner/repo"`
@@ -105,6 +109,21 @@ func memoryTools(s *mcp.Server, a *agentapi.API) {
 	})
 	add(s, "get_memory", "Read a memory record by reference.", func(ctx context.Context, in refInput) (string, error) {
 		return jsonResult(in.Page)(a.GetMemory(ctx, in.Ref))
+	})
+	add(s, "get_repository", "Read a repository's purpose, criticality, lifecycle, priority and groups. Brian sets these on the dashboard; agents cannot.", func(ctx context.Context, in repositoryInput) (string, error) {
+		repo, err := a.Repository(ctx, in.Repo)
+		if err != nil {
+			return "", err
+		}
+		// Scrub each value and then marshal. A pass over the serialized text
+		// can cut a line short or eat the backslash of an escaped quote.
+		repo.FullName, repo.Purpose = redact.Scrub(repo.FullName), redact.Scrub(repo.Purpose)
+		repo.Criticality, repo.Lifecycle, repo.Priority = redact.Scrub(repo.Criticality), redact.Scrub(repo.Lifecycle), redact.Scrub(repo.Priority)
+		for i, g := range repo.Groups {
+			repo.Groups[i] = redact.Scrub(g)
+		}
+		data, err := json.Marshal(repo)
+		return string(data), err
 	})
 	add(s, "list_findings", "List findings, newest first.", func(ctx context.Context, in findingFilter) (string, error) {
 		return jsonResult(in.Page)(a.FindingsWithLinks(ctx, in.Repo, in.Status))
