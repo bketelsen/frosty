@@ -14,7 +14,7 @@ template:
 	@if ! command -v node >/dev/null 2>&1; then echo "FAIL: make verify requires Node.js 22 or later and make; run: mise install"; exit 1; fi
 	@if [ "$(NODE_MAJOR)" = "" ] || [ "$(NODE_MAJOR)" -lt 22 ]; then echo "FAIL: make verify requires Node.js 22 or later and make (found: $$(node --version 2>/dev/null || echo missing)); run: mise install"; exit 1; fi
 	node scripts/check-template.mjs
-	node --test test/*.test.mjs
+	node --test --test-timeout=30000 test/*.test.mjs
 
 lint:
 	@test -z "$$(gofmt -l .)" || { echo "FAIL: gofmt needed:"; gofmt -l .; exit 1; }
