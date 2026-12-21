@@ -209,6 +209,10 @@ const HeadChanged = "PR head changed outside Frosty"
 // wait and its approval carries to a same-patch replay (ADR-0024).
 const BaseChangedCarried = "PR base changed before merge; the approval carries to a same-patch replay"
 
+// CINotRecorded is the CI summary of a merged or closed PR whose final head
+// never got a final CI result recorded.
+const CINotRecorded = "CI on the final head was not recorded"
+
 // ApplyPRNotice updates the PR and stops any in-flight wait in one transaction.
 // Ignore unrelated repositories, duplicate closes and unchanged synchronizations outside merge waits.
 func (s *Store) ApplyPRNotice(ctx context.Context, repo string, number int, action, head string, merged bool) error {
@@ -225,7 +229,12 @@ func (s *Store) ApplyPRNotice(ctx context.Context, repo string, number int, acti
 			if merged {
 				status = "merged"
 			}
-			err = tx.QueryRowContext(ctx, `UPDATE pull_requests SET state=?,updated_at=? WHERE repo=? AND number=? AND state='open' RETURNING task_id`, status, now, repo, number).Scan(&taskID)
+			err = tx.QueryRowContext(ctx, `UPDATE pull_requests SET state=?,updated_at=?,
+ ci_state=CASE WHEN ci_state IN ('passed','failed') AND head_sha=COALESCE(NULLIF(?,''),head_sha) THEN ci_state ELSE 'pending' END,
+ ci_summary=CASE WHEN ci_state IN ('passed','failed') AND head_sha=COALESCE(NULLIF(?,''),head_sha) THEN ci_summary ELSE ? END,
+ failures=CASE WHEN ci_state IN ('passed','failed') AND head_sha=COALESCE(NULLIF(?,''),head_sha) THEN failures ELSE '[]' END,
+ head_sha=COALESCE(NULLIF(?,''),head_sha)
+ WHERE repo=? AND number=? AND state='open' RETURNING task_id`, status, now, head, head, CINotRecorded, head, head, repo, number).Scan(&taskID)
 		case "base_changed":
 			status, reason = "stale_base", "PR base changed before merge"
 			err = tx.QueryRowContext(ctx, `UPDATE pull_requests SET ci_state='pending',ci_summary=?,failures='[]',updated_at=?

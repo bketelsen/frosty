@@ -22,7 +22,7 @@
   open or closed disclosures reset. */}}
   {{with .PR}}
   <section id="task-pr" class="panel">
-    <h2>{{template "pr-link" .}} {{if and .Draft (eq .State "open")}}Draft{{else}}{{.State}}{{end}} · CI {{.CIState}}</h2>
+    <h2>{{template "pr-link" .}} {{if and .Draft (eq .State "open")}}Draft{{else}}{{.State}}{{end}} · CI {{if and (ne .State "open") (eq .CIState "pending")}}not recorded{{else}}{{.CIState}}{{end}}</h2>
     <p>Head <code class="sha" title="{{.HeadSHA}}">{{shortSHA .HeadSHA}}</code></p>
     {{if and .CISummary (ne .CISummary $.Task.Error)}}<p>{{scrub .CISummary}}</p>{{end}}
     {{template "failing-checks" .}}
