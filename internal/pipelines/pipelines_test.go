@@ -364,7 +364,31 @@ func TestVersionThreeBoundsAgentStages(t *testing.T) {
 			t.Fatal("version 2 stages must keep running without a stage timeout")
 		}
 	}
-	if Current != 3 {
-		t.Fatal("new plans should use version 3")
+	if Current < 3 {
+		t.Fatal("new plans should keep the version 3 limits")
+	}
+}
+
+// Version 4 changes only what the updater does with a same-patch replay
+// (ADR-0026); it renders exactly the version 3 pipelines.
+func TestVersionFourRendersVersionThree(t *testing.T) {
+	if Current != 4 {
+		t.Fatal("new plans should use version 4")
+	}
+	p := Params{Coder: "one/coder", Reviewer: "two/reviewer", Check: "make verify", BaseSHA: strings.Repeat("a", 40), Title: "feat: x", MaxAttempts: 2, Version: 3}
+	for _, fn := range []func(Params) (map[string]any, error){Implement, Review, ReplayReview} {
+		three, err := fn(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		four := p
+		four.Version = 4
+		got, err := fn(four)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(three, got) {
+			t.Fatal("version 4 should render the version 3 pipelines", got)
+		}
 	}
 }

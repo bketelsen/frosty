@@ -155,6 +155,12 @@ func (u *Updater) resume(ctx context.Context, t store.Task, pr store.PR, p Plan)
 		if err = u.Mirrors.VerifyCandidate(ctx, t.Repo, rec.Base, rec.Commit); err != nil {
 			return err
 		}
+		if proof.SkipsReplayReview(p, rec) {
+			// The patch is the one already reviewed and approved; GitHub CI
+			// judges the new head before any merge (ADR-0026).
+			t.Candidate = rec.Commit
+			return u.update(ctx, t, rec.Old)
+		}
 		extra := maps.Clone(update)
 		extra["candidate"] = rec.Commit
 		if p.Pipelines >= 1 && rec.SamePatch {

@@ -546,7 +546,7 @@ func TestOutputBudgets(t *testing.T) {
 	long := strings.Repeat("é", 70000)
 	task := store.Task{Summary: "review " + long, PRSummary: "artifact " + long}
 	plan := delivery.Plan{Check: long, Spec: "spec"}
-	for _, c := range publish.Checks(task, plan, link) {
+	for _, c := range append(publish.Checks(task, plan, link, ""), publish.Checks(task, plan, link, "0123456789abcdef")...) {
 		checkTruncated(t, c.Summary)
 	}
 	got := publish.Body(task, plan, link)
@@ -561,7 +561,26 @@ func TestOutputBudgets(t *testing.T) {
 		t.Error("did not reserve space for spec")
 	}
 	task.PRSummary = strings.Repeat("`", 70000)
-	checkTruncated(t, publish.Checks(task, plan, link)[1].Text)
+	checkTruncated(t, publish.Checks(task, plan, link, "")[1].Text)
+}
+
+// A same-patch replay published without a replay review says so on its
+// head instead of claiming acceptance ran there (ADR-0026).
+func TestChecksForUnreviewedSamePatchReplay(t *testing.T) {
+	link := "https://dashboard.test/tasks/1"
+	task := store.Task{Candidate: "b", Summary: "looks good"}
+	plan := delivery.Plan{Check: "make verify"}
+	got := publish.Checks(task, plan, link, "0123456789abcdef")
+	if len(got) != 2 || strings.Contains(got[0].Summary, "Acceptance passed") ||
+		!strings.Contains(got[0].Summary, "Same patch as 0123456, replayed onto the new base. Frosty did not run acceptance on this head; CI checks it.") ||
+		!strings.Contains(got[0].Summary, "make verify") ||
+		!strings.Contains(got[1].Summary, "Verdict: approve (same patch as 0123456, not reviewed again)") || !strings.Contains(got[1].Summary, "looks good") {
+		t.Fatal(got)
+	}
+	plain := publish.Checks(task, plan, link, "")
+	if !strings.Contains(plain[0].Summary, "Acceptance passed") || !strings.Contains(plain[1].Summary, "Verdict: approve") || strings.Contains(plain[1].Summary, "same patch") {
+		t.Fatal(plain)
+	}
 }
 
 func TestPublishValidationMessage(t *testing.T) {

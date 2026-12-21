@@ -42,6 +42,12 @@ func (s *Store) BeginUpdate(ctx context.Context, id int64, r Replay) error {
 	return s.deliveryWrite(ctx, "started update", func(tx *sql.Tx) (string, error) {
 		now := stamp(time.Now())
 		var round int
+		var prior string
+		if err := tx.QueryRowContext(ctx, "SELECT status FROM tasks WHERE id=?", id).Scan(&prior); err == sql.ErrNoRows {
+			return "", ErrNotFound
+		} else if err != nil {
+			return "", err
+		}
 		// An inclusion preview does not rebuild the head. Keep its real parent
 		// for the next preview if the inclusion disappears before close.
 		base := r.Base
@@ -63,12 +69,18 @@ func (s *Store) BeginUpdate(ctx context.Context, id int64, r Replay) error {
 			return "", err
 		}
 		// A carried approval survives only a clean same-patch replay of the
-		// head it covered (ADR-0024). Every other update drops it.
+		// head it covered (ADR-0024), or of the replay it already follows while
+		// CI on that replay is running or has passed (ADR-0026). Every other
+		// update, including one after CI failed on the replay, drops it.
 		if r.Kind == "needs_verification" && r.SamePatch && r.Commit != "" {
-			if _, err = tx.ExecContext(ctx, "DELETE FROM carried_approvals WHERE task_id=? AND head<>?", id, r.Old); err != nil {
+			chained := ""
+			if prior == "ci" || prior == "your_review" {
+				chained = r.Old
+			}
+			if _, err = tx.ExecContext(ctx, "DELETE FROM carried_approvals WHERE task_id=? AND head<>? AND NOT (?<>'' AND replay_commit=?)", id, r.Old, chained, chained); err != nil {
 				return "", err
 			}
-			if _, err = tx.ExecContext(ctx, "UPDATE carried_approvals SET replay_commit=? WHERE task_id=? AND head=?", r.Commit, id, r.Old); err != nil {
+			if _, err = tx.ExecContext(ctx, "UPDATE carried_approvals SET replay_commit=? WHERE task_id=?", r.Commit, id); err != nil {
 				return "", err
 			}
 		} else if _, err = tx.ExecContext(ctx, "DELETE FROM carried_approvals WHERE task_id=?", id); err != nil {

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -33,6 +34,7 @@ type updateFixture struct {
 	comment     string
 	failComment bool
 	interrupt   context.CancelFunc
+	checks      []string // bodies of posted check runs, in order
 }
 
 func requireOK(t *testing.T, err error) {
@@ -125,6 +127,8 @@ func (f *updateFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "PATCH /repos/owner/repo/pulls/3":
 		fmt.Fprint(w, `{"number":3,"state":"closed"}`)
 	case "POST /repos/owner/repo/check-runs":
+		body, _ := io.ReadAll(r.Body)
+		f.checks = append(f.checks, string(body))
 		w.WriteHeader(201)
 	default:
 		if strings.HasSuffix(r.URL.Path, "/check-runs") {
@@ -145,7 +149,10 @@ func (f *updateFixture) refresh(t *testing.T, status string) store.Task {
 	return task
 }
 
+// Tests that review a same-patch replay pin version 3: version 4 publishes it
+// without a replay review (ADR-0026).
 func TestRefreshReplayApproved(t *testing.T) {
+	pinPipelines(t, 3)
 	f := newUpdate(t, 1, successful)
 	f.refresh(t, "your_review")
 	for _, name := range []string{"other", "more"} {
@@ -163,6 +170,7 @@ func TestRefreshReplayApproved(t *testing.T) {
 }
 
 func TestRefreshReplayNeedsCorrection(t *testing.T) {
+	pinPipelines(t, 3)
 	f := newUpdate(t, 3, func(ctx context.Context, s fakehost.Step) stageflow.Envelope {
 		env := successful(ctx, s)
 		if s.RunID == "run-3" {
@@ -212,23 +220,29 @@ func TestRefreshAlreadyIncludedClosesPR(t *testing.T) {
 }
 
 func TestRefreshResumesAfterRestart(t *testing.T) {
-	f := newUpdate(t, 3, successful)
-	f.move(t, "other", "ok")
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	f.mu.Lock()
-	f.interrupt = cancel
-	f.mu.Unlock()
-	if err := f.u.Refresh(ctx, f.pr.TaskID); !errors.Is(err, context.Canceled) {
-		t.Fatal(err)
-	}
-	// The push succeeded, but its synchronize notice beats the restarted worker.
-	next := git(t, f.remote, "rev-parse", f.pr.Branch)
-	requireOK(t, f.Store.ApplyPRNotice(t.Context(), f.pr.Repo, f.pr.Number, "synchronize", next, false))
-	f.u = &Updater{Runner: &Runner{BotIdentity: testBot, Store: f.Store, Mirrors: f.Mirrors, Helper: f.Helper, SF: f.SF, ProjectRoot: f.ProjectRoot}, Store: f.Store, Mirrors: f.Mirrors, Publisher: f.u.Publisher}
-	f.refresh(t, "ci")
-	if len(f.host.Starts()) != 3 {
-		t.Fatal("repeated review after lost push reply")
+	// Version 3 reviews the replay once; version 4 publishes it unreviewed.
+	for version, starts := range map[int]int{3: 3, 4: 2} {
+		t.Run(fmt.Sprint(version), func(t *testing.T) {
+			pinPipelines(t, version)
+			f := newUpdate(t, 3, successful)
+			f.move(t, "other", "ok")
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			f.mu.Lock()
+			f.interrupt = cancel
+			f.mu.Unlock()
+			if err := f.u.Refresh(ctx, f.pr.TaskID); !errors.Is(err, context.Canceled) {
+				t.Fatal(err)
+			}
+			// The push succeeded, but its synchronize notice beats the restarted worker.
+			next := git(t, f.remote, "rev-parse", f.pr.Branch)
+			requireOK(t, f.Store.ApplyPRNotice(t.Context(), f.pr.Repo, f.pr.Number, "synchronize", next, false))
+			f.u = &Updater{Runner: &Runner{BotIdentity: testBot, Store: f.Store, Mirrors: f.Mirrors, Helper: f.Helper, SF: f.SF, ProjectRoot: f.ProjectRoot}, Store: f.Store, Mirrors: f.Mirrors, Publisher: f.u.Publisher}
+			task := f.refresh(t, "ci")
+			if len(f.host.Starts()) != starts || task.Candidate != next {
+				t.Fatal("repeated review after lost push reply", len(f.host.Starts()))
+			}
+		})
 	}
 }
 
@@ -284,28 +298,34 @@ func TestReplayDecisionFailedAcceptance(t *testing.T) {
 }
 
 func TestRetryAfterDelayedUpdateNotice(t *testing.T) {
-	f := newUpdate(t, 2, successful)
-	f.move(t, "advance", "change")
-	f.mu.Lock()
-	f.failComment = true
-	f.mu.Unlock()
-	ctx := t.Context()
-	if err := f.u.Refresh(ctx, f.pr.TaskID); err == nil {
-		t.Fatal("expected comment failure")
-	}
-	next := git(t, f.remote, "rev-parse", f.pr.Branch)
-	if next == f.pr.HeadSHA {
-		t.Fatal("expected push")
-	}
-	requireOK(t, f.Store.ApplyPRNotice(ctx, f.pr.Repo, f.pr.Number, "synchronize", next, false))
-	requireOK(t, f.Store.RetryTask(ctx, f.pr.TaskID))
-	f.refresh(t, "ci")
-	if len(f.host.Starts()) != 3 {
-		t.Fatal("repeated replay")
+	for version, starts := range map[int]int{3: 3, 4: 2} {
+		t.Run(fmt.Sprint(version), func(t *testing.T) {
+			pinPipelines(t, version)
+			f := newUpdate(t, 2, successful)
+			f.move(t, "advance", "change")
+			f.mu.Lock()
+			f.failComment = true
+			f.mu.Unlock()
+			ctx := t.Context()
+			if err := f.u.Refresh(ctx, f.pr.TaskID); err == nil {
+				t.Fatal("expected comment failure")
+			}
+			next := git(t, f.remote, "rev-parse", f.pr.Branch)
+			if next == f.pr.HeadSHA {
+				t.Fatal("expected push")
+			}
+			requireOK(t, f.Store.ApplyPRNotice(ctx, f.pr.Repo, f.pr.Number, "synchronize", next, false))
+			requireOK(t, f.Store.RetryTask(ctx, f.pr.TaskID))
+			f.refresh(t, "ci")
+			if len(f.host.Starts()) != starts {
+				t.Fatal("repeated replay", len(f.host.Starts()))
+			}
+		})
 	}
 }
 
 func TestRefreshRecoversFailedCleanAcceptance(t *testing.T) {
+	pinPipelines(t, 3)
 	for _, verdict := range []string{"approve", "needs_scope"} {
 		t.Run(verdict, func(t *testing.T) {
 			f := trackUpdate(t, fixtureWithCheck(t, 2, func(ctx context.Context, s fakehost.Step) stageflow.Envelope {
@@ -333,6 +353,7 @@ func TestRefreshRecoversFailedCleanAcceptance(t *testing.T) {
 }
 
 func TestRefreshUsesRemainingBudgetAcrossSendBack(t *testing.T) {
+	pinPipelines(t, 3)
 	f := newUpdate(t, 3, func(ctx context.Context, s fakehost.Step) stageflow.Envelope {
 		env := successful(ctx, s)
 		if s.RunID == "run-3" || s.RunID == "run-7" {

@@ -2,6 +2,7 @@ package publish
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -99,6 +100,10 @@ func (p *Publisher) Update(ctx context.Context, id int64, old, next string) erro
 		if u.live.HeadSHA != old && u.live.HeadSHA != next {
 			return gitops.ErrBranchChanged
 		}
+		samePatchOf, err := p.replayedWithoutReview(ctx, u, old, next)
+		if err != nil {
+			return err
+		}
 		base := u.task.UpdateBase
 		if base == "" {
 			base = u.plan.BaseSHA
@@ -112,7 +117,7 @@ func (p *Publisher) Update(ctx context.Context, id int64, old, next string) erro
 				return errors.New("could not confirm the target branch still contains the reviewed base")
 			}
 		}
-		err := p.Mirrors.UpdateWithLeaseChecked(ctx, u.pr.Repo, old, next, u.pr.Branch, u.tok.Value, func() error {
+		err = p.Mirrors.UpdateWithLeaseChecked(ctx, u.pr.Repo, old, next, u.pr.Branch, u.tok.Value, func() error {
 			if err := p.dismissOldApprovals(ctx, u); err != nil {
 				return errDismissBeforePush
 			}
@@ -138,12 +143,28 @@ func (p *Publisher) Update(ctx context.Context, id int64, old, next string) erro
 			return err
 		}
 		link := fmt.Sprintf("%s/tasks/%d", strings.TrimRight(p.DashboardURL, "/"), id)
-		if err := p.postChecks(ctx, u.tok, u.task, u.plan, link, true, nil); err != nil {
+		if err := p.postChecks(ctx, u.tok, u.task, u.plan, link, samePatchOf, true, nil); err != nil {
 			return err
 		}
 		u.pr.HeadSHA, u.pr.Draft = next, live.Draft
 		return p.Store.CompleteUpdate(ctx, u.pr, old)
 	})
+}
+
+// replayedWithoutReview returns old when this update publishes the round's
+// same-patch replay of old that the updater did not review (ADR-0026), and ""
+// for any other update.
+func (p *Publisher) replayedWithoutReview(ctx context.Context, u updateTarget, old, next string) (string, error) {
+	steps, err := p.Store.Steps(ctx, u.task.ID)
+	if err != nil {
+		return "", err
+	}
+	var rec store.Replay
+	step := proof.FindStep(steps, u.task.Round, "replay")
+	if json.Unmarshal([]byte(step.Outcome), &rec) != nil || rec.Old != old || rec.Commit != next || !proof.SkipsReplayReview(u.plan, rec) {
+		return "", nil
+	}
+	return old, nil
 }
 
 // clearReadyLabel takes ready-for-human off before Frosty pushes a new head,

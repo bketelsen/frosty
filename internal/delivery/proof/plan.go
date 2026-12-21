@@ -41,6 +41,14 @@ func (p Plan) Params(remaining int) pipelines.Params {
 	return pipelines.Params{Title: p.Title, Coder: p.Coder, Reviewer: p.Reviewer, Check: p.Check, BaseSHA: p.BaseSHA, MaxAttempts: min(remaining, 10), Version: p.Pipelines}
 }
 
+// SkipsReplayReview says an update publishes its replay without a replay
+// review: from pipelines version 4, a clean replay whose patch equals the
+// reviewed head's (equal patch-ids). CI on the new head still decides before
+// any merge (ADR-0026).
+func SkipsReplayReview(p Plan, r store.Replay) bool {
+	return p.Pipelines >= 4 && r.Kind == "needs_verification" && r.SamePatch && r.Commit != ""
+}
+
 var titleHeader = regexp.MustCompile(`^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9][a-z0-9._/-]*\))?!?: \S`)
 
 func ValidateTitle(title string) error {
