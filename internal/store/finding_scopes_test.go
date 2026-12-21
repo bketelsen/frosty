@@ -169,3 +169,28 @@ func TestSaveFindingRepoOnUpdateKeepsOtherScopes(t *testing.T) {
 		t.Fatalf("a refused update changed the finding: %+v", got)
 	}
 }
+
+func TestSetFindingScopesRecordsItsEvent(t *testing.T) {
+	s := openStore(t, filepath.Join(t.TempDir(), "test.db"))
+	ctx := t.Context()
+	if _, err := s.SaveFinding(ctx, FindingInput{Key: "f", Repo: "o/app", Title: "T", Problem: "P"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetFindingScopes(ctx, "f", []MemoryScope{orgScope}); err != nil {
+		t.Fatal(err)
+	}
+	events, err := s.RecentEvents(ctx, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 || events[0].Kind != "memory.finding" || events[0].Summary != "Rescoped finding f" || events[0].Subject != "f" {
+		t.Fatalf("events = %+v, want one memory.finding event, Rescoped finding f", events)
+	}
+	// A refused change records nothing.
+	if _, err := s.SetFindingScopes(ctx, "f", nil); err == nil {
+		t.Fatal("empty scopes accepted")
+	}
+	if events, _ = s.RecentEvents(ctx, 5); len(events) != 1 {
+		t.Fatalf("a refused change recorded an event: %+v", events)
+	}
+}

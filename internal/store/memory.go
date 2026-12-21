@@ -423,8 +423,9 @@ func readFinding(ctx context.Context, q querier, key string) (Finding, error) {
 }
 
 // findingWrite runs fn in a write transaction and returns the finding as it
-// stands at the end of it.
-func (s *Store) findingWrite(ctx context.Context, key string, fn func(*sql.Tx) error) (f Finding, err error) {
+// stands at the end of it. A non-empty summary records an event in the same
+// transaction.
+func (s *Store) findingWrite(ctx context.Context, key, summary string, fn func(*sql.Tx) error) (f Finding, err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Finding{}, err
@@ -432,6 +433,12 @@ func (s *Store) findingWrite(ctx context.Context, key string, fn func(*sql.Tx) e
 	defer rollback(tx, &err)
 	if err = fn(tx); err != nil {
 		return Finding{}, err
+	}
+	if summary != "" {
+		event := Event{Kind: "memory.finding", Subject: redact.Scrub(key), Summary: redact.Scrub(summary)}
+		if _, err = insertEvent(ctx, tx, event); err != nil {
+			return Finding{}, err
+		}
 	}
 	if f, err = readFinding(ctx, tx, key); err != nil {
 		return Finding{}, err
@@ -464,7 +471,7 @@ func (s *Store) SaveFinding(ctx context.Context, in FindingInput) (Finding, erro
 		}
 		scopes = []MemoryScope{{Kind: scopeRepository, Repo: repo}}
 	}
-	return s.findingWrite(ctx, in.Key, func(tx *sql.Tx) error {
+	return s.findingWrite(ctx, in.Key, "", func(tx *sql.Tx) error {
 		var exists bool
 		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM findings WHERE key=?)", in.Key).Scan(&exists); err != nil {
 			return err
@@ -502,10 +509,10 @@ func (s *Store) SaveFinding(ctx context.Context, in FindingInput) (Finding, erro
 	})
 }
 
-// SetFindingScopes replaces a finding's scopes. A finding always keeps at
-// least one.
+// SetFindingScopes replaces a finding's scopes, recording its event in the
+// same transaction. A finding always keeps at least one scope.
 func (s *Store) SetFindingScopes(ctx context.Context, key string, scopes []MemoryScope) (Finding, error) {
-	return s.findingWrite(ctx, key, func(tx *sql.Tx) error {
+	return s.findingWrite(ctx, key, "Rescoped finding "+key, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, "UPDATE findings SET updated_at=? WHERE key=?", stamp(time.Now()), key)
 		if err != nil {
 			return err
@@ -545,7 +552,7 @@ func (s *Store) ResolveFinding(ctx context.Context, key, status, resolution stri
 		}
 		fixes = append(fixes, fix{repo, number})
 	}
-	_, err := s.findingWrite(ctx, key, func(tx *sql.Tx) error {
+	_, err := s.findingWrite(ctx, key, "", func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `UPDATE findings SET status=?,resolution=?,defer_reason='',revisit_when='',updated_at=? WHERE key=?`, status, resolution, stamp(time.Now()), key)
 		if err != nil {
 			return err

@@ -47,7 +47,7 @@
 <section class="panel" id="findings">
   <h2>Findings <span class="count">{{len .Findings}}</span></h2>
   {{range .Findings}}
-  <div class="row" id="finding-{{scrub .Key}}">
+  <div class="row" id="{{.Anchor}}">
     <div class="main">
       <div class="title">{{.Title}}</div>
       <div class="meta">{{template "scopes" .Scopes}}{{with .SourceURL}} · <a href="{{.}}" rel="noreferrer">Source</a>{{end}}{{with .Fixes}} · Fixed by {{range $i, $p := .}}{{if $i}}, {{end}}<a href="{{$p.URL}}" rel="noreferrer">{{$p.Ref}}</a>{{end}}{{end}}</div>
@@ -68,7 +68,7 @@
     <div class="links">{{.Done}}/{{len .Milestones}} milestones done</div>
     <div class="bar"><b style="width:{{.Percent}}%"></b></div>
     {{with .Next}}<div>Next · <b>{{.Title}}</b> · {{.Acceptance}}{{with .Prerequisites}} · after {{range $i, $k := .}}{{if $i}}, {{end}}{{scrub $k}}{{end}}{{end}}</div>{{end}}
-    {{with .Initiative.BlockedBy}}<div class="links">Blocked by {{range $i, $k := .}}{{if $i}}, {{end}}<a href="#finding-{{scrub $k}}">{{scrub $k}}</a>{{end}}</div>{{end}}
+    {{with .Blockers}}<div class="links">Blocked by {{range $i, $b := .}}{{if $i}}, {{end}}<a href="#{{$b.Anchor}}">{{scrub $b.Key}}</a>{{end}}</div>{{end}}
   </article>
   {{else}}<div class="empty">No plans yet.</div>{{end}}
 </section>

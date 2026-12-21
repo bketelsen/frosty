@@ -332,3 +332,43 @@ func TestMemoryPageScrubsFindingKeys(t *testing.T) {
 		t.Fatal("the page shows a credential-shaped finding key")
 	}
 }
+
+func TestMemoryPageFindingAnchorsAreDistinct(t *testing.T) {
+	st, h := testServer(t)
+	c := t.Context()
+	for _, k := range []string{"password=one", "password=two", "k"} {
+		if _, err := st.SaveFinding(c, store.FindingInput{Key: k, Repo: "a/b", Title: "T " + k, Problem: "P"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := st.SaveInitiative(c, store.InitiativeInput{Key: "i", Title: "Plan", Summary: "S", DoneWhen: "D", BlockedBy: []string{"k"}}); err != nil {
+		t.Fatal(err)
+	}
+	body := get(identified(h), "/memory").Body.String()
+	doc, err := html.Parse(strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]int{}
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		if n.Type == html.ElementNode {
+			for _, a := range n.Attr {
+				if a.Key == "id" && strings.HasPrefix(a.Val, "finding-") {
+					ids[a.Val]++
+				}
+			}
+		}
+		for ch := n.FirstChild; ch != nil; ch = ch.NextSibling {
+			walk(ch)
+		}
+	}
+	walk(doc)
+	if len(ids) != 3 {
+		t.Fatalf("finding ids = %v, want 3 distinct", ids)
+	}
+	href := hrefsByText(t, body)["k"]
+	if ids[strings.TrimPrefix(href, "#")] != 1 {
+		t.Fatalf("blocker k links to %q, which is no finding row (ids %v)", href, ids)
+	}
+}

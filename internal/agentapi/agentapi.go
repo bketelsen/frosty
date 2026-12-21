@@ -112,10 +112,10 @@ func (a *API) ResolveFinding(ctx context.Context, key, status, resolution string
 	return a.record(ctx, a.st.ResolveFinding(ctx, key, status, resolution, fixedBy), verb, "finding", key)
 }
 
-// SetFindingScopes replaces where a finding applies.
+// SetFindingScopes replaces where a finding applies. The store records the
+// event in the same transaction.
 func (a *API) SetFindingScopes(ctx context.Context, key string, scopes []store.MemoryScope) (store.Finding, error) {
-	f, err := a.st.SetFindingScopes(ctx, key, scopes)
-	return f, a.record(ctx, err, "Rescoped", "finding", key)
+	return a.st.SetFindingScopes(ctx, key, scopes)
 }
 
 func (a *API) SaveInitiative(ctx context.Context, in store.InitiativeInput) (store.Initiative, error) {

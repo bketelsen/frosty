@@ -120,11 +120,18 @@ func TestLinksBecomeRelations(t *testing.T) {
 		// Text naming each other would be a cycle, which the store refuses.
 		{"m4", "m5", ""},
 		{"m5", "m4", ""},
+		// Keys are exact: "build " names the key with the space, not "build".
+		{"build", "", ""},
+		{"build ", "", ""},
+		{"m6", "build ", ""},
+		// A credential-shaped key is never copied into a relation.
+		{"password=example", "", ""},
+		{"m7", "password=example", ""},
 	} {
 		mustExec(t, db, `INSERT INTO milestones(key,initiative,title,acceptance,evidence,status,prerequisites,position,created_at,updated_at)
  VALUES(?,'i','T','A',?,'planned',?,1,?,?)`, m.key, m.evidence, m.prerequisites, at, at)
 	}
-	for _, f := range []string{"f", "g"} {
+	for _, f := range []string{"f", "g", "token=abcdefabcdef"} {
 		mustExec(t, db, `INSERT INTO findings(key,repo,title,problem,source_url,status,created_at,updated_at)
  VALUES(?,'o/app','T','P','','open',?,?)`, f, at, at)
 	}
@@ -135,6 +142,7 @@ func TestLinksBecomeRelations(t *testing.T) {
 		{"initiative:i", "finding:g", "blocked by: reason"},
 		{"milestone:m1", "url:https://example.test/batches/3", "to be delivered by batch 3"},
 		{"initiative:i", "finding:missing", "blocked by"},
+		{"initiative:i", "finding:token=abcdefabcdef", "blocked by"},
 	} {
 		mustExec(t, db, "INSERT INTO links(from_ref,to_ref,relation,url,created_at) VALUES(?,?,?,'',?)", l[0], l[1], l[2], at)
 	}
@@ -143,12 +151,13 @@ func TestLinksBecomeRelations(t *testing.T) {
 	}
 
 	s := openStore(t, path)
-	if got := rowStrings(t, s, "SELECT milestone||'>'||prerequisite FROM milestone_dependencies ORDER BY 1"); !slices.Equal(got, []string{"m2>m1"}) {
+	if got := rowStrings(t, s, "SELECT milestone||'>'||prerequisite||'|' FROM milestone_dependencies ORDER BY 1"); !slices.Equal(got, []string{"m2>m1|", "m6>build |"}) {
 		t.Fatalf("milestone_dependencies = %v", got)
 	}
-	if got := rowStrings(t, s, "SELECT key||'='||evidence FROM milestones ORDER BY key"); !slices.Equal(got, []string{
+	if got := rowStrings(t, s, "SELECT key||'='||evidence FROM milestones WHERE key NOT IN ('build','build ','password=example') ORDER BY key"); !slices.Equal(got, []string{
 		"m1=", "m2=shipped", "m3=e\n\nPrerequisites (text): None known. Titles conform.",
 		"m4=Prerequisites (text): m5", "m5=Prerequisites (text): m4",
+		"m6=", "m7=Prerequisites (text): [redacted]",
 	}) {
 		t.Fatalf("milestone evidence = %q", got)
 	}
@@ -164,8 +173,8 @@ func TestLinksBecomeRelations(t *testing.T) {
 	if got := rowStrings(t, s, "SELECT initiative||'|'||finding_key FROM initiative_blockers"); !slices.Equal(got, []string{"i|g"}) {
 		t.Fatalf("initiative_blockers = %v", got)
 	}
-	if n := countRows(t, s, "links_legacy"); n != 5 {
-		t.Fatalf("links_legacy = %d rows, want 5", n)
+	if n := countRows(t, s, "links_legacy"); n != 6 {
+		t.Fatalf("links_legacy = %d rows, want 6", n)
 	}
 	if got := rowStrings(t, s, "SELECT name FROM sqlite_master WHERE name='links'"); len(got) != 0 {
 		t.Fatal("the links table is still there")

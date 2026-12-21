@@ -101,12 +101,16 @@ CREATE TABLE milestone_dependencies (
 );
 CREATE INDEX milestone_dependencies_prerequisite ON milestone_dependencies(prerequisite);
 
--- Prerequisite text that is exactly another milestone's key becomes a row;
--- any other text, a list of keys included, is kept in the milestone's
--- evidence. Rows that would form a cycle, which the store refuses, are kept
--- as text too.
+-- Prerequisite text that names another milestone's key becomes a row: the
+-- exact key, or the trimmed text when no key matches exactly. Any other
+-- text, a list of keys included, is kept in the milestone's evidence. Keys
+-- that look like credentials, which the store refuses as relation keys, and
+-- rows that would form a cycle, which the store also refuses, stay text.
 INSERT INTO milestone_dependencies(milestone, prerequisite)
-    SELECT m.key, p.key FROM milestones m JOIN milestones p ON p.key = trim(m.prerequisites) AND p.key <> m.key;
+    SELECT m.key, p.key FROM milestones m JOIN milestones p
+        ON p.key <> m.key AND frosty_scrub(p.key) = p.key
+       AND (p.key = m.prerequisites
+            OR (p.key = trim(m.prerequisites) AND NOT EXISTS (SELECT 1 FROM milestones x WHERE x.key = m.prerequisites)));
 WITH RECURSIVE reach(start, k) AS (
     SELECT milestone, prerequisite FROM milestone_dependencies
     UNION SELECT r.start, d.prerequisite FROM reach r JOIN milestone_dependencies d ON d.milestone = r.k)
@@ -169,12 +173,15 @@ CREATE TABLE initiative_blockers (
 );
 CREATE INDEX initiative_blockers_finding ON initiative_blockers(finding_key);
 
--- "initiative:I blocked by finding:K" links, where both exist.
+-- "initiative:I blocked by finding:K" links, where both exist and neither
+-- key looks like a credential.
 INSERT OR IGNORE INTO initiative_blockers(initiative, finding_key)
     SELECT substr(from_ref, 12), substr(to_ref, 9) FROM links
      WHERE from_ref LIKE 'initiative:%' AND to_ref LIKE 'finding:%' AND relation LIKE 'blocked by%'
        AND substr(from_ref, 12) IN (SELECT key FROM initiatives)
-       AND substr(to_ref, 9) IN (SELECT key FROM findings);
+       AND substr(to_ref, 9) IN (SELECT key FROM findings)
+       AND frosty_scrub(substr(from_ref, 12)) = substr(from_ref, 12)
+       AND frosty_scrub(substr(to_ref, 9)) = substr(to_ref, 9);
 
 -- The rest (milestone-to-batch URLs of a dropped initiative) stays as history.
 ALTER TABLE links RENAME TO links_legacy;
