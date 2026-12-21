@@ -87,7 +87,7 @@ func TestScrubValuesKeepsJSONValid(t *testing.T) {
 	if out != `{"n":12345678901234567890}` {
 		t.Fatalf("ScrubValues changed a large number: %s", out)
 	}
-	for _, bad := range []string{`{`, ``, `{"a":1}}`, `[1,`} {
+	for _, bad := range []string{`{`, ``, `{"a":1}}`, `[1,`, `1 2`, `{} {}`, `"a" "b"`} {
 		if _, err := ScrubValues([]byte(bad)); err == nil {
 			t.Fatalf("ScrubValues accepted invalid JSON %q", bad)
 		}

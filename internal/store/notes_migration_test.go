@@ -91,19 +91,15 @@ func TestNotesBecomeMemories(t *testing.T) {
 		when, body         string
 	}{
 		2: {"fact", "o/app onboarding", "gh api", []MemoryScope{repoScope("o/app")}, "2026-12-20T11:00:00Z", ""},
-		3: {"decision", "Decision: no workflow edits", "Brian (note scope: frosty)", []MemoryScope{orgScope}, "2026-12-20T12:00:00Z", ""},
-		4: {"fact", "Unregistered repository", "gh api (note scope: o/unregistered)", []MemoryScope{orgScope}, "2026-12-20T13:00:00Z", ""},
-		// "decision" in the title, but the source doesn't name Brian.
-		5: {"fact", "A list of DECISIONS", "note 4", []MemoryScope{orgScope}, "2026-12-20T14:00:00Z", ""},
-		6: {"fact", "Tab-padded scope", "gh api", []MemoryScope{repoScope("o/app")}, "2026-12-20T15:00:00Z", ""},
-		// Brian is the source, but the title isn't marked as a decision.
-		7: {"fact", "No decision yet", "Brian, in chat (note scope: frosty)", []MemoryScope{orgScope}, "2026-12-20T16:00:00Z", ""},
-		8: {"fact", "note 7", "note 7 (note scope: frosty)", []MemoryScope{orgScope}, "2026-12-20T17:00:00Z", "body \t\n"},
-		9: {"decision", "Dashboard: Brian's decisions", "Brian's answers", []MemoryScope{repoScope("o/app")}, "2026-12-20T18:00:00Z", ""},
-		// Marked as a decision, but the source doesn't start with Brian.
+		// No note becomes a decision, however it is titled or sourced.
+		3:  {"fact", "Decision: no workflow edits", "Brian (note scope: frosty)", []MemoryScope{orgScope}, "2026-12-20T12:00:00Z", ""},
+		4:  {"fact", "Unregistered repository", "gh api (note scope: o/unregistered)", []MemoryScope{orgScope}, "2026-12-20T13:00:00Z", ""},
+		5:  {"fact", "A list of DECISIONS", "note 4", []MemoryScope{orgScope}, "2026-12-20T14:00:00Z", ""},
+		6:  {"fact", "Tab-padded scope", "gh api", []MemoryScope{repoScope("o/app")}, "2026-12-20T15:00:00Z", ""},
+		7:  {"fact", "No decision yet", "Brian, in chat (note scope: frosty)", []MemoryScope{orgScope}, "2026-12-20T16:00:00Z", ""},
+		8:  {"fact", "note 7", "note 7 (note scope: frosty)", []MemoryScope{orgScope}, "2026-12-20T17:00:00Z", "body \t\n"},
+		9:  {"fact", "Dashboard: Brian's decisions", "Brian's answers", []MemoryScope{repoScope("o/app")}, "2026-12-20T18:00:00Z", ""},
 		10: {"fact", "Decision: from an agent", "agent summary of Brian", []MemoryScope{repoScope("o/app")}, "2026-12-20T19:00:00Z", ""},
-		// Mentions Brian's decision without being one, and a source that only
-		// starts with the letters of his name.
 		12: {"fact", "Waiting for Brian's decision", "Brian, in chat", []MemoryScope{repoScope("o/app")}, "2026-12-20T20:00:00Z", ""},
 		13: {"fact", "Decision: someone else's", "Brianna, in chat", []MemoryScope{repoScope("o/app")}, "2026-12-20T21:00:00Z", ""},
 	}

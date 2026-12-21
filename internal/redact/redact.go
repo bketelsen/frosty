@@ -136,9 +136,15 @@ func ScrubValues(raw []byte) (string, error) {
 			next()
 			buf.WriteString("null")
 		}
+		if len(stack) == 0 {
+			break // one complete value; anything after it is refused below
+		}
 	}
 	if len(stack) != 0 || buf.Len() == 0 {
 		return "", errors.New("invalid JSON")
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return "", errors.New("invalid JSON: more than one value")
 	}
 	return buf.String(), nil
 }

@@ -1,8 +1,8 @@
 -- Memory schema phase 2, part 3: every note becomes a memory, and notes go.
--- Type: decision only when the title is marked as one ("Decision: ..." or
--- "...: Brian's decisions ...") and the source attributes it to Brian ("Brian",
--- "Brian, ..." or "Brian's ..."), since decisions come only from his words;
--- anything else, ambiguous notes included, is a fact. Scope: the
+-- Type: every note becomes a fact. Decisions come only from Brian's words
+-- (ADR-0027), and a note's title and source can't show that reliably, so the
+-- decisions among the notes are recorded again through the normal path:
+-- superseding the fact with a decision that cites when and where he said it. Scope: the
 -- repository the note names, when it is registered, otherwise the org, with
 -- the note's scope text kept in the source so the broadening can be seen and
 -- corrected. Text is scrubbed with frosty_scrub (redact.Scrub), as agent
@@ -15,9 +15,7 @@ CREATE TEMP TABLE note_memory AS
 
 INSERT INTO memories(id, type, title, body, source, created_at, updated_at)
 SELECT nm.memory_id,
-       CASE WHEN (lower(n.title) LIKE 'decision:%' OR lower(n.title) LIKE '%: brian''s decisions%')
-                 AND (lower(n.source) = 'brian' OR lower(n.source) LIKE 'brian,%' OR lower(n.source) LIKE 'brian''s %')
-            THEN 'decision' ELSE 'fact' END,
+       'fact',
        -- A blank title or source falls back to "note N". length() stops at a
        -- NUL, as the destination CHECKs do.
        CASE WHEN length(trim(n.title, ' ' || char(9, 10, 13))) > 0 THEN frosty_scrub(n.title) ELSE 'note ' || n.id END,
