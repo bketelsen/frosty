@@ -60,6 +60,9 @@ func (s *Store) AdoptExternalPR(ctx context.Context, e ExternalPR, by string) (i
 				fmt.Sprintf("external:%s#%d@%s", repo, e.Number, e.Head), now, now, by).Scan(&batch); err != nil {
 				return "", err
 			}
+			if err = ensureRepository(ctx, tx, repo); err != nil {
+				return "", err
+			}
 			err = tx.QueryRowContext(ctx, `INSERT INTO tasks(batch_id,position,name,title,repo,plan_json,plan_digest,status,budget,created_at,updated_at,external)
  VALUES(?,1,?,?,?,?, '','your_review',1,?,?,1) RETURNING id`, batch, fmt.Sprintf("%s#%d", repo, e.Number), title, repo, string(plan), now, now).Scan(&id)
 			if err != nil {

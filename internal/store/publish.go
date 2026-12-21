@@ -60,6 +60,9 @@ func savePR(ctx context.Context, tx *sql.Tx, p PR) error {
 	if p.CreatedAt.IsZero() {
 		p.CreatedAt = now
 	}
+	if err = ensureRepository(ctx, tx, repo); err != nil {
+		return err
+	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO pull_requests (`+prCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
  ON CONFLICT(task_id) DO UPDATE SET repo=excluded.repo,number=excluded.number,url=excluded.url,branch=excluded.branch,
  head_sha=excluded.head_sha,base_branch=excluded.base_branch,state=excluded.state,draft=excluded.draft,
