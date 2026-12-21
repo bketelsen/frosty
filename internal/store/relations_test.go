@@ -191,3 +191,27 @@ func TestSearchMemoryFindsMilestonesByPrerequisite(t *testing.T) {
 		t.Fatalf("SearchMemory(first-step) = %v, want milestone:m2", refs)
 	}
 }
+
+func TestRelationKeysAreExact(t *testing.T) {
+	s := relationsStore(t)
+	mustMilestone(t, s, "build ", nil)
+	mustMilestone(t, s, "build", nil)
+	if m := mustMilestone(t, s, "ship", []string{"build "}); !slices.Equal(m.Prerequisites, []string{"build "}) {
+		t.Fatalf("prerequisites = %q, want the exact key \"build \"", m.Prerequisites)
+	}
+	_, err := milestone(t, s, "ship", "T", []string{" "})
+	wantFieldError(t, err, "prerequisites")
+}
+
+func TestRelationKeysRefuseCredentials(t *testing.T) {
+	s := relationsStore(t)
+	ctx := t.Context()
+	// Keys stored before this check could hold one.
+	if _, err := s.SaveFinding(ctx, FindingInput{Key: "password=example", Repo: "o/app", Title: "T", Problem: "P"}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := s.SaveInitiative(ctx, InitiativeInput{Key: "i", Title: "I", Summary: "S", DoneWhen: "D", BlockedBy: []string{"password=example"}})
+	wantFieldError(t, err, "blocked_by")
+	_, err = milestone(t, s, "m", "T", []string{"token=abcdefabcdef"})
+	wantFieldError(t, err, "prerequisites")
+}

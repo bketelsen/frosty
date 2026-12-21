@@ -117,6 +117,9 @@ func TestLinksBecomeRelations(t *testing.T) {
 		{"m1", "", ""},
 		{"m2", "m1", "shipped"},
 		{"m3", "None known. Titles conform.", "e"},
+		// Text naming each other would be a cycle, which the store refuses.
+		{"m4", "m5", ""},
+		{"m5", "m4", ""},
 	} {
 		mustExec(t, db, `INSERT INTO milestones(key,initiative,title,acceptance,evidence,status,prerequisites,position,created_at,updated_at)
  VALUES(?,'i','T','A',?,'planned',?,1,?,?)`, m.key, m.evidence, m.prerequisites, at, at)
@@ -127,6 +130,8 @@ func TestLinksBecomeRelations(t *testing.T) {
 	}
 	for _, l := range [][3]string{
 		{"finding:f", "pr:Frostyard/NSL#142", "fixed by"},
+		// The old link tool accepted a signed number (strconv.Atoi).
+		{"finding:f", "pr:o/app#+4", "fixed by"},
 		{"initiative:i", "finding:g", "blocked by: reason"},
 		{"milestone:m1", "url:https://example.test/batches/3", "to be delivered by batch 3"},
 		{"initiative:i", "finding:missing", "blocked by"},
@@ -143,13 +148,14 @@ func TestLinksBecomeRelations(t *testing.T) {
 	}
 	if got := rowStrings(t, s, "SELECT key||'='||evidence FROM milestones ORDER BY key"); !slices.Equal(got, []string{
 		"m1=", "m2=shipped", "m3=e\n\nPrerequisites (text): None known. Titles conform.",
+		"m4=Prerequisites (text): m5", "m5=Prerequisites (text): m4",
 	}) {
 		t.Fatalf("milestone evidence = %q", got)
 	}
 	if hasColumn(t, s, "milestones", "prerequisites") {
 		t.Fatal("milestones still has a prerequisites column")
 	}
-	if got := rowStrings(t, s, "SELECT finding_key||'|'||repo||'|'||number FROM finding_fixes"); !slices.Equal(got, []string{"f|frostyard/nsl|142"}) {
+	if got := rowStrings(t, s, "SELECT finding_key||'|'||repo||'|'||number FROM finding_fixes ORDER BY 1"); !slices.Equal(got, []string{"f|frostyard/nsl|142", "f|o/app|4"}) {
 		t.Fatalf("finding_fixes = %v", got)
 	}
 	if got := rowStrings(t, s, "SELECT full_name FROM repositories WHERE full_name='frostyard/nsl'"); len(got) != 1 {
@@ -158,8 +164,8 @@ func TestLinksBecomeRelations(t *testing.T) {
 	if got := rowStrings(t, s, "SELECT initiative||'|'||finding_key FROM initiative_blockers"); !slices.Equal(got, []string{"i|g"}) {
 		t.Fatalf("initiative_blockers = %v", got)
 	}
-	if n := countRows(t, s, "links_legacy"); n != 4 {
-		t.Fatalf("links_legacy = %d rows, want 4", n)
+	if n := countRows(t, s, "links_legacy"); n != 5 {
+		t.Fatalf("links_legacy = %d rows, want 5", n)
 	}
 	if got := rowStrings(t, s, "SELECT name FROM sqlite_master WHERE name='links'"); len(got) != 0 {
 		t.Fatal("the links table is still there")

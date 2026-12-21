@@ -263,21 +263,25 @@ func hrefsByText(t *testing.T, page string) map[string]string {
 func TestMemoryPageShowsFindingScopes(t *testing.T) {
 	st, h := testServer(t)
 	c := t.Context()
-	if _, err := st.SaveGroup(c, store.GroupInput{Key: "gui-apps", Title: "GUI apps"}); err != nil {
-		t.Fatal(err)
+	for _, g := range []string{"gui-apps", "org"} {
+		if _, err := st.SaveGroup(c, store.GroupInput{Key: g, Title: g}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for key, scopes := range map[string][]store.MemoryScope{
-		"by-repo":  {{Kind: "repository", Repo: "o/app"}},
-		"by-group": {{Kind: "group", Group: "gui-apps"}},
-		"by-org":   {{Kind: "org"}},
+		"by-repo":      {{Kind: "repository", Repo: "o/app"}},
+		"by-group":     {{Kind: "group", Group: "gui-apps"}},
+		"by-org":       {{Kind: "org"}},
+		"by-org-group": {{Kind: "group", Group: "org"}},
 	} {
 		if _, err := st.SaveFinding(c, store.FindingInput{Key: key, Scopes: scopes, Title: "Title " + key, Problem: "P"}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	body := get(identified(h), "/memory").Body.String()
-	for key, scope := range map[string]string{"by-repo": "o/app", "by-group": "gui-apps", "by-org": "org"} {
-		_, row, ok := strings.Cut(body, "Title "+key)
+	// A group may be named org; the org scope reads "whole org".
+	for key, scope := range map[string]string{"by-repo": "o/app", "by-group": "gui-apps", "by-org": "whole org", "by-org-group": "org"} {
+		_, row, ok := strings.Cut(body, "Title "+key+"<")
 		if !ok {
 			t.Fatalf("finding %s missing", key)
 		}
@@ -316,5 +320,15 @@ func TestMemoryPageShowsRelations(t *testing.T) {
 			t.Fatalf("missing or out of order %q", want)
 		}
 		body = tail
+	}
+}
+
+func TestMemoryPageScrubsFindingKeys(t *testing.T) {
+	st, h := testServer(t)
+	if _, err := st.SaveFinding(t.Context(), store.FindingInput{Key: "password=example", Repo: "a/b", Title: "T", Problem: "P"}); err != nil {
+		t.Fatal(err)
+	}
+	if body := get(identified(h), "/memory").Body.String(); strings.Contains(body, "password=example") {
+		t.Fatal("the page shows a credential-shaped finding key")
 	}
 }

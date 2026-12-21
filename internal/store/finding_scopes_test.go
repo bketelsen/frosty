@@ -142,3 +142,30 @@ func TestSearchMemoryFindsFindingsByScope(t *testing.T) {
 		}
 	}
 }
+
+func TestSaveFindingRepoOnUpdateKeepsOtherScopes(t *testing.T) {
+	s := openStore(t, filepath.Join(t.TempDir(), "test.db"))
+	ctx := t.Context()
+	if _, err := s.SaveGroup(ctx, GroupInput{Key: "g", Title: "G"}); err != nil {
+		t.Fatal(err)
+	}
+	both := []MemoryScope{{Kind: "group", Group: "g"}, repoScope("o/app")}
+	if _, err := s.SaveFinding(ctx, FindingInput{Key: "f", Scopes: both, Title: "T", Problem: "P"}); err != nil {
+		t.Fatal(err)
+	}
+	// Agents send repo on routine updates; a repository it already has
+	// keeps every scope.
+	f, err := s.SaveFinding(ctx, FindingInput{Key: "f", Repo: "O/App", Title: "T2", Problem: "P", Status: "in_progress"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Title != "T2" || f.Status != "in_progress" || !reflect.DeepEqual(f.Scopes, both) {
+		t.Fatalf("update with its own repo = %+v, want the title and status changed and both scopes kept", f)
+	}
+	// Another repository would change where it applies: that's set_finding_scopes.
+	_, err = s.SaveFinding(ctx, FindingInput{Key: "f", Repo: "o/other", Title: "T3", Problem: "P"})
+	wantFieldError(t, err, "repo")
+	if got, _ := s.GetMemory(ctx, "finding:f"); got.(Finding).Title != "T2" || !reflect.DeepEqual(got.(Finding).Scopes, both) {
+		t.Fatalf("a refused update changed the finding: %+v", got)
+	}
+}

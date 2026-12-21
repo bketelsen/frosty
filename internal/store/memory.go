@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/bketelsen/frosty/internal/ghrepo"
+	"github.com/bketelsen/frosty/internal/redact"
 )
 
 var ErrNotFound = errors.New("store: not found")
@@ -452,13 +453,13 @@ func (s *Store) SaveFinding(ctx context.Context, in FindingInput) (Finding, erro
 	if err := statusOK(in.Status, "open", "in_progress", "resolved", "dismissed"); err != nil {
 		return Finding{}, err
 	}
-	scopes := in.Scopes
+	scopes, repo := in.Scopes, ""
 	if strings.TrimSpace(in.Repo) != "" {
 		if scopes != nil {
 			return Finding{}, &ValidationError{"scopes", "give scopes or repo, not both"}
 		}
-		repo, err := repository(in.Repo)
-		if err != nil {
+		var err error
+		if repo, err = repository(strings.TrimSpace(in.Repo)); err != nil {
 			return Finding{}, err
 		}
 		scopes = []MemoryScope{{Kind: scopeRepository, Repo: repo}}
@@ -470,6 +471,19 @@ func (s *Store) SaveFinding(ctx context.Context, in FindingInput) (Finding, erro
 		}
 		if !exists && scopes == nil {
 			return &ValidationError{"scopes", "a new finding needs scopes, or repo for one repository"}
+		}
+		if exists && repo != "" {
+			// Agents send repo on routine updates. A repository the finding
+			// already applies to keeps all its scopes; any other would change
+			// where it applies, which is set_finding_scopes' job.
+			var has bool
+			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM finding_scopes WHERE finding_key=? AND kind='repository' AND repo=?)", in.Key, repo).Scan(&has); err != nil {
+				return err
+			}
+			if !has {
+				return &ValidationError{"repo", "finding " + in.Key + " doesn't apply to " + repo + "; use set_finding_scopes to change where it applies"}
+			}
+			scopes = nil
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO findings(key,title,problem,source_url,status,created_at,updated_at)
  VALUES(?1,?2,?3,?4,coalesce(nullif(?5,''),'open'),?6,?6)
@@ -584,13 +598,17 @@ func scanInitiative(r scanner) (Initiative, error) {
 	return i, err
 }
 
-// keyList trims keys and drops duplicates; an empty key is refused.
+// keyList drops duplicate keys. Keys are matched exactly, as they were
+// saved; a blank key, or one that holds what looks like a credential, is
+// refused, since relation keys are shown on the dashboard.
 func keyList(field string, keys []string) ([]string, error) {
 	out := make([]string, 0, len(keys))
 	for _, k := range keys {
-		k = strings.TrimSpace(k)
-		if k == "" {
+		if strings.TrimSpace(k) == "" {
 			return nil, &ValidationError{field, "an empty key"}
+		}
+		if redact.Scrub(k) != k {
+			return nil, &ValidationError{field, "a key that looks like it holds a credential"}
 		}
 		if !slices.Contains(out, k) {
 			out = append(out, k)

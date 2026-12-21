@@ -102,9 +102,16 @@ CREATE TABLE milestone_dependencies (
 CREATE INDEX milestone_dependencies_prerequisite ON milestone_dependencies(prerequisite);
 
 -- Prerequisite text that is exactly another milestone's key becomes a row;
--- any other text is kept in the milestone's evidence.
+-- any other text, a list of keys included, is kept in the milestone's
+-- evidence. Rows that would form a cycle, which the store refuses, are kept
+-- as text too.
 INSERT INTO milestone_dependencies(milestone, prerequisite)
     SELECT m.key, p.key FROM milestones m JOIN milestones p ON p.key = trim(m.prerequisites) AND p.key <> m.key;
+WITH RECURSIVE reach(start, k) AS (
+    SELECT milestone, prerequisite FROM milestone_dependencies
+    UNION SELECT r.start, d.prerequisite FROM reach r JOIN milestone_dependencies d ON d.milestone = r.k)
+DELETE FROM milestone_dependencies
+ WHERE EXISTS (SELECT 1 FROM reach WHERE reach.start = milestone_dependencies.prerequisite AND reach.k = milestone_dependencies.milestone);
 UPDATE milestones
    SET evidence = CASE WHEN length(trim(evidence)) = 0 THEN '' ELSE evidence || char(10, 10) END
                || 'Prerequisites (text): ' || frosty_scrub(trim(prerequisites))
@@ -138,9 +145,9 @@ CREATE TABLE finding_fixes (
 CREATE INDEX finding_fixes_repo ON finding_fixes(repo, number);
 
 -- "finding:K fixed by pr:owner/repo#N" links, for findings that exist and
--- refs that parse.
+-- refs that parse. N may carry a plus sign, which the old link tool accepted.
 CREATE TEMP TABLE fix_refs AS
-    SELECT finding_key, repo, CAST(num AS INTEGER) AS number FROM (
+    SELECT finding_key, repo, CAST(ltrim(num, '+') AS INTEGER) AS number FROM (
         SELECT substr(from_ref, 9) AS finding_key,
                lower(substr(to_ref, 4, instr(to_ref, '#') - 4)) AS repo,
                substr(to_ref, instr(to_ref, '#') + 1) AS num
@@ -148,7 +155,8 @@ CREATE TEMP TABLE fix_refs AS
          WHERE from_ref LIKE 'finding:%' AND to_ref LIKE 'pr:%#%' AND relation LIKE 'fixed by%')
      WHERE finding_key IN (SELECT key FROM findings)
        AND repo GLOB '?*/?*' AND repo NOT GLOB '*/*/*' AND repo NOT GLOB '*[^a-z0-9._/-]*'
-       AND num GLOB '[0-9]*' AND num NOT GLOB '*[^0-9]*' AND CAST(num AS INTEGER) > 0;
+       AND ltrim(num, '+') GLOB '[0-9]*' AND ltrim(num, '+') NOT GLOB '*[^0-9]*' AND length(num) - length(ltrim(num, '+')) <= 1
+       AND CAST(ltrim(num, '+') AS INTEGER) > 0;
 INSERT OR IGNORE INTO repositories(full_name, created_at, updated_at)
     SELECT DISTINCT repo, strftime('%Y-%m-%dT%H:%M:%SZ','now'), strftime('%Y-%m-%dT%H:%M:%SZ','now') FROM fix_refs;
 INSERT OR IGNORE INTO finding_fixes(finding_key, repo, number) SELECT finding_key, repo, number FROM fix_refs;
