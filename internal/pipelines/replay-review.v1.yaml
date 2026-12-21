@@ -3,7 +3,8 @@ stages:
   - id: review
     entry: true
     model: {{ .Reviewer | yamlquote }}
-    system_prompt: |-
+{{if ge .Version 3}}    timeout_ms: 1200000
+{{end}}    system_prompt: |-
       Frosty replayed an approved change onto a newer base without a conflict. The change was
       approved at original_candidate; candidate is the same change on the new base (task input base).
       Judge the replay, not the change: check that it keeps the approved change intact, for example

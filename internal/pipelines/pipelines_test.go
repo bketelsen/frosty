@@ -330,3 +330,41 @@ func TestVersionTwoBoundsTheAcceptanceCheck(t *testing.T) {
 		t.Fatal("version 1 must keep its check without a timeout")
 	}
 }
+
+// Version 2 plans are approved and in flight; their pipelines must not change.
+func TestVersionTwoIsFrozen(t *testing.T) {
+	p := Params{Coder: "anthropic/c", Reviewer: "openai/r", Check: "make verify", BaseSHA: "0123456789abcdef0123456789abcdef01234567", Title: "feat: x", MaxAttempts: 3, Version: 2}
+	if d, err := Digest(p); err != nil || d != "a17d00d0ca7b2e56aa87f0bbdff269609a6967a90f96f9c337b5f960a6876885" {
+		t.Fatal("version 2 delivery pipelines changed:", d, err)
+	}
+	if r, err := ReplayDigest(p); err != nil || r != "b5169ba1e99f660bb9bf8fec54611c6d636aa1f5a07f908a130df86f3c70356a" {
+		t.Fatal("version 2 replay pipelines changed:", r, err)
+	}
+}
+
+// Version 3 bounds each agent attempt, so a hung command or an unanswered
+// question can't hold a task forever (ADR-0025).
+func TestVersionThreeBoundsAgentStages(t *testing.T) {
+	p := params()
+	p.Version = 3
+	for name, want := range map[string]int{"implement": 2700000, "review": 1200000, "replay": 1200000} {
+		fn := map[string]func(Params) (object, error){"implement": Implement, "review": Review, "replay": ReplayReview}[name]
+		q := p
+		q.UpdatePR = name == "replay"
+		if got := stage(t, fn, q)["timeout_ms"]; got != want {
+			t.Errorf("version 3 %s stage timeout_ms = %v, want %d", name, got, want)
+		}
+	}
+	if check := stage(t, Implement, p)["verify"].([]any)[2].(object); check["id"] != "acceptance" || check["timeout_ms"] != 1200000 {
+		t.Fatal("version 3 must keep the 20-minute acceptance limit", check)
+	}
+	p.Version = 2
+	for _, fn := range []func(Params) (object, error){Implement, Review, ReplayReview} {
+		if _, ok := stage(t, fn, p)["timeout_ms"]; ok {
+			t.Fatal("version 2 stages must keep running without a stage timeout")
+		}
+	}
+	if Current != 3 {
+		t.Fatal("new plans should use version 3")
+	}
+}

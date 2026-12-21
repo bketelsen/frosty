@@ -3,7 +3,8 @@ stages:
   - id: review
     entry: true
     model: {{ .Reviewer | yamlquote }}
-    system_prompt: |-
+{{if ge .Version 3}}    timeout_ms: 1200000
+{{end}}    system_prompt: |-
       Review the approved specification against the exact candidate. Your rounds must converge:
       each one settles the points the last one raised and adds only blocking findings.
 {{if .UpdatePR}}      Task input mode update-pr means this change was approved at original_candidate and is being

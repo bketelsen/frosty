@@ -3,7 +3,8 @@ stages:
   - id: implement
     entry: true
     model: {{ .Coder | yamlquote }}
-    system_prompt: |-
+{{if ge .Version 3}}    timeout_ms: 2700000
+{{end}}    system_prompt: |-
       Work in the disposable checkout on the approved specification in task input.
       Choose your own approach. Inspect the repository, implement the change and add relevant tests.
       Diagnose failures from the evidence and the current files. You can change tactics, fix in-scope
