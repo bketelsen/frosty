@@ -87,13 +87,13 @@ func TestFindingLifecycle(t *testing.T) {
 		t.Fatal(fs)
 	}
 	check(t, s.UndeferFinding(c, "x"))
-	check(t, s.ResolveFinding(c, "x", "dismissed", "duplicate"))
+	check(t, s.ResolveFinding(c, "x", "dismissed", "duplicate", nil))
 	fs, err = s.Findings(c, "", "dismissed")
 	check(t, err)
 	if len(fs) != 1 || fs[0].Resolution != "duplicate" || fs[0].DeferReason != "" {
 		t.Fatal(fs)
 	}
-	field(t, s.ResolveFinding(c, "x", "open", ""), "status")
+	field(t, s.ResolveFinding(c, "x", "open", "", nil), "status")
 	in.Status = "unknown"
 	_, err = s.SaveFinding(c, in)
 	field(t, err, "status")
@@ -126,10 +126,10 @@ func seed(t *testing.T, s *Store) {
 	check(t, err)
 	_, err = s.SaveWatch(c, WatchInput{Repo: "a/b"})
 	check(t, err)
-	check(t, s.SaveLink(c, Link{From: "finding:f", To: "milestone:m", Relation: "tracks"}))
+	check(t, s.ResolveFinding(c, "f", "resolved", "fixed", []string{"a/b#3"}))
 }
 
-func TestPlansOrderedWithMilestonesAndLinks(t *testing.T) {
+func TestPlansOrderedWithMilestones(t *testing.T) {
 	s, c := memoryStore(t), t.Context()
 	seed(t, s)
 	_, err := s.SaveInitiative(c, InitiativeInput{Key: "a", Title: "Later", Summary: "Summary", DoneWhen: "Ready", Position: new(2)})
@@ -138,13 +138,8 @@ func TestPlansOrderedWithMilestonesAndLinks(t *testing.T) {
 	check(t, err)
 	p, err := s.Plans(c, "proposed")
 	check(t, err)
-	if len(p) != 2 || p[0].Initiative.Key != "i" || len(p[0].Milestones) != 2 || p[0].Milestones[0].Key != "a" || len(p[0].Links) != 1 {
+	if len(p) != 2 || p[0].Initiative.Key != "i" || len(p[0].Milestones) != 2 || p[0].Milestones[0].Key != "a" {
 		t.Fatal(p)
-	}
-	links, err := s.LinksFor(c, "finding:f")
-	check(t, err)
-	if len(links) != 1 {
-		t.Fatal(links)
 	}
 }
 
@@ -239,8 +234,9 @@ func TestWritesNotify(t *testing.T) {
 		_, err := s.SaveMilestone(c, MilestoneInput{Key: "m", Initiative: "i", Title: "Step", Acceptance: "Ready"})
 		return err
 	})
-	notified("SaveLink", func() error {
-		return s.SaveLink(c, Link{From: "finding:f", To: "milestone:m", Relation: "tracks"})
+	notified("SetFindingScopes", func() error {
+		_, err := s.SetFindingScopes(c, "f", []MemoryScope{{Kind: "org"}})
+		return err
 	})
 	org := []MemoryScope{{Kind: "org"}}
 	notified("SaveMemory", func() error {
@@ -268,7 +264,7 @@ func TestWritesNotify(t *testing.T) {
 	})
 	notified("DeferFinding", func() error { return s.DeferFinding(c, "f", "wait", "tomorrow") })
 	notified("UndeferFinding", func() error { return s.UndeferFinding(c, "f") })
-	notified("ResolveFinding", func() error { return s.ResolveFinding(c, "f", "resolved", "done") })
+	notified("ResolveFinding", func() error { return s.ResolveFinding(c, "f", "resolved", "done", []string{"a/b#1"}) })
 	notified("SaveSnapshot", func() error {
 		return s.SaveSnapshot(c, Snapshot{ID: "1", Repo: "a/b", ObservedAt: time.Now()}, nil)
 	})
@@ -293,11 +289,13 @@ func TestSaveMilestonePreservesEvidenceAndPrerequisites(t *testing.T) {
 	s, c := memoryStore(t), t.Context()
 	_, err := s.SaveInitiative(c, InitiativeInput{Key: "i", Title: "Plan", Summary: "Summary", DoneWhen: "Ready"})
 	check(t, err)
-	_, err = s.SaveMilestone(c, MilestoneInput{Key: "m", Initiative: "i", Title: "Step", Acceptance: "Ready", Evidence: "CI", Prerequisites: "Review"})
+	_, err = s.SaveMilestone(c, MilestoneInput{Key: "review", Initiative: "i", Title: "Review", Acceptance: "Ready"})
+	check(t, err)
+	_, err = s.SaveMilestone(c, MilestoneInput{Key: "m", Initiative: "i", Title: "Step", Acceptance: "Ready", Evidence: "CI", Prerequisites: []string{"review"}})
 	check(t, err)
 	m, err := s.SaveMilestone(c, MilestoneInput{Key: "m", Initiative: "i", Title: "Step", Acceptance: "Updated"})
 	check(t, err)
-	if m.Acceptance != "Updated" || m.Evidence != "CI" || m.Prerequisites != "Review" {
+	if m.Acceptance != "Updated" || m.Evidence != "CI" || len(m.Prerequisites) != 1 || m.Prerequisites[0] != "review" {
 		t.Fatal(m)
 	}
 }

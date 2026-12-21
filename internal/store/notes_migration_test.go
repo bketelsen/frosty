@@ -143,7 +143,8 @@ func TestNotesBecomeMemories(t *testing.T) {
 	if notes != 0 {
 		t.Fatal("the notes table is still there")
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT from_ref||'>'||to_ref FROM links ORDER BY 1")
+	// Migration 0022 keeps these, as history, in links_legacy.
+	rows, err := s.db.QueryContext(ctx, "SELECT from_ref||'>'||to_ref FROM links_legacy ORDER BY 1")
 	if err != nil {
 		t.Fatal(err)
 	}
