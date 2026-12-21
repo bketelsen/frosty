@@ -35,8 +35,13 @@ type FileCounts struct {
 	Deletions int    `json:"deletions"`
 }
 
+// storedPR is the projection of a stored PR, with no GitHub reads.
+func storedPR(p store.PR) PR {
+	return PR{Repo: p.Repo, Number: p.Number, TaskID: p.TaskID, State: p.State, HeadSHA: p.HeadSHA, CIState: p.CIState, Review: "unknown", URL: p.URL}
+}
+
 func (a *API) prSummary(ctx context.Context, p store.PR) PR {
-	result := PR{Repo: p.Repo, Number: p.Number, TaskID: p.TaskID, State: p.State, HeadSHA: p.HeadSHA, CIState: p.CIState, Review: "unknown", URL: p.URL}
+	result := storedPR(p)
 	if a.gh == nil || a.githubLogin == "" {
 		return result
 	}
@@ -74,6 +79,10 @@ func (a *API) ListPRs(ctx context.Context) ([]PR, error) {
 	}
 	out := make([]PR, 0, len(prs))
 	for _, p := range prs {
+		if p.State == "merged" || p.State == "closed" {
+			out = append(out, storedPR(p.PR))
+			continue
+		}
 		out = append(out, a.prSummary(ctx, p.PR))
 	}
 	return out, nil
