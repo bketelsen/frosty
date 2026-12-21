@@ -181,15 +181,11 @@ func (s *Server) addRepository(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	repo, added, err := s.st.AddRepository(r.Context(), in.Repo)
+	repo, _, err := s.st.AddRepository(r.Context(), in.Repo)
 	if err == nil {
 		w.Header().Set("Frosty-Location", "/repos/"+repo.FullName)
-		if added {
-			s.portfolioDone(w, r, nil, store.Event{Kind: "repository", Summary: "Added repository " + repo.FullName, Subject: repo.FullName})
-			return
-		}
 	}
-	s.portfolioDone(w, r, err, store.Event{})
+	portfolioDone(w, err)
 }
 
 func (s *Server) setRepositoryAttributes(w http.ResponseWriter, r *http.Request) {
@@ -203,20 +199,24 @@ func (s *Server) setRepositoryAttributes(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	name := r.PathValue("owner") + "/" + r.PathValue("name")
-	err := s.st.SetRepositoryAttributes(r.Context(), name, store.RepositoryAttributes{Purpose: in.Purpose, Criticality: in.Criticality, Lifecycle: in.Lifecycle, Priority: in.Priority})
-	s.portfolioDone(w, r, err, store.Event{Kind: "repository", Summary: "Set attributes of " + strings.ToLower(name), Subject: strings.ToLower(name)})
+	portfolioDone(w, s.st.SetRepositoryAttributes(r.Context(), name, store.RepositoryAttributes{Purpose: in.Purpose, Criticality: in.Criticality, Lifecycle: in.Lifecycle, Priority: in.Priority}))
 }
 
 func (s *Server) setRepositoryGroups(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Groups []string `json:"groups"`
+		Groups *[]string `json:"groups"`
 	}
 	if !readJSON(w, r, &in) {
 		return
 	}
+	// A missing or null list must not clear every membership: clearing is
+	// an explicit [].
+	if in.Groups == nil {
+		http.Error(w, "groups: expected a list; send [] to remove every group", http.StatusBadRequest)
+		return
+	}
 	name := r.PathValue("owner") + "/" + r.PathValue("name")
-	err := s.st.SetRepositoryGroups(r.Context(), name, in.Groups)
-	s.portfolioDone(w, r, err, store.Event{Kind: "repository", Summary: "Set groups of " + strings.ToLower(name), Subject: strings.ToLower(name)})
+	portfolioDone(w, s.st.SetRepositoryGroups(r.Context(), name, *in.Groups))
 }
 
 func (s *Server) saveGroup(w http.ResponseWriter, r *http.Request) {
@@ -228,16 +228,14 @@ func (s *Server) saveGroup(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	g, err := s.st.SaveGroup(r.Context(), store.GroupInput{Key: in.Key, Title: in.Title, Purpose: in.Purpose})
-	s.portfolioDone(w, r, err, store.Event{Kind: "group", Summary: "Saved group " + g.Key, Subject: g.Key})
+	_, err := s.st.SaveGroup(r.Context(), store.GroupInput{Key: in.Key, Title: in.Title, Purpose: in.Purpose})
+	portfolioDone(w, err)
 }
 
-// portfolioDone answers a portfolio write. A successful write with an event
-// appends it; a validation error is a 400 with its reason.
-func (s *Server) portfolioDone(w http.ResponseWriter, r *http.Request, err error, event store.Event) {
-	if err == nil && event.Kind != "" {
-		_, err = s.st.AppendEvent(r.Context(), event)
-	}
+// portfolioDone answers a portfolio write. The store records each change's
+// event in the change's own transaction. A validation error is a 400 with
+// its reason.
+func portfolioDone(w http.ResponseWriter, err error) {
 	var v *store.ValidationError
 	switch {
 	case errors.As(err, &v) && v.Field == "repo":

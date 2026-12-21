@@ -111,7 +111,18 @@ func memoryTools(s *mcp.Server, a *agentapi.API) {
 		return jsonResult(in.Page)(a.GetMemory(ctx, in.Ref))
 	})
 	add(s, "get_repository", "Read a repository's purpose, criticality, lifecycle, priority and groups. Brian sets these on the dashboard; agents cannot.", func(ctx context.Context, in repositoryInput) (string, error) {
-		return jsonResult(1)(a.Repository(ctx, in.Repo))
+		repo, err := a.Repository(ctx, in.Repo)
+		if err != nil {
+			return "", err
+		}
+		data, err := json.Marshal(repo)
+		if err != nil {
+			return "", err
+		}
+		// Scrub each value, not the serialized line: some patterns run to the
+		// end of a line and would cut the JSON short.
+		clean, _, err := redact.ScrubJSON(data)
+		return clean, err
 	})
 	add(s, "list_findings", "List findings, newest first.", func(ctx context.Context, in findingFilter) (string, error) {
 		return jsonResult(in.Page)(a.FindingsWithLinks(ctx, in.Repo, in.Status))

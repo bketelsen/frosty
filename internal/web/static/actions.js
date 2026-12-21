@@ -19,10 +19,13 @@
 //                 JSON object, one string per field name.
 //   data-arrays   optional space-separated field names sent as arrays of
 //                 every checked or filled value, [] when there are none.
-// On success the page reloads, or goes to the response's Frosty-Location
-// header when it has one. Errors show in #action-result, as for buttons.
+// On success the page goes to the response's Frosty-Location header when it
+// has one, and otherwise reloads, unless another form on the page has unsaved
+// edits: then it stays put and says so, so those edits aren't lost. Errors
+// show in #action-result, as for buttons.
 const inflight = new Set()
 const NETWORK = 'The action failed; check your connection.'
+const SAVED_KEPT = 'Saved. The page did not reload, because another form has unsaved changes.'
 const MAX = 300
 
 function result(message) {
@@ -84,6 +87,20 @@ document.addEventListener('click', async event => {
   }
 })
 
+// True when a form's fields differ from what the page was rendered with.
+function dirty(form) {
+  for (const el of form.elements || []) {
+    if (el.type === 'checkbox' || el.type === 'radio') {
+      if (el.checked !== el.defaultChecked) return true
+    } else if (el.options) {
+      for (const o of el.options) if (o.selected !== o.defaultSelected) return true
+    } else if ('defaultValue' in el && el.value !== el.defaultValue) {
+      return true
+    }
+  }
+  return false
+}
+
 document.addEventListener('submit', async event => {
   const form = event.target.closest?.('form[data-action]')
   if (!form) return
@@ -112,10 +129,16 @@ document.addEventListener('submit', async event => {
       return
     }
     if (response.ok) {
-      result('')
       const next = response.headers.get('Frosty-Location')
-      if (next && next.startsWith('/')) location.assign(next)
-      else location.reload()
+      if (next && next.startsWith('/') && !next.startsWith('//')) {
+        result('')
+        location.assign(next)
+      } else if ([...document.querySelectorAll('form[data-action]')].some(f => f !== form && dirty(f))) {
+        result(SAVED_KEPT)
+      } else {
+        result('')
+        location.reload()
+      }
       return
     }
     let message

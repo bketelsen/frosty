@@ -4,6 +4,7 @@ import (
 	"errors"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -192,4 +193,69 @@ func TestSetRepositoryGroupsReplacesMemberships(t *testing.T) {
 	if err != nil || len(repos) != 2 || !reflect.DeepEqual(repos[1].Groups, []string{"go-apps"}) {
 		t.Fatalf("Repositories = %+v, %v", repos, err)
 	}
+}
+
+func eventSummaries(t *testing.T, s *Store) []string {
+	t.Helper()
+	events, err := s.RecentEvents(t.Context(), 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, e := range events {
+		out = append(out, e.Summary)
+	}
+	return out
+}
+
+// Every portfolio change records its event in the same transaction, and a
+// refused or empty change records none.
+func TestPortfolioWritesRecordOneEventEach(t *testing.T) {
+	s, ctx := portfolioStore(t), t.Context()
+	if _, _, err := s.AddRepository(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.AddRepository(ctx, "O/R"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetRepositoryAttributes(ctx, "o/r", RepositoryAttributes{Criticality: "urgent", Lifecycle: "new", Priority: "hold"}); err == nil {
+		t.Fatal("unknown criticality accepted")
+	}
+	if err := s.SetRepositoryAttributes(ctx, "o/r", RepositoryAttributes{Criticality: "low", Lifecycle: "new", Priority: "hold"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SaveGroup(ctx, GroupInput{Key: "go-apps", Title: "Go apps"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetRepositoryGroups(ctx, "o/r", []string{"nope"}); err == nil {
+		t.Fatal("unknown group accepted")
+	}
+	if err := s.SetRepositoryGroups(ctx, "o/r", []string{"go-apps"}); err != nil {
+		t.Fatal(err)
+	}
+	got := eventSummaries(t, s)
+	want := []string{"Set groups of o/r", "Saved group go-apps", "Set attributes of o/r", "Added repository o/r"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("events = %v, want %v", got, want)
+	}
+}
+
+// Limits count characters, not bytes.
+func TestPortfolioLimitsCountCharacters(t *testing.T) {
+	s, ctx := portfolioStore(t), t.Context()
+	if _, _, err := s.AddRepository(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	attrs := RepositoryAttributes{Criticality: "low", Lifecycle: "new", Priority: "hold"}
+	attrs.Purpose = strings.Repeat("日", 1000)
+	if err := s.SetRepositoryAttributes(ctx, "o/r", attrs); err != nil {
+		t.Fatalf("1000 multibyte characters refused: %v", err)
+	}
+	attrs.Purpose = strings.Repeat("日", 1001)
+	wantValidation(t, s.SetRepositoryAttributes(ctx, "o/r", attrs))
+	if _, err := s.SaveGroup(ctx, GroupInput{Key: "k", Title: strings.Repeat("é", 100), Purpose: strings.Repeat("日", 1000)}); err != nil {
+		t.Fatalf("multibyte group refused: %v", err)
+	}
+	_, err := s.SaveGroup(ctx, GroupInput{Key: "k", Title: strings.Repeat("é", 101)})
+	wantValidation(t, err)
 }

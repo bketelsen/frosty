@@ -295,6 +295,14 @@ func TestRepositoryActions(t *testing.T) {
 	if w := dsPost(h, "/repos/zed/second/groups", `{"groups":["nope"]}`); w.Code != 400 {
 		t.Errorf("unknown group answered %d", w.Code)
 	}
+	for _, body := range []string{`{}`, `{"groups":null}`, `{"group":["go-apps"]}`} {
+		if w := dsPost(h, "/repos/zed/second/groups", body); w.Code != 400 {
+			t.Errorf("%s answered %d", body, w.Code)
+		}
+	}
+	if r, _ := st.Repository(ctx, "zed/second"); len(r.Groups) != 2 {
+		t.Fatalf("a request without a groups list changed memberships: %v", r.Groups)
+	}
 	if w := dsPost(h, "/repos/zed/second/groups", `{"groups":[]}`); w.Code != 204 {
 		t.Errorf("clearing answered %d", w.Code)
 	}

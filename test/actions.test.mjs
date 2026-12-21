@@ -18,11 +18,12 @@ const button = (action, payload, confirm) => {
 let listener;
 let submitListener;
 let live = [];
+let liveForms = [];
 const result = { textContent: "start" };
 globalThis.document = {
   addEventListener: (type, fn) => { if (type === "click") listener = fn; if (type === "submit") submitListener = fn; },
   getElementById: (id) => (id === "action-result" ? result : null),
-  querySelectorAll: () => live,
+  querySelectorAll: (selector) => (selector.startsWith("form") ? liveForms : live),
 };
 await import("../internal/web/static/actions.js");
 
@@ -206,4 +207,29 @@ test("a failed form shows the answer and stays on the page", async () => {
   globalThis.fetch = async () => { throw new Error("offline"); };
   await submit(f);
   assert.equal(result.textContent, "The action failed; check your connection.");
+});
+
+test("a save keeps the page when another form has unsaved edits", async () => {
+  globalThis.fetch = async () => formReply(204);
+  nav.reloads = 0;
+  const saved = form("/repos/o/r/attributes", [["purpose", "x"]]);
+  const other = form("/repos/o/r/groups", [], "groups");
+  other.elements = [{ type: "checkbox", checked: true, defaultChecked: false }];
+  liveForms = [saved, other];
+  await submit(saved);
+  assert.equal(nav.reloads, 0);
+  assert.match(result.textContent, /unsaved changes/);
+  other.elements = [{ type: "checkbox", checked: false, defaultChecked: false }, { tagName: "SELECT", options: [{ selected: true, defaultSelected: true }] }, { type: "text", value: "a", defaultValue: "a" }];
+  await submit(saved);
+  assert.equal(nav.reloads, 1);
+  assert.equal(result.textContent, "");
+  liveForms = [];
+});
+
+test("a protocol-relative Frosty-Location is ignored", async () => {
+  globalThis.fetch = async () => formReply(204, "", { "Frosty-Location": "//example.com/x" });
+  nav.reloads = 0; nav.assigned = [];
+  await submit(form("/repos/add", [["repo", "o/r"]]));
+  assert.deepEqual(nav.assigned, []);
+  assert.equal(nav.reloads, 1);
 });

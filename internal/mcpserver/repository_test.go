@@ -40,6 +40,18 @@ func TestGetRepositoryReadsAttributesAndGroups(t *testing.T) {
 	if got.FullName != "frostyard/chairlift" || got.Purpose != "Desktop app" || got.Criticality != "high" || got.Lifecycle != "growing" || got.Priority != "invest" || !slices.Equal(got.Groups, []string{"gui-apps"}) {
 		t.Fatalf("get_repository = %+v", got)
 	}
+	// Scrubbing a value must not cut the JSON short: the cookie pattern runs
+	// to the end of its line, and serialized JSON is one line.
+	if err := st.SetRepositoryAttributes(ctx, "frostyard/chairlift", store.RepositoryAttributes{Purpose: "Parse Cookie: headers", Criticality: "high", Lifecycle: "growing", Priority: "invest"}); err != nil {
+		t.Fatal(err)
+	}
+	got = store.Repository{}
+	if err := json.Unmarshal([]byte(call(t, cs, "get_repository", map[string]any{"repo": "frostyard/chairlift"}, false)), &got); err != nil {
+		t.Fatalf("get_repository returned invalid JSON: %v", err)
+	}
+	if strings.Contains(got.Purpose, "headers") || got.Priority != "invest" || !slices.Equal(got.Groups, []string{"gui-apps"}) {
+		t.Fatalf("scrubbed get_repository = %+v", got)
+	}
 	if !strings.Contains(call(t, cs, "get_repository", map[string]any{"repo": "frostyard/missing"}, true), "not found") {
 		t.Error("unregistered repository is not reported as not found")
 	}

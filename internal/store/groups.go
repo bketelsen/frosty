@@ -2,10 +2,12 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Group is a named set of repositories, such as GUI apps or Go apps. A
@@ -100,19 +102,24 @@ func (s *Store) SaveGroup(ctx context.Context, in GroupInput) (Group, error) {
 	if err := required("title", in.Title); err != nil {
 		return Group{}, err
 	}
-	if len(in.Title) > 100 {
+	if utf8.RuneCountInString(in.Title) > 100 {
 		return Group{}, &ValidationError{"title", "at most 100 characters"}
 	}
-	if len(in.Purpose) > maxPurpose {
+	if utf8.RuneCountInString(in.Purpose) > maxPurpose {
 		return Group{}, &ValidationError{"purpose", "at most 1000 characters"}
 	}
-	now := stamp(time.Now())
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO groups(key,title,purpose,created_at,updated_at) VALUES(?,?,?,?,?)
+	err := s.portfolioWrite(ctx, func(tx *sql.Tx) (Event, error) {
+		now := stamp(time.Now())
+		if _, err := tx.ExecContext(ctx, `INSERT INTO groups(key,title,purpose,created_at,updated_at) VALUES(?,?,?,?,?)
  ON CONFLICT(key) DO UPDATE SET title=excluded.title, purpose=excluded.purpose, updated_at=excluded.updated_at`,
-		in.Key, in.Title, in.Purpose, now, now); err != nil {
+			in.Key, in.Title, in.Purpose, now, now); err != nil {
+			return Event{}, err
+		}
+		return Event{Kind: "group", Subject: in.Key, Summary: "Saved group " + in.Key}, nil
+	})
+	if err != nil {
 		return Group{}, err
 	}
-	s.notify()
 	groups, err := s.Groups(ctx)
 	if err != nil {
 		return Group{}, err
@@ -128,7 +135,7 @@ func (s *Store) SaveGroup(ctx context.Context, in GroupInput) (Group, error) {
 // SetRepositoryGroups replaces a registered repository's group memberships.
 // An unknown group key is a ValidationError and changes nothing; an empty
 // list removes every membership.
-func (s *Store) SetRepositoryGroups(ctx context.Context, repo string, keys []string) (err error) {
+func (s *Store) SetRepositoryGroups(ctx context.Context, repo string, keys []string) error {
 	full, err := repository(repo)
 	if err != nil {
 		return err
@@ -141,34 +148,27 @@ func (s *Store) SetRepositoryGroups(ctx context.Context, repo string, keys []str
 			return &ValidationError{"groups", "unknown group " + k}
 		}
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer rollback(tx, &err)
-	if err := repositoryExists(ctx, tx, full); err != nil {
-		return err
-	}
-	for _, k := range keys {
-		var exists bool
-		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM groups WHERE key=?)", k).Scan(&exists); err != nil {
-			return err
+	return s.portfolioWrite(ctx, func(tx *sql.Tx) (Event, error) {
+		if err := repositoryExists(ctx, tx, full); err != nil {
+			return Event{}, err
 		}
-		if !exists {
-			return &ValidationError{"groups", "unknown group " + k}
+		for _, k := range keys {
+			var exists bool
+			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM groups WHERE key=?)", k).Scan(&exists); err != nil {
+				return Event{}, err
+			}
+			if !exists {
+				return Event{}, &ValidationError{"groups", "unknown group " + k}
+			}
 		}
-	}
-	if _, err := tx.ExecContext(ctx, "DELETE FROM group_members WHERE repo=?", full); err != nil {
-		return err
-	}
-	for _, k := range keys {
-		if _, err := tx.ExecContext(ctx, "INSERT INTO group_members(group_key, repo) VALUES(?,?)", k, full); err != nil {
-			return err
+		if _, err := tx.ExecContext(ctx, "DELETE FROM group_members WHERE repo=?", full); err != nil {
+			return Event{}, err
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	s.notify()
-	return nil
+		for _, k := range keys {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO group_members(group_key, repo) VALUES(?,?)", k, full); err != nil {
+				return Event{}, err
+			}
+		}
+		return Event{Kind: "repository", Subject: full, Summary: "Set groups of " + full}, nil
+	})
 }
