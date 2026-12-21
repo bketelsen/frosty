@@ -28,8 +28,7 @@
             {{with .Error}}<div class="badge b-bad">{{.}}</div>{{end}}
             {{if .Attention}}<span class="badge b-warn">{{.Attention}}</span>{{else if and (not .LastSuccess.IsZero) (not .Error) .Checked}}<span class="badge b-ok" title="{{.CheckedTitle}}">{{.Checked}}</span>{{end}}
           </td>
-          <td>{{if $.CanCheck}}<button class="btn" data-memory-action="check" data-repo="{{.Repo}}">Check now</button> {{end}}<button class="btn" data-repo="{{.Repo}}" data-paused="{{.Enabled}}"
-             data-on:click="@post('/memory/watches/pause', {payload: {repo: el.dataset.repo, paused: el.dataset.paused === 'true'}})">{{if .Enabled}}Pause{{else}}Resume{{end}}</button></td>
+          <td>{{if $.CanCheck}}<button class="btn" data-memory-action="check" data-repo="{{.Repo}}">Check now</button> {{end}}<button class="btn" data-action="/memory/watches/pause" data-payload="{{payload "repo" .Repo "paused" .Enabled}}">{{if .Enabled}}Pause{{else}}Resume{{end}}</button></td>
         </tr>
         {{with .Items}}
         <tr><td colspan="5"><details>
@@ -55,8 +54,7 @@
       {{if eq .Status "deferred"}}<div class="meta">{{.DeferReason}} · Revisit when {{.RevisitWhen}}</div>{{end}}
     </div>
     <span class="badge {{if eq .Status "deferred"}}b-warn{{else}}b-ice{{end}}">{{.Status}}</span>
-    {{if eq .Status "deferred"}}<button class="btn" data-key="{{.Key}}"
-      data-on:click="@post('/memory/findings/undefer', {payload: {key: el.dataset.key}})">Un-defer</button>{{end}}
+    {{if eq .Status "deferred"}}<button class="btn" data-action="/memory/findings/undefer" data-payload="{{payload "key" .Key}}">Un-defer</button>{{end}}
   </div>
   {{else}}<div class="empty">No findings yet.</div>{{end}}
 </section>

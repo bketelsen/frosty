@@ -173,6 +173,8 @@ td { border-bottom: 1px solid var(--line); padding: 8px; vertical-align: top; }
 #request-rerun { margin-top: 12px; align-items: end; }
 #request-rerun label, #request-rerun input { min-width: 0; max-width: 100%; }
 #action-notice:empty { display: none; }
+#action-result:empty { display: none; }
+#action-result { color: var(--bad); }
 #gate textarea, .pull .decision textarea { display: block; width: 100%; margin-bottom: 6px; resize: vertical; font: inherit; }
 .decision textarea, .decision input { padding: 6px; border-radius: 6px; border: 1px solid var(--line); }
 button { cursor: pointer; }

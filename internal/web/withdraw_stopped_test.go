@@ -46,7 +46,7 @@ func withdrawButtons(sec *html.Node) map[string]bool {
 	out := map[string]bool{}
 	walk(sec, func(n *html.Node) {
 		if n.Type == html.ElementNode && n.Data == "button" && strings.TrimSpace(textOf(n)) == "Withdraw" {
-			out[attr(n, "data-on:click")] = true
+			out[attr(n, "data-action")] = true
 		}
 	})
 	return out
@@ -89,7 +89,7 @@ func TestNeedsYouOffersWithdrawForStoppedTasks(t *testing.T) {
 	buttons := withdrawButtons(section(t, body, "needs-you"))
 	for key, id := range ids {
 		want := !strings.HasSuffix(key, "open") && key != "your_review" && key != "ci_failed"
-		click := fmt.Sprintf("@post('/work/%d/withdraw')", id)
+		click := fmt.Sprintf("/work/%d/withdraw", id)
 		if buttons[click] != want {
 			t.Errorf("%s: Withdraw button = %v, want %v", key, buttons[click], want)
 		}

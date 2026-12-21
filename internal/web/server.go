@@ -41,7 +41,7 @@ type Server struct {
 func New(st *store.Store, log *slog.Logger) (*Server, error) {
 	s := &Server{st: st, log: log}
 	templates, err := template.New("").Funcs(template.FuncMap{
-		"scrub": redact.Scrub, "shortSHA": shortSHA, "shortDigest": shortDigest, "rerunSummary": rerunSummary, "taskActions": s.actionsWithGrant, "clampArg": clampArg, "refHref": refHref,
+		"scrub": redact.Scrub, "payload": payload, "shortSHA": shortSHA, "shortDigest": shortDigest, "rerunSummary": rerunSummary, "taskActions": s.actionsWithGrant, "clampArg": clampArg, "refHref": refHref,
 		"version":       func() string { return s.version },
 		"versionCommit": func() bool { return isCommitPrefix(s.version) },
 	}).ParseFS(assets, "templates/*.html")

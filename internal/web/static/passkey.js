@@ -48,6 +48,7 @@ document.addEventListener('click', async event => {
   const button = event.target.closest('button[data-kind]')
   if (!button) return
   const {kind, target, binding} = button.dataset
+  if (kind === 'deny' && button.dataset.confirm && !confirm(button.dataset.confirm)) return
   const notice = document.getElementById('action-notice')
   const comments = kind === 'send_back' ? document.getElementById('comments') : null
   const gate = kind === 'answer_question' ? button.form : null
@@ -114,6 +115,7 @@ document.getElementById('request-rerun')?.addEventListener('submit', async event
 document.addEventListener('click', async event => {
   const button = event.target.closest('button[data-stop-review]')
   if (!button) return
+  if (button.dataset.confirm && !confirm(button.dataset.confirm)) return
   button.disabled = true
   try {
     await post(button.dataset.stopReview, {})
