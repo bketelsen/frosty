@@ -105,7 +105,9 @@
   <section id="finished">
     <h2>Recently finished</h2>
     {{range .Finished}}
-    <div class="row">{{template "task-label" .}}{{with index $.PRs .ID}}{{template "pr-link" .}}{{end}}<span class="badge b-ice">{{.Status}}</span></div>
+    <div class="row">{{template "task-label" .}}{{with index $.PRs .ID}}{{template "pr-link" .}}{{end}}<span class="badge b-ice">{{.Status}}</span>
+      {{$t := .UpdatedAt}}{{with .FinishedAt}}{{$t = .}}{{end}}<time datetime="{{$t.UTC.Format "2006-01-02T15:04:05Z07:00"}}">{{$t.UTC.Format "2006-01-02 15:04 UTC"}}</time>
+      <a href="/tasks/{{.ID}}#why">Why?</a></div>
     {{else}}<div class="row empty">No finished tasks yet.</div>{{end}}
   </section>
   {{template "activity" .Events}}

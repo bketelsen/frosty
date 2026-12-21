@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/bketelsen/frosty/internal/delivery/proof"
 	"github.com/bketelsen/frosty/internal/gitops"
@@ -283,6 +284,10 @@ func (r *Runner) rounds(ctx context.Context, t *store.Task, p Plan, steps []stor
 			acceptance.Name = "acceptance"
 			acceptance.Outcome = work.Acceptance
 			acceptance.Status = work.Acceptance
+			acceptance.Excerpt = ""
+			if work.Acceptance == "failed" {
+				acceptance.Excerpt = r.failureExcerpt(ctx, impl)
+			}
 			if _, err = r.Store.SaveStep(ctx, acceptance); err != nil {
 				return err
 			}
@@ -332,6 +337,38 @@ func (r *Runner) rounds(ctx context.Context, t *store.Task, p Plan, steps []stor
 		}
 	}
 }
+
+// failureExcerpt is the scrubbed tail of the failing acceptance check's
+// output. It is best effort: an unreadable verification leaves no excerpt.
+func (r *Runner) failureExcerpt(ctx context.Context, impl store.Step) string {
+	v, err := stageflow.Retry(ctx, func() (stageflow.Verification, error) {
+		return r.SF.Verification(ctx, impl.RunID, proof.StageID("implement"))
+	})
+	if err != nil {
+		return ""
+	}
+	latest, ok := v.Latest()
+	if !ok {
+		return ""
+	}
+	for _, check := range latest.Checks {
+		if check.ID != "acceptance" {
+			continue
+		}
+		text := redact.Scrub(check.Stderr + "\n" + check.Stdout)
+		if len(text) > maxExcerpt {
+			start := len(text) - maxExcerpt
+			for start < len(text) && !utf8.RuneStart(text[start]) {
+				start++
+			}
+			text = text[start:]
+		}
+		return text
+	}
+	return ""
+}
+
+const maxExcerpt = 4096
 
 // A failed implementation run is the coder's unless its checks failed on a
 // known host problem. Frosty gives those attempts back, up to

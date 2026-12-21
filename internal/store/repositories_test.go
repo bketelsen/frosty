@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -29,11 +31,13 @@ func legacyDB(t *testing.T, path string) *sql.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	last := entries[len(entries)-1].Name()
-	if last != "0017_repositories.sql" {
-		t.Fatal("unexpected newest migration", last)
+	// The database stops just before the repositories migration; later
+	// migrations are applied when the test opens the store.
+	cut := slices.IndexFunc(entries, func(e fs.DirEntry) bool { return e.Name() == "0017_repositories.sql" })
+	if cut < 0 {
+		t.Fatal("repositories migration not found")
 	}
-	for i, file := range entries[:len(entries)-1] {
+	for i, file := range entries[:cut] {
 		if err := old.applyMigration(t.Context(), i+1, file.Name()); err != nil {
 			t.Fatal(err)
 		}

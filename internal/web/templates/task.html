@@ -20,6 +20,21 @@
   {{/* Sections carry ids so Datastar's morph pairs them by identity: without
   them a new PR section is matched to the old Plan section and the readers'
   open or closed disclosures reset. */}}
+  {{with .Why}}
+  <section id="why" class="panel">
+    <h2>Why it stopped</h2>
+    <p>Status <span class="badge b-ice">{{.Status}}</span></p>
+    <p>Stop reason: {{if .Reason}}{{.Reason}}{{else}}None recorded{{end}}</p>
+    {{with .Review}}
+    <div id="why-review">
+      <h3>Last review <span class="badge b-ice">{{.Verdict}}</span></h3>
+      <p>{{with .SHA}}<code class="sha" title="{{.}}">{{shortSHA .}}</code> · {{end}}Round {{.Round}} · Try {{.Try}}{{with .FinishedAt}} · <time datetime="{{.UTC.Format "2006-01-02T15:04:05Z07:00"}}">{{.UTC.Format "2006-01-02 15:04 UTC"}}</time>{{end}}</p>
+      {{with .Summary}}<pre>{{.}}</pre>{{end}}
+    </div>
+    {{else}}<p id="why-review">No review yet</p>{{end}}
+    {{with .Excerpt}}<div id="why-excerpt"><h3>Failing check output</h3><pre>{{.}}</pre></div>{{end}}
+  </section>
+  {{end}}
   {{with .PR}}
   <section id="task-pr" class="panel">
     <h2>{{template "pr-link" .}} {{if and .Draft (eq .State "open")}}Draft{{else}}{{.State}}{{end}} · CI {{if and (ne .State "open") (eq .CIState "pending")}}not recorded{{else}}{{.CIState}}{{end}}</h2>
@@ -44,6 +59,15 @@
       <div class="main">
         <div class="title">{{.Name}} · {{.Status}}</div>
         <div class="meta">Round {{.Round}} · Try {{.Try}}{{if .Attempts}} · {{.Attempts}} {{if eq .Attempts 1}}attempt{{else}}attempts{{end}}{{end}}</div>
+        {{with index $.StepFields $step.ID}}
+        <dl class="step-fields">
+          <dt>Status</dt><dd>{{$step.Status}}</dd>
+          {{with .Verdict}}<dt>Verdict</dt><dd>{{.}}</dd>{{end}}
+          <dt>Attempts</dt><dd>{{$step.Attempts}}</dd>
+          {{with .SHA}}<dt>SHA</dt><dd><code class="sha" title="{{.}}">{{shortSHA .}}</code></dd>{{end}}
+          {{with .Summary}}<dt>Summary</dt><dd>{{.}}</dd>{{end}}
+        </dl>
+        {{end}}
         {{with .Outcome}}<details id="step-{{$step.ID}}-outcome" data-preserve-attr="open"><summary>Outcome</summary><pre>{{scrub .}}</pre></details>{{end}}
       </div>
     </div>
