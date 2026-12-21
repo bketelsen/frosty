@@ -1,7 +1,11 @@
 -- Memory schema phase 2, part 3: every note becomes a memory, and notes go.
--- Type: decision only when the title says so and the source names Brian,
--- since decisions come only from his words; otherwise fact. Scope: the
--- repository the note names, when it is registered, otherwise the org.
+-- Type: decision only when the title is marked as one ("Decision: ..." or
+-- "... Brian's decisions ...") and the source starts with Brian, since
+-- decisions come only from his words; anything else is a fact. Scope: the
+-- repository the note names, when it is registered, otherwise the org, with
+-- the note's scope text kept in the source so the broadening can be seen and
+-- corrected. Text is scrubbed with frosty_scrub (redact.Scrub), as agent
+-- writes are.
 -- Memory ids are offset past any memory that already exists, and links that
 -- name a note are rewritten to name its memory. Scopes are trimmed of
 -- spaces, tabs and line breaks, which notes stored as given.
@@ -10,12 +14,16 @@ CREATE TEMP TABLE note_memory AS
 
 INSERT INTO memories(id, type, title, body, source, created_at, updated_at)
 SELECT nm.memory_id,
-       CASE WHEN lower(n.title) LIKE '%decision%' AND lower(n.source) LIKE '%brian%' THEN 'decision' ELSE 'fact' END,
+       CASE WHEN (lower(n.title) LIKE 'decision:%' OR lower(n.title) LIKE '%brian''s decision%')
+                 AND lower(n.source) LIKE 'brian%' THEN 'decision' ELSE 'fact' END,
        -- A blank title or source falls back to "note N". length() stops at a
        -- NUL, as the destination CHECKs do.
-       CASE WHEN length(trim(n.title, ' ' || char(9, 10, 13))) > 0 THEN n.title ELSE 'note ' || n.id END,
-       n.body,
-       CASE WHEN length(trim(n.source, ' ' || char(9, 10, 13))) > 0 THEN n.source ELSE 'note ' || n.id END,
+       CASE WHEN length(trim(n.title, ' ' || char(9, 10, 13))) > 0 THEN frosty_scrub(n.title) ELSE 'note ' || n.id END,
+       frosty_scrub(n.body),
+       CASE WHEN length(trim(n.source, ' ' || char(9, 10, 13))) > 0 THEN frosty_scrub(n.source) ELSE 'note ' || n.id END
+       || CASE WHEN length(trim(n.scope, ' ' || char(9, 10, 13))) > 0
+                 AND NOT EXISTS (SELECT 1 FROM repositories r WHERE r.full_name = trim(n.scope, ' ' || char(9, 10, 13)))
+               THEN ' (note scope: ' || frosty_scrub(trim(n.scope, ' ' || char(9, 10, 13))) || ')' ELSE '' END,
        n.created_at, n.updated_at
 FROM notes n JOIN note_memory nm ON nm.note_id = n.id;
 

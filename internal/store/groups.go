@@ -24,7 +24,7 @@ type Group struct {
 type GroupInput struct {
 	Key     string `json:"key" jsonschema:"Lowercase letters, digits and hyphens, such as gui-apps"`
 	Title   string `json:"title" jsonschema:"Title, such as GUI apps"`
-	Purpose string `json:"purpose,omitempty" jsonschema:"What the members have in common"`
+	Purpose string `json:"purpose" jsonschema:"What the members have in common. Saving replaces it: send the current purpose to keep it, or an empty string to clear it"`
 }
 
 // groupKey matches the groups.key CHECK in migration 0019.
@@ -68,7 +68,28 @@ func membershipsIn(ctx context.Context, db querier, repo string) ([]membership, 
 
 // Groups lists every group by key, each with its members in order.
 func (s *Store) Groups(ctx context.Context) ([]Group, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT key,title,purpose,created_at,updated_at FROM groups ORDER BY key")
+	return groupsIn(ctx, s.db, "")
+}
+
+// readGroup reads one group with its members.
+func readGroup(ctx context.Context, q querier, key string) (Group, error) {
+	groups, err := groupsIn(ctx, q, key)
+	if err != nil {
+		return Group{}, err
+	}
+	if len(groups) == 0 {
+		return Group{}, ErrNotFound
+	}
+	return groups[0], nil
+}
+
+// groupsIn reads every group, or only the one keyed key, with members.
+func groupsIn(ctx context.Context, q querier, key string) ([]Group, error) {
+	query, args := "SELECT key,title,purpose,created_at,updated_at FROM groups ORDER BY key", []any{}
+	if key != "" {
+		query, args = "SELECT key,title,purpose,created_at,updated_at FROM groups WHERE key=?", []any{key}
+	}
+	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -86,7 +107,7 @@ func (s *Store) Groups(ctx context.Context) ([]Group, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	members, err := s.memberships(ctx, "")
+	members, err := membershipsIn(ctx, q, "")
 	if err != nil {
 		return nil, err
 	}
@@ -114,6 +135,9 @@ func (s *Store) SaveGroup(ctx context.Context, in GroupInput) (Group, error) {
 	if utf8.RuneCountInString(in.Purpose) > maxPurpose {
 		return Group{}, &ValidationError{"purpose", "at most 1000 characters"}
 	}
+	// The result is read inside the write, so it is what this call
+	// committed, whatever a concurrent write does next.
+	var saved Group
 	err := s.portfolioWrite(ctx, func(tx *sql.Tx) (Event, error) {
 		now := stamp(time.Now())
 		if _, err := tx.ExecContext(ctx, `INSERT INTO groups(key,title,purpose,created_at,updated_at) VALUES(?,?,?,?,?)
@@ -121,21 +145,16 @@ func (s *Store) SaveGroup(ctx context.Context, in GroupInput) (Group, error) {
 			in.Key, in.Title, in.Purpose, now, now); err != nil {
 			return Event{}, err
 		}
+		var err error
+		if saved, err = readGroup(ctx, tx, in.Key); err != nil {
+			return Event{}, err
+		}
 		return Event{Kind: "group", Subject: in.Key, Summary: "Saved group " + in.Key}, nil
 	})
 	if err != nil {
 		return Group{}, err
 	}
-	groups, err := s.Groups(ctx)
-	if err != nil {
-		return Group{}, err
-	}
-	for _, g := range groups {
-		if g.Key == in.Key {
-			return g, nil
-		}
-	}
-	return Group{}, ErrNotFound
+	return saved, nil
 }
 
 // SetRepositoryGroups replaces a registered repository's group memberships.
@@ -198,6 +217,7 @@ func (s *Store) SetGroupMembers(ctx context.Context, key string, repos []string)
 	}
 	slices.Sort(names)
 	names = slices.Compact(names)
+	var saved Group // read inside the write, as SaveGroup does
 	err := s.portfolioWrite(ctx, func(tx *sql.Tx) (Event, error) {
 		var exists bool
 		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM groups WHERE key=?)", key).Scan(&exists); err != nil {
@@ -217,19 +237,14 @@ func (s *Store) SetGroupMembers(ctx context.Context, key string, repos []string)
 				return Event{}, err
 			}
 		}
+		var err error
+		if saved, err = readGroup(ctx, tx, key); err != nil {
+			return Event{}, err
+		}
 		return Event{Kind: "group", Subject: key, Summary: "Set members of group " + key}, nil
 	})
 	if err != nil {
 		return Group{}, err
 	}
-	groups, err := s.Groups(ctx)
-	if err != nil {
-		return Group{}, err
-	}
-	for _, g := range groups {
-		if g.Key == key {
-			return g, nil
-		}
-	}
-	return Group{}, ErrNotFound
+	return saved, nil
 }

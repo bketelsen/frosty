@@ -150,7 +150,13 @@ func TestGroupTools(t *testing.T) {
 	if err := json.Unmarshal([]byte(call(t, cs, "save_group", map[string]any{"key": "gui-apps", "title": "GUI apps", "purpose": "Desktop apps"}, false)), &g); err != nil || g.Key != "gui-apps" || g.Title != "GUI apps" {
 		t.Fatalf("save_group = %+v, %v", g, err)
 	}
-	call(t, cs, "save_group", map[string]any{"key": "Not A Key", "title": "x"}, true)
+	call(t, cs, "save_group", map[string]any{"key": "Not A Key", "title": "x", "purpose": ""}, true)
+	// Saving replaces the purpose, so leaving it out is refused rather than
+	// clearing it.
+	call(t, cs, "save_group", map[string]any{"key": "gui-apps", "title": "Desktop apps"}, true)
+	if err := json.Unmarshal([]byte(call(t, cs, "list_groups", nil, false)), &[]store.Group{}); err != nil {
+		t.Fatal(err)
+	}
 	if err := json.Unmarshal([]byte(call(t, cs, "set_group_members", map[string]any{"group": "gui-apps", "repos": []any{"Frostyard/Chairlift", "frostyard/lodge"}}, false)), &g); err != nil {
 		t.Fatal(err)
 	}
@@ -237,7 +243,7 @@ func TestGetRepositoryPages(t *testing.T) {
 
 func TestListGroupsAndLargeGroupAck(t *testing.T) {
 	_, cs := memoryServer(t)
-	call(t, cs, "save_group", map[string]any{"key": "gui-apps", "title": "GUI apps"}, false)
+	call(t, cs, "save_group", map[string]any{"key": "gui-apps", "title": "GUI apps", "purpose": ""}, false)
 	call(t, cs, "set_group_members", map[string]any{"group": "gui-apps", "repos": []any{"o/a", "o/b"}}, false)
 	var groups []store.Group
 	if err := json.Unmarshal([]byte(call(t, cs, "list_groups", nil, false)), &groups); err != nil || len(groups) != 1 || len(groups[0].Members) != 2 {

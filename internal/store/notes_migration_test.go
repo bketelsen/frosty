@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -54,12 +55,16 @@ func TestNotesBecomeMemories(t *testing.T) {
 		{3, "Unregistered repository", "gh api", "o/unregistered", "2026-12-20T13:00:00.000000000Z"},
 		{4, "A list of DECISIONS", "  ", "", "2026-12-20T14:00:00.000000000Z"},
 		{5, "Tab-padded scope", "gh api", "\to/app\n", "2026-12-20T15:00:00.000000000Z"},
-		{6, "No decision yet", "an agent", "frosty", "2026-12-20T16:00:00.000000000Z"},
+		{6, "No decision yet", "Brian, in chat", "frosty", "2026-12-20T16:00:00.000000000Z"},
 		{7, "\t\n", "\x00", "frosty", "2026-12-20T17:00:00.000000000Z"},
+		{8, "Dashboard: Brian's decisions", "Brian's answers", "o/app", "2026-12-20T18:00:00.000000000Z"},
+		{9, "Decision: from an agent", "agent summary of Brian", "o/app", "2026-12-20T19:00:00.000000000Z"},
 	} {
 		mustExec(t, db, "INSERT INTO notes(id,title,body,source,scope,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
 			n.id, n.title, "body "+n.title, n.source, n.scope, n.when, n.when)
 	}
+	// SaveNote stored agent text as given.
+	mustExec(t, db, "INSERT INTO notes(id,title,body,source,scope,created_at,updated_at) VALUES(10,'Login password=example','log in with password=example','gh api password=example','o/app',?,?)", at, at)
 	mustExec(t, db, "INSERT INTO links(from_ref,to_ref,relation,url,created_at) VALUES('note:2','finding:x','about','',?)", at)
 	mustExec(t, db, "INSERT INTO links(from_ref,to_ref,relation,url,created_at) VALUES('finding:x','note:1','about','',?)", at)
 	// Early builds stored refs as given: note:01 is note 1, and this one
@@ -79,13 +84,17 @@ func TestNotesBecomeMemories(t *testing.T) {
 		when, body         string
 	}{
 		2: {"fact", "o/app onboarding", "gh api", []MemoryScope{repoScope("o/app")}, "2026-12-20T11:00:00Z", ""},
-		3: {"decision", "Decision: no workflow edits", "Brian", []MemoryScope{orgScope}, "2026-12-20T12:00:00Z", ""},
-		4: {"fact", "Unregistered repository", "gh api", []MemoryScope{orgScope}, "2026-12-20T13:00:00Z", ""},
+		3: {"decision", "Decision: no workflow edits", "Brian (note scope: frosty)", []MemoryScope{orgScope}, "2026-12-20T12:00:00Z", ""},
+		4: {"fact", "Unregistered repository", "gh api (note scope: o/unregistered)", []MemoryScope{orgScope}, "2026-12-20T13:00:00Z", ""},
 		// "decision" in the title, but the source doesn't name Brian.
 		5: {"fact", "A list of DECISIONS", "note 4", []MemoryScope{orgScope}, "2026-12-20T14:00:00Z", ""},
 		6: {"fact", "Tab-padded scope", "gh api", []MemoryScope{repoScope("o/app")}, "2026-12-20T15:00:00Z", ""},
-		7: {"fact", "No decision yet", "an agent", []MemoryScope{orgScope}, "2026-12-20T16:00:00Z", ""},
-		8: {"fact", "note 7", "note 7", []MemoryScope{orgScope}, "2026-12-20T17:00:00Z", "body \t\n"},
+		// Brian is the source, but the title isn't marked as a decision.
+		7: {"fact", "No decision yet", "Brian, in chat (note scope: frosty)", []MemoryScope{orgScope}, "2026-12-20T16:00:00Z", ""},
+		8: {"fact", "note 7", "note 7 (note scope: frosty)", []MemoryScope{orgScope}, "2026-12-20T17:00:00Z", "body \t\n"},
+		9: {"decision", "Dashboard: Brian's decisions", "Brian's answers", []MemoryScope{repoScope("o/app")}, "2026-12-20T18:00:00Z", ""},
+		// Marked as a decision, but the source doesn't start with Brian.
+		10: {"fact", "Decision: from an agent", "agent summary of Brian", []MemoryScope{repoScope("o/app")}, "2026-12-20T19:00:00Z", ""},
 	}
 	for id, w := range want {
 		m, err := s.Memory(ctx, id)
@@ -105,8 +114,20 @@ func TestNotesBecomeMemories(t *testing.T) {
 	if existing, err := s.Memory(ctx, 1); err != nil || existing.Title != "existing" {
 		t.Fatalf("the existing memory changed: %+v, %v", existing, err)
 	}
-	if got := countRows(t, s, "memories"); got != 8 {
-		t.Fatalf("memories = %d, want 8", got)
+	scrubbed, err := s.Memory(ctx, 11)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for field, v := range map[string]string{"title": scrubbed.Title, "body": scrubbed.Body, "source": scrubbed.Source} {
+		if strings.Contains(v, "example") || !strings.Contains(v, "[redacted]") {
+			t.Errorf("migrated %s = %q, want it scrubbed", field, v)
+		}
+	}
+	if hits, err := s.SearchMemory(ctx, "password=example", 10); err != nil || len(hits) != 0 {
+		t.Fatalf("search still finds the credential: %+v, %v", hits, err)
+	}
+	if got := countRows(t, s, "memories"); got != 11 {
+		t.Fatalf("memories = %d, want 11", got)
 	}
 	var notes int
 	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE name='notes'").Scan(&notes); err != nil {
