@@ -62,6 +62,8 @@ func TestPRListConcurrentReadsOpenRowsTogether(t *testing.T) {
 			}
 			n := path[len(path)-1:]
 			fmt.Fprintf(w, `{"number":%s,"title":"title-%s","state":"open","draft":false,"merged":false,"node_id":"node","head":{"sha":%q,"ref":"b%s","repo":{"full_name":%q}},"base":{"sha":%q,"ref":"main","repo":{"full_name":%q}}}`, n, n, head, n, repo, base, repo)
+		case root + "/compare/main..." + head:
+			fmt.Fprint(w, `{"status":"ahead"}`)
 		case root + "/compare/" + base + "..." + head:
 			fmt.Fprint(w, `{"status":"identical","merge_base_commit":{"sha":"`+base+`"}}`)
 		case root + "/pulls/1/reviews", root + "/pulls/3/reviews":
