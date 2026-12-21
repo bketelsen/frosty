@@ -19,10 +19,11 @@
 //                 JSON object, one string per field name.
 //   data-arrays   optional space-separated field names sent as arrays of
 //                 every checked or filled value, [] when there are none.
-// On success the page goes to the response's Frosty-Location header when it
-// has one, and otherwise reloads, unless another form on the page has unsaved
-// edits: then it stays put and says so, so those edits aren't lost. Errors
-// show in #action-result, as for buttons.
+// A form's fields are disabled while it saves. On success its saved values
+// become its baseline, and the page goes to the response's Frosty-Location
+// header when it has one, or otherwise reloads, unless another form on the
+// page has unsaved edits: then it stays put and says so, so those edits
+// aren't lost. Errors show in #action-result, as for buttons.
 const inflight = new Set()
 const NETWORK = 'The action failed; check your connection.'
 const SAVED_KEPT = 'Saved. The page did not reload, because another form has unsaved changes.'
@@ -87,7 +88,8 @@ document.addEventListener('click', async event => {
   }
 })
 
-// True when a form's fields differ from what the page was rendered with.
+// True when a form's fields differ from its baseline: the values the page
+// was rendered with, or the values it last saved.
 function dirty(form) {
   for (const el of form.elements || []) {
     if (el.type === 'checkbox' || el.type === 'radio') {
@@ -99,6 +101,24 @@ function dirty(form) {
     }
   }
   return false
+}
+
+// Makes a form's current values its baseline, after they were saved.
+function rebaseline(form) {
+  for (const el of form.elements || []) {
+    if (el.type === 'checkbox' || el.type === 'radio') el.defaultChecked = el.checked
+    else if (el.options) for (const o of el.options) o.defaultSelected = o.selected
+    else if ('defaultValue' in el) el.defaultValue = el.value
+  }
+}
+
+// Disables a form's fields while it saves, so nothing typed meanwhile is
+// lost, and returns a function that restores them.
+function lock(form) {
+  const els = [...(form.elements || [])]
+  const was = els.map(el => el.disabled)
+  for (const el of els) el.disabled = true
+  return () => els.forEach((el, i) => { el.disabled = was[i] })
 }
 
 document.addEventListener('submit', async event => {
@@ -115,6 +135,7 @@ document.addEventListener('submit', async event => {
     else body[name] = value
   }
   form.setAttribute('aria-busy', 'true')
+  const unlock = lock(form)
   try {
     let response
     try {
@@ -129,12 +150,14 @@ document.addEventListener('submit', async event => {
       return
     }
     if (response.ok) {
-      const next = response.headers.get('Frosty-Location')
-      if (next && next.startsWith('/') && !next.startsWith('//')) {
+      rebaseline(form)
+      let next = response.headers.get('Frosty-Location')
+      if (!next || !next.startsWith('/') || next.startsWith('//')) next = null
+      if ([...document.querySelectorAll('form[data-action]')].some(f => f !== form && dirty(f))) {
+        result(next ? 'Saved. Open ' + next + ' once your other changes are saved.' : SAVED_KEPT)
+      } else if (next) {
         result('')
         location.assign(next)
-      } else if ([...document.querySelectorAll('form[data-action]')].some(f => f !== form && dirty(f))) {
-        result(SAVED_KEPT)
       } else {
         result('')
         location.reload()
@@ -150,6 +173,7 @@ document.addEventListener('submit', async event => {
     }
     result((message || 'The action failed (' + response.status + ').').slice(0, MAX))
   } finally {
+    unlock()
     form.removeAttribute('aria-busy')
   }
 })

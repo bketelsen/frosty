@@ -233,3 +233,48 @@ test("a protocol-relative Frosty-Location is ignored", async () => {
   assert.deepEqual(nav.assigned, []);
   assert.equal(nav.reloads, 1);
 });
+
+const field = (value) => ({ type: "text", value, defaultValue: value, disabled: false });
+
+test("a form is locked while it saves and its saved values become the baseline", async () => {
+  let release;
+  globalThis.fetch = () => new Promise((r) => { release = () => r(formReply(204)); });
+  nav.reloads = 0;
+  const purpose = field("old");
+  const saved = form("/repos/o/r/attributes", [["purpose", "new"]]);
+  saved.elements = [purpose];
+  purpose.value = "new";
+  const other = form("/repos/o/r/groups", [], "groups");
+  const box = { type: "checkbox", checked: true, defaultChecked: false, disabled: false };
+  other.elements = [box];
+  liveForms = [saved, other];
+  const pending = submit(saved);
+  await tick();
+  assert.equal(purpose.disabled, true);
+  release();
+  await pending;
+  assert.equal(purpose.disabled, false);
+  assert.equal(purpose.defaultValue, "new");
+  assert.equal(nav.reloads, 0);
+  // Saving the other form next finds nothing unsaved, so the page reloads.
+  globalThis.fetch = async () => formReply(204);
+  await submit(other);
+  assert.equal(box.defaultChecked, true);
+  assert.equal(nav.reloads, 1);
+  liveForms = [];
+});
+
+test("adding a repository doesn't navigate away from unsaved edits", async () => {
+  globalThis.fetch = async () => formReply(204, "", { "Frosty-Location": "/repos/o/r" });
+  nav.reloads = 0; nav.assigned = [];
+  const add = form("/repos/add", [["repo", "o/r"]]);
+  const group = form("/groups/save", []);
+  group.elements = [field("")];
+  group.elements[0].value = "GUI apps";
+  liveForms = [add, group];
+  await submit(add);
+  assert.deepEqual(nav.assigned, []);
+  assert.equal(nav.reloads, 0);
+  assert.match(result.textContent, /\/repos\/o\/r/);
+  liveForms = [];
+});

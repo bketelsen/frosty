@@ -71,8 +71,7 @@ func TestSetRepositoryAttributes(t *testing.T) {
 	if _, _, err := s.AddRepository(ctx, "o/r"); err != nil {
 		t.Fatal(err)
 	}
-	before, err := s.Repository(ctx, "o/r")
-	if err != nil {
+	if _, err := s.db.ExecContext(ctx, "UPDATE repositories SET updated_at='2000-01-01T00:00:00Z' WHERE full_name='o/r'"); err != nil {
 		t.Fatal(err)
 	}
 	in := RepositoryAttributes{Purpose: "Delivery engine", Criticality: "critical", Lifecycle: "growing", Priority: "invest"}
@@ -86,8 +85,8 @@ func TestSetRepositoryAttributes(t *testing.T) {
 	if got.Purpose != in.Purpose || got.Criticality != in.Criticality || got.Lifecycle != in.Lifecycle || got.Priority != in.Priority {
 		t.Fatalf("attributes = %+v", got)
 	}
-	if !got.UpdatedAt.After(before.UpdatedAt) && !got.UpdatedAt.Equal(before.UpdatedAt) {
-		t.Fatal("updated_at went backwards")
+	if got.UpdatedAt.Year() == 2000 {
+		t.Fatal("updated_at not written")
 	}
 	for _, bad := range []RepositoryAttributes{
 		{Criticality: "urgent", Lifecycle: "growing", Priority: "invest"},

@@ -214,7 +214,7 @@ footer.build a { color: inherit; }
 .repo-form textarea, .repo-form select { display: block; margin-top: 4px; width: 100%; max-width: 40rem; }
 .repo-form fieldset { border: 0; padding: 0; margin: 0 0 8px; }
 .repo-form label.check { display: inline-flex; align-items: center; gap: 6px; margin-right: 14px; }
-.settings-list { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 10px 0; }
+.settings-list { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; margin: 10px 0; }
 .settings-list dt { color: var(--muted); }
-.settings-list dd { margin: 0; }
+.settings-list dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .hint { color: var(--muted); font-size: 12px; }
