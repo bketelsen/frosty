@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/starfederation/datastar-go/datastar"
@@ -36,8 +35,11 @@ type watchRow struct {
 
 type findingRow struct {
 	store.Finding
-	Refs []string
+	Fixes []prLink
 }
+
+// prLink is a PR that fixed a finding, with its GitHub URL.
+type prLink struct{ Ref, URL string }
 
 type planRow struct {
 	store.Plan
@@ -76,18 +78,10 @@ func (s *Server) readMemory(ctx context.Context) (memoryPage, error) {
 		return page, err
 	}
 	for _, f := range findings {
-		ref := "finding:" + f.Key
-		links, err := s.st.LinksFor(ctx, ref)
-		if err != nil {
-			return page, err
-		}
 		row := findingRow{Finding: f}
-		for _, link := range links {
-			other := link.To
-			if other == ref {
-				other = link.From
-			}
-			row.Refs = append(row.Refs, other)
+		for _, ref := range f.FixedBy {
+			repo, number, _ := strings.Cut(ref, "#")
+			row.Fixes = append(row.Fixes, prLink{ref, "https://github.com/" + repo + "/pull/" + number})
 		}
 		page.Findings = append(page.Findings, row)
 	}
@@ -204,24 +198,4 @@ func (s *Server) finishAction(w http.ResponseWriter, r *http.Request, err error,
 	default:
 		w.WriteHeader(http.StatusNoContent)
 	}
-}
-
-// refHref returns the dashboard path a link reference points at, or "" when
-// the reference has no page. Only task, batch and watch targets are linked.
-func refHref(ref string) string {
-	kind, key, _ := strings.Cut(ref, ":")
-	switch kind {
-	case "task", "batch":
-		if id, err := strconv.ParseInt(key, 10, 64); err == nil && id > 0 {
-			if kind == "batch" {
-				return "/batches/" + key
-			}
-			return "/tasks/" + key
-		}
-	case "watch":
-		if key != "" {
-			return "#watch-" + key
-		}
-	}
-	return ""
 }

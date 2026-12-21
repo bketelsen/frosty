@@ -25,8 +25,10 @@ func TestMemoryPageShowsPlanSummaryAndDoneWhen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = st.SaveLink(c, store.Link{From: "finding:issue", To: "milestone:m"})
-	if err != nil {
+	if _, err = st.SaveFinding(c, store.FindingInput{Key: "issue", Repo: "a/b", Title: "T", Problem: "P"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = st.SaveInitiative(c, store.InitiativeInput{Key: "i", Title: "Plan", Summary: "Make releases predictable.", DoneWhen: "Twice weekly", BlockedBy: []string{"issue"}}); err != nil {
 		t.Fatal(err)
 	}
 	w := get(identified(h), "/memory")
@@ -34,7 +36,7 @@ func TestMemoryPageShowsPlanSummaryAndDoneWhen(t *testing.T) {
 		t.Fatal(w.Code)
 	}
 	body := w.Body.String()
-	for _, want := range []string{`data-init="@get('/live/memory')"`, "Plan", "Make releases predictable.", "Done when", "Twice weekly", "0/1", "First release", "Install succeeds", "finding:issue"} {
+	for _, want := range []string{`data-init="@get('/live/memory')"`, "Plan", "Make releases predictable.", "Done when", "Twice weekly", "0/1", "First release", "Install succeeds", "Blocked by", "issue"} {
 		_, tail, ok := strings.Cut(body, want)
 		if !ok {
 			t.Fatalf("missing or out of order %s", want)
@@ -233,37 +235,19 @@ func TestMemoryBadgeShowsWhatWasChecked(t *testing.T) {
 	}
 }
 
-func TestMemoryPageLinksTaskBatchAndWatchRefs(t *testing.T) {
-	st, h := testServer(t)
-	c := t.Context()
-	if _, err := st.SaveWatch(c, store.WatchInput{Repo: "a/b"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.CreateBatch(c, "digest", []store.Task{{Name: "fix", Repo: "a/b", PlanJSON: "{}"}}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.SaveFinding(c, store.FindingInput{Repo: "a/b", Key: "k", Title: "T", Problem: "P"}); err != nil {
-		t.Fatal(err)
-	}
-	for _, to := range []string{"task:1", "batch:1", "watch:a/b", "note:7"} {
-		if err := st.SaveLink(c, store.Link{From: "finding:k", To: to}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	doc, err := html.Parse(strings.NewReader(get(identified(h), "/memory").Body.String()))
+// hrefsByText parses a page and maps each link's text to its href.
+func hrefsByText(t *testing.T, page string) map[string]string {
+	t.Helper()
+	doc, err := html.Parse(strings.NewReader(page))
 	if err != nil {
 		t.Fatal(err)
 	}
 	hrefs := map[string]string{}
-	ids := map[string]bool{}
 	var walk func(*html.Node)
 	walk = func(n *html.Node) {
-		if n.Type == html.ElementNode {
+		if n.Type == html.ElementNode && n.Data == "a" && n.FirstChild != nil {
 			for _, a := range n.Attr {
-				if a.Key == "id" {
-					ids[a.Val] = true
-				}
-				if a.Key == "href" && n.FirstChild != nil {
+				if a.Key == "href" {
 					hrefs[n.FirstChild.Data] = a.Val
 				}
 			}
@@ -273,16 +257,64 @@ func TestMemoryPageLinksTaskBatchAndWatchRefs(t *testing.T) {
 		}
 	}
 	walk(doc)
-	want := map[string]string{"task:1": "/tasks/1", "batch:1": "/batches/1", "watch:a/b": "#watch-a/b"}
-	for text, href := range want {
-		if hrefs[text] != href {
-			t.Errorf("%s links to %q, want %q", text, hrefs[text], href)
+	return hrefs
+}
+
+func TestMemoryPageShowsFindingScopes(t *testing.T) {
+	st, h := testServer(t)
+	c := t.Context()
+	if _, err := st.SaveGroup(c, store.GroupInput{Key: "gui-apps", Title: "GUI apps"}); err != nil {
+		t.Fatal(err)
+	}
+	for key, scopes := range map[string][]store.MemoryScope{
+		"by-repo":  {{Kind: "repository", Repo: "o/app"}},
+		"by-group": {{Kind: "group", Group: "gui-apps"}},
+		"by-org":   {{Kind: "org"}},
+	} {
+		if _, err := st.SaveFinding(c, store.FindingInput{Key: key, Scopes: scopes, Title: "Title " + key, Problem: "P"}); err != nil {
+			t.Fatal(err)
 		}
 	}
-	if _, ok := hrefs["note:7"]; ok {
-		t.Error("note ref should not be a link")
+	body := get(identified(h), "/memory").Body.String()
+	for key, scope := range map[string]string{"by-repo": "o/app", "by-group": "gui-apps", "by-org": "org"} {
+		_, row, ok := strings.Cut(body, "Title "+key)
+		if !ok {
+			t.Fatalf("finding %s missing", key)
+		}
+		row, _, _ = strings.Cut(row, `class="badge`)
+		if !strings.Contains(row, `<span class="scope">`+scope+`</span>`) {
+			t.Errorf("finding %s row doesn't show scope %s: %s", key, scope, row)
+		}
 	}
-	if !ids["watch-a/b"] {
-		t.Error("watch row has no anchor")
+}
+
+func TestMemoryPageShowsRelations(t *testing.T) {
+	st, h := testServer(t)
+	c := t.Context()
+	if _, err := st.SaveFinding(c, store.FindingInput{Key: "k", Repo: "a/b", Title: "T", Problem: "P"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ResolveFinding(c, "k", "resolved", "fixed", []string{"frostyard/nsl#142"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SaveInitiative(c, store.InitiativeInput{Key: "i", Title: "Plan", Summary: "S", DoneWhen: "D", BlockedBy: []string{"k"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SaveMilestone(c, store.MilestoneInput{Key: "first", Initiative: "i", Title: "First", Acceptance: "A", Status: "done"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SaveMilestone(c, store.MilestoneInput{Key: "second", Initiative: "i", Title: "Second", Acceptance: "A", Prerequisites: []string{"first"}}); err != nil {
+		t.Fatal(err)
+	}
+	body := get(identified(h), "/memory").Body.String()
+	if got := hrefsByText(t, body)["frostyard/nsl#142"]; got != "https://github.com/frostyard/nsl/pull/142" {
+		t.Errorf("fixed-by PR links to %q", got)
+	}
+	for _, want := range []string{"Fixed by", "Next · <b>Second</b>", "after first", "Blocked by", "k"} {
+		_, tail, ok := strings.Cut(body, want)
+		if !ok {
+			t.Fatalf("missing or out of order %q", want)
+		}
+		body = tail
 	}
 }
