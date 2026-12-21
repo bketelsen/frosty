@@ -391,8 +391,10 @@ func decodeStringList(data string) ([]string, error) {
 }
 
 // parsePRRef reads owner/repo#N, normalizing the repository name.
-func parsePRRef(ref string) (repo string, number int, err error) {
-	bad := &ValidationError{"fixed_by", "use owner/repo#N, not " + strconv.Quote(ref)}
+// The error names the ref by its position, never by its text, which could
+// hold a credential that quoting would hide from scrubbing.
+func parsePRRef(i int, ref string) (repo string, number int, err error) {
+	bad := &ValidationError{"fixed_by", "ref " + strconv.Itoa(i+1) + " isn't owner/repo#N"}
 	name, num, ok := strings.Cut(strings.TrimSpace(ref), "#")
 	if !ok {
 		return "", 0, bad
@@ -545,8 +547,8 @@ func (s *Store) ResolveFinding(ctx context.Context, key, status, resolution stri
 		number int
 	}
 	fixes := make([]fix, 0, len(fixedBy))
-	for _, ref := range fixedBy {
-		repo, number, err := parsePRRef(ref)
+	for i, ref := range fixedBy {
+		repo, number, err := parsePRRef(i, ref)
 		if err != nil {
 			return err
 		}

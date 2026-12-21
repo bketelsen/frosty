@@ -81,8 +81,8 @@ func (a *API) SaveFinding(ctx context.Context, in store.FindingInput) (store.Fin
 			return store.Finding{}, err
 		}
 		in.Repo = repo
-	} else if len(in.Scopes) == 1 && in.Scopes[0].Kind == "repository" {
-		repo, _ = ghread.ValidRepo(in.Scopes[0].Repo)
+	} else if len(in.Scopes) == 1 && strings.TrimSpace(in.Scopes[0].Kind) == "repository" {
+		repo, _ = ghread.ValidRepo(strings.TrimSpace(in.Scopes[0].Repo))
 	}
 	if in.Key != "" {
 		in.Key = strings.ToLower(strings.TrimSpace(in.Key))

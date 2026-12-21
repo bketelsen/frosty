@@ -4,6 +4,7 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -214,4 +215,17 @@ func TestRelationKeysRefuseCredentials(t *testing.T) {
 	wantFieldError(t, err, "blocked_by")
 	_, err = milestone(t, s, "m", "T", []string{"token=abcdefabcdef"})
 	wantFieldError(t, err, "prerequisites")
+}
+
+func TestFixedByErrorDoesNotEchoTheRef(t *testing.T) {
+	s := relationsStore(t)
+	ctx := t.Context()
+	if _, err := s.SaveFinding(ctx, FindingInput{Key: "f", Repo: "o/app", Title: "T", Problem: "P"}); err != nil {
+		t.Fatal(err)
+	}
+	err := s.ResolveFinding(ctx, "f", "resolved", "x", []string{"o/app#1", `password="example"`})
+	wantFieldError(t, err, "fixed_by")
+	if strings.Contains(err.Error(), "example") || !strings.Contains(err.Error(), "2") {
+		t.Fatalf("error = %q, want it to name the second ref without echoing it", err)
+	}
 }

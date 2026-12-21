@@ -224,3 +224,16 @@ func TestSaveFindingRejectsBlankExplicitKey(t *testing.T) {
 		t.Fatalf("expected key validation even with a valid issue URL, got %v", err)
 	}
 }
+
+func TestSaveFindingDerivesKeyFromItsOneRepositoryScope(t *testing.T) {
+	a, _ := setup(t)
+	f, err := a.SaveFinding(t.Context(), store.FindingInput{
+		Scopes:    []store.MemoryScope{{Kind: " repository ", Repo: " Frostyard/Sled "}},
+		Title:     "Bug",
+		Problem:   "Broken",
+		SourceURL: "https://github.com/frostyard/sled/issues/12",
+	})
+	if err != nil || f.Key != "frostyard/sled#12" {
+		t.Fatalf("SaveFinding = %+v, %v; want key frostyard/sled#12", f, err)
+	}
+}
