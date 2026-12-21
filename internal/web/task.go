@@ -13,6 +13,7 @@ import (
 	"github.com/starfederation/datastar-go/datastar"
 
 	"github.com/bketelsen/frosty/internal/delivery"
+	"github.com/bketelsen/frosty/internal/delivery/proof"
 	"github.com/bketelsen/frosty/internal/redact"
 	"github.com/bketelsen/frosty/internal/store"
 	"github.com/bketelsen/frosty/internal/tsauth"
@@ -23,10 +24,14 @@ type taskPage struct {
 	Task  store.Task
 	Plan  delivery.Plan
 	Steps []store.Step
-	PR    *store.PRDetails
+	// StepFields holds labelled receipt fields by step ID.
+	StepFields map[int64]*stepFields
+	PR         *store.PRDetails
 	// RefreshNote is the last PR refresh failure, empty once the task is
 	// finished.
 	RefreshNote string
+	// Why is set when the task has stopped; see whyStopped.
+	Why *whyStopped
 	// ActiveRun reports a running Stageflow run that Stop can cancel.
 	ActiveRun bool
 }
@@ -52,6 +57,13 @@ func (s *Server) readTask(ctx context.Context, id int64) (taskPage, error) {
 	case "merged", "closed", "withdrawn", "denied":
 	default:
 		p.RefreshNote = task.RefreshError
+	}
+	p.Why = stoppedReason(task, p.Steps)
+	p.StepFields = map[int64]*stepFields{}
+	for _, step := range p.Steps {
+		if f := stepReceipt(step); f != nil {
+			p.StepFields[step.ID] = f
+		}
 	}
 	for _, step := range p.Steps {
 		if step.FinishedAt == nil {
@@ -148,4 +160,80 @@ func (s *Server) liveTask(w http.ResponseWriter, r *http.Request) {
 		fragment = "task-content"
 		page, err = s.readTask(ctx, id)
 	}
+}
+
+// whyStopped is the "Why it stopped" section's data.
+type whyStopped struct {
+	Status, Reason string
+	Review         *lastReview
+	// Excerpt is the scrubbed failing check output, empty unless the task's
+	// latest step is a failed acceptance step that has one.
+	Excerpt string
+}
+
+type lastReview struct {
+	Verdict, SHA, Summary string
+	Round, Try            int
+	FinishedAt            *time.Time
+}
+
+// stepFields are the labelled fields shown for a step whose outcome is a receipt.
+type stepFields struct {
+	Verdict, SHA, Summary string
+}
+
+func parseReceipt(outcome string) (proof.Receipt, bool) {
+	var r proof.Receipt
+	if json.Unmarshal([]byte(outcome), &r) != nil {
+		return proof.Receipt{}, false
+	}
+	return r, true
+}
+
+func receiptSHA(r proof.Receipt) string {
+	if r.Reviewed != "" {
+		return r.Reviewed
+	}
+	return r.Candidate
+}
+
+// stepReceipt returns the labelled fields of a step's outcome, or nil when the
+// outcome is not a receipt with a verdict, candidate or reviewed SHA.
+func stepReceipt(step store.Step) *stepFields {
+	r, ok := parseReceipt(step.Outcome)
+	if !ok || r.Verdict == "" && r.Candidate == "" && r.Reviewed == "" {
+		return nil
+	}
+	return &stepFields{Verdict: r.Verdict, SHA: receiptSHA(r), Summary: redact.Scrub(r.Summary)}
+}
+
+func stoppedReason(task store.Task, steps []store.Step) *whyStopped {
+	switch task.Status {
+	case "needs_scope", "budget_exhausted", "error", "ci_failed", "publish_refused", "stale_base", "merged", "closed", "withdrawn", "denied":
+	default:
+		return nil
+	}
+	w := &whyStopped{Status: task.Status, Reason: redact.Scrub(task.Error)}
+	var latest *store.Step
+	var review *store.Step
+	var receipt proof.Receipt
+	for i := range steps {
+		step := &steps[i]
+		if latest == nil || step.ID > latest.ID {
+			latest = step
+		}
+		if step.Name != "review" && step.Name != "replay_review" || review != nil && step.ID < review.ID {
+			continue
+		}
+		if r, ok := parseReceipt(step.Outcome); ok && r.Verdict != "" {
+			review, receipt = step, r
+		}
+	}
+	if latest != nil && latest.Name == "acceptance" && latest.Status == "failed" {
+		w.Excerpt = redact.Scrub(latest.Excerpt)
+	}
+	if review != nil {
+		w.Review = &lastReview{Verdict: receipt.Verdict, SHA: receiptSHA(receipt), Summary: redact.Scrub(receipt.Summary), Round: review.Round, Try: review.Try, FinishedAt: review.FinishedAt}
+	}
+	return w
 }

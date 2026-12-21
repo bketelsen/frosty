@@ -100,6 +100,9 @@ type Step struct {
 	StartedAt       time.Time  `json:"started_at"`
 	FinishedAt      *time.Time `json:"finished_at"`
 	Outcome         string     `json:"outcome"`
+	// Excerpt is the end of a failing acceptance check's output, scrubbed. It
+	// is for the task page only, so agents never see it.
+	Excerpt string `json:"-"`
 }
 
 // Commit the audit event with the state change, then wake subscribers.
@@ -385,12 +388,12 @@ func (s *Store) UpdateTask(ctx context.Context, t Task) error {
 	})
 }
 
-const stepCols = "id,task_id,name,round,try,stageflow_task_id,run_id,checkout,status,attempts,started_at,finished_at,outcome"
+const stepCols = "id,task_id,name,round,try,stageflow_task_id,run_id,checkout,status,attempts,started_at,finished_at,outcome,excerpt"
 
 func scanStep(row scanner) (Step, error) {
 	var st Step
 	var end timestamp
-	err := row.Scan(&st.ID, &st.TaskID, &st.Name, &st.Round, &st.Try, &st.StageflowTaskID, &st.RunID, &st.Checkout, &st.Status, &st.Attempts, (*timestamp)(&st.StartedAt), &end, &st.Outcome)
+	err := row.Scan(&st.ID, &st.TaskID, &st.Name, &st.Round, &st.Try, &st.StageflowTaskID, &st.RunID, &st.Checkout, &st.Status, &st.Attempts, (*timestamp)(&st.StartedAt), &end, &st.Outcome, &st.Excerpt)
 	st.FinishedAt = optionalTime(end)
 	return st, err
 }
@@ -404,10 +407,10 @@ func (s *Store) SaveStep(ctx context.Context, st Step) (Step, error) {
 	}
 	err := s.deliveryWrite(ctx, st.Status+" "+st.Name+" for task", func(tx *sql.Tx) (string, error) {
 		var err error
-		st, err = scanStep(tx.QueryRowContext(ctx, `INSERT INTO steps(task_id,name,round,try,stageflow_task_id,run_id,checkout,status,attempts,started_at,finished_at,outcome)
- VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(task_id,round,name,try) DO UPDATE SET
- run_id=excluded.run_id,status=excluded.status,attempts=excluded.attempts,finished_at=excluded.finished_at,outcome=excluded.outcome
- RETURNING `+stepCols, st.TaskID, st.Name, st.Round, st.Try, st.StageflowTaskID, st.RunID, st.Checkout, st.Status, st.Attempts, stamp(st.StartedAt), optionalStamp(st.FinishedAt), st.Outcome))
+		st, err = scanStep(tx.QueryRowContext(ctx, `INSERT INTO steps(task_id,name,round,try,stageflow_task_id,run_id,checkout,status,attempts,started_at,finished_at,outcome,excerpt)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(task_id,round,name,try) DO UPDATE SET
+ run_id=excluded.run_id,status=excluded.status,attempts=excluded.attempts,finished_at=excluded.finished_at,outcome=excluded.outcome,excerpt=excluded.excerpt
+ RETURNING `+stepCols, st.TaskID, st.Name, st.Round, st.Try, st.StageflowTaskID, st.RunID, st.Checkout, st.Status, st.Attempts, stamp(st.StartedAt), optionalStamp(st.FinishedAt), st.Outcome, st.Excerpt))
 		subject := fmt.Sprint(st.TaskID)
 		if st.Status == "withdrawn" && st.Outcome != "" {
 			subject += " — " + st.Outcome
