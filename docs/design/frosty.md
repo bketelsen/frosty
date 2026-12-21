@@ -146,6 +146,7 @@ Pipelines are owned by the frosty repository as YAML, embedded in the binary, an
 - **pr-review**: advisory review of an existing PR pinned at its head; verdict `approve | changes_requested | needs_context`; no GitHub writes.
 - **replay-review**: review of a deterministic replay onto a new base. From version 1 it judges the replay, not the approved change, and with `same_patch` (equal `git patch-id --verbatim`) it approves without judging the code again; the acceptance check in the same run decides ([ADR-0021](../adr/0021-make-reviews-converge-and-scope-replay-reviews-to-the-replay.md)).
 - **Version 2** adds a 20-minute `timeout_ms` to the acceptance check ([ADR-0022](../adr/0022-keep-host-problems-from-spending-attempts.md)).
+- **Version 3** bounds each implement attempt to 45 minutes and each review or replay-review attempt to 20, waits for a stage answer included; a timed-out attempt fails its run ([ADR-0025](../adr/0025-bound-each-implement-and-review-attempt.md)).
 - **Checkouts.** Every hour, and when Frosty starts, the stage helper removes the checkouts of merged, closed, withdrawn, denied and expired tasks ([ADR-0022](../adr/0022-keep-host-problems-from-spending-attempts.md)).
 - **Versions.** Each plan records the pipelines version it was approved with (`pipelines`; absent means version 0). The stored-plan check rebuilds a plan with its own version, so an approved task never changes pipelines under it ([ADR-0021](../adr/0021-make-reviews-converge-and-scope-replay-reviews-to-the-replay.md)).
 

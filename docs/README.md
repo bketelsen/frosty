@@ -37,6 +37,7 @@ Docs are split by the question they answer:
 - [0022 — Keep host problems from spending attempts](adr/0022-keep-host-problems-from-spending-attempts.md)
 - [0023 — Keep bases fresh and let the owner order the queue](adr/0023-keep-bases-fresh-and-let-the-owner-order-the-queue.md)
 - [0024 — Carry a merge approval across a same-patch replay](adr/0024-carry-a-merge-approval-across-a-same-patch-replay.md)
+- [0025 — Bound each implement and review attempt](adr/0025-bound-each-implement-and-review-attempt.md)
 
 ### Org-wide decisions
 
