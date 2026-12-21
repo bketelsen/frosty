@@ -102,6 +102,7 @@ func (s *Server) Handler() http.Handler {
 	}
 	mux.Handle("/work/{id}/{action}", protect(http.HandlerFunc(s.workAction)))
 	mux.HandleFunc("GET /memory", s.memory)
+	mux.HandleFunc("GET /repos", s.repos)
 	mux.HandleFunc("GET /live/memory", s.liveMemory)
 	mux.Handle("/memory/watches/pause", protect(http.HandlerFunc(s.pauseWatch)))
 	if s.canCheck() {

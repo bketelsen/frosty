@@ -81,6 +81,7 @@ func TestPagesHaveOneH1TitleAndCurrentNav(t *testing.T) {
 	for _, tc := range []struct{ path, title, nav string }{
 		{"/", "Work", "Work"},
 		{"/memory", "Memory", "Memory"},
+		{"/repos", "Repositories", "Repositories"},
 		{"/prs", "Pull requests", "Pull requests"},
 		{"/tasks/1", "Task #" + strconv.FormatInt(task.ID, 10) + " · feat: greet", ""},
 		{"/batches/1", "Batch #1", ""},
