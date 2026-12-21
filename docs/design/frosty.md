@@ -208,6 +208,7 @@ Entities (names indicative; the builder owns the schema):
 - **milestones**: initiative, title, acceptance, evidence, status, prerequisites.
 - **links**: any entity or URL to any other (finding ↔ task ↔ PR ↔ milestone).
 - **notes**: free-form knowledge with provenance and dates (replaces the portfolio `knowledge` and `relationships` tables).
+- **memories**: typed knowledge (decision, principle, goal, question, aspiration, fact) with a source, scoped to the org, to groups or to repositories, and ended by retiring, superseding or promoting, never deleted ([ADR-0027](../adr/0027-keep-memory-in-a-relational-schema-around-repositories.md)). They replace notes when the MCP tools move to them; until then only the store uses them.
 - **drafts** (specs being written), **batches**, **tasks**, **steps** (per task: step name, attempt, round, Stageflow run id, timestamps, outcome), **prs**.
 - **approvals**: an audit record of every human decision: action, target, bound digest or head SHA, actor login, Tailscale node, passkey credential id, time.
 - **events**: append-only audit log of state changes; also feeds live updates.
