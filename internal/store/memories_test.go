@@ -258,6 +258,38 @@ func TestPromoteMemory(t *testing.T) {
 	}
 	_, err = s.PromoteMemory(ctx, m.ID, "dashboard", "")
 	wantValidation(t, err)
+	// A key is matched exactly, as SaveInitiative stores it.
+	other := mustSaveMemory(t, s, MemoryInput{Type: "aspiration", Title: "Another", Source: "Brian", Scopes: []MemoryScope{orgScope}})
+	_, err = s.PromoteMemory(ctx, other.ID, " dashboard ", "")
+	wantValidation(t, err)
+	_, err = s.PromoteMemory(ctx, other.ID, "  ", "")
+	wantValidation(t, err)
+}
+
+func TestScopeLookupsUseAnIndex(t *testing.T) {
+	s := portfolioStore(t)
+	for _, q := range []string{
+		"SELECT kind FROM memory_scopes WHERE memory_id=1",
+		"DELETE FROM memory_scopes WHERE memory_id=1",
+	} {
+		rows, err := s.db.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var plan []string
+		for rows.Next() {
+			var id, parent, unused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+				t.Fatal(err)
+			}
+			plan = append(plan, detail)
+		}
+		rows.Close()
+		if joined := strings.Join(plan, "; "); !strings.Contains(joined, "memory_scopes_memory") {
+			t.Errorf("%s: plan %q doesn't use memory_scopes_memory", q, joined)
+		}
+	}
 }
 
 func TestMemoriesForRepository(t *testing.T) {

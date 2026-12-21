@@ -336,8 +336,8 @@ func (s *Store) SupersedeMemory(ctx context.Context, id int64, in MemoryInput, r
 // PromoteMemory ends an active memory by turning it into work: it points at
 // an existing initiative.
 func (s *Store) PromoteMemory(ctx context.Context, id int64, initiative, reason string) (Memory, error) {
-	initiative = strings.TrimSpace(initiative)
-	if initiative == "" {
+	// The key is used as given: SaveInitiative stores keys unchanged.
+	if strings.TrimSpace(initiative) == "" {
 		return Memory{}, &ValidationError{"initiative", "required"}
 	}
 	return s.memoryWrite(ctx, func(tx *sql.Tx) (int64, error) {

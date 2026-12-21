@@ -46,6 +46,9 @@ CREATE TABLE memory_scopes (
 CREATE UNIQUE INDEX memory_scope_org   ON memory_scopes(memory_id) WHERE kind = 'org';
 CREATE UNIQUE INDEX memory_scope_group ON memory_scopes(memory_id, group_key) WHERE kind = 'group';
 CREATE UNIQUE INDEX memory_scope_repo  ON memory_scopes(memory_id, repo) WHERE kind = 'repository';
+-- The partial indexes above can't serve a lookup by memory_id alone: reading
+-- a memory's scopes, replacing them, or the cascade from memories.
+CREATE INDEX memory_scopes_memory ON memory_scopes(memory_id);
 CREATE INDEX memory_scopes_repo  ON memory_scopes(repo)      WHERE kind = 'repository';
 CREATE INDEX memory_scopes_group ON memory_scopes(group_key) WHERE kind = 'group';
 
