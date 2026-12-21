@@ -20,11 +20,10 @@ Memory is a relational schema with real foreign keys, built in phases.
 1. **Repositories are the hub** (migration 0017). `repositories.full_name` is the key, and every table that names a repository references it. `webhook_deliveries` is the exception: it's a log of whatever arrived. A write that names an unregistered repository registers it with unset attributes instead of failing. Every migration run is preceded by an automatic backup of the database.
 2. **The owner sets the attributes.** Purpose is free text. Criticality, lifecycle and priority take only the values in their lookup tables. The owner adds repositories and edits attributes and groups on the dashboard (§11.6 of the design). Like lowering a limit, this needs no passkey: it changes nothing that runs or ships. Each change writes an `events` row. Agents read attributes and groups with `get_repository`, and no MCP tool sets them.
 3. **Groups** (migration 0019) are many-to-many with repositories.
-4. **Next phases:**
-   - typed memories (decision, principle, goal, aspiration, fact, question) with scope rows for org, group or repository, which replace notes;
+4. **Typed memories** (migration 0020): decision, principle, goal, question, aspiration and fact. Each memory has scope rows for the org, groups or repositories; an org scope stands alone, and every memory has at least one scope. A memory is never deleted: it is retired, superseded by another memory, or promoted to an initiative. Decisions, principles and goals are recorded only from the owner's own words. The store answers "what applies to this repository?" with each memory's routes. Memories replace notes, and the MCP tools move to them, in one later change, so nothing writes to two places in between.
+5. **Next phases:**
    - scope rows on findings and initiatives;
    - milestone dependencies as rows, which replace `links`.
-   A memory is never deleted: it is retired, superseded by another memory, or promoted to an initiative. Decisions, principles and goals are recorded only from the owner's own words.
 
 ## Consequences
 

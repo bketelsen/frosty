@@ -1,0 +1,324 @@
+package store
+
+import (
+	"errors"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+var (
+	orgScope = MemoryScope{Kind: "org"}
+)
+
+func groupScope(key string) MemoryScope { return MemoryScope{Kind: "group", Group: key} }
+func repoScope(name string) MemoryScope { return MemoryScope{Kind: "repository", Repo: name} }
+
+func fact(title string, scopes ...MemoryScope) MemoryInput {
+	return MemoryInput{Type: "fact", Title: title, Body: "body of " + title, Source: "test", Scopes: scopes}
+}
+
+func mustSaveMemory(t *testing.T, s *Store, in MemoryInput) Memory {
+	t.Helper()
+	m, err := s.SaveMemory(t.Context(), in)
+	if err != nil {
+		t.Fatalf("SaveMemory(%q): %v", in.Title, err)
+	}
+	return m
+}
+
+func countRows(t *testing.T, s *Store, table string) int {
+	t.Helper()
+	var n int
+	if err := s.db.QueryRowContext(t.Context(), "SELECT count(*) FROM "+table).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestMemoriesMigrationSeedsTypesAndKeepsData(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+	db := legacyDB(t, path)
+	mustExec(t, db, "INSERT INTO notes(title,body,source,scope,created_at,updated_at) VALUES('n','b','s','frosty','now','now')")
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s := openStore(t, path)
+	if got := countRows(t, s, "notes"); got != 1 {
+		t.Fatalf("notes after migration = %d, want 1", got)
+	}
+	rows, err := s.db.QueryContext(t.Context(), "SELECT value, authority FROM memory_types ORDER BY position")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var v, a string
+		if err := rows.Scan(&v, &a); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, v+":"+a)
+	}
+	want := []string{"decision:brian", "principle:brian", "goal:brian", "question:anyone", "aspiration:anyone", "fact:anyone"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("memory_types = %v, want %v", got, want)
+	}
+	var problems int
+	if err := s.db.QueryRowContext(t.Context(), "SELECT count(*) FROM pragma_foreign_key_check").Scan(&problems); err != nil {
+		t.Fatal(err)
+	}
+	if problems != 0 {
+		t.Fatalf("foreign_key_check found %d problems", problems)
+	}
+}
+
+func TestMemoryScopeTriggers(t *testing.T) {
+	s := portfolioStore(t)
+	ctx := t.Context()
+	repoOnly := mustSaveMemory(t, s, fact("repo only", repoScope("o/r")))
+	if _, err := s.db.ExecContext(ctx, "INSERT INTO memory_scopes(memory_id,kind) VALUES(?, 'org')", repoOnly.ID); err == nil {
+		t.Fatal("an org row next to a repository row was accepted")
+	}
+	orgOnly := mustSaveMemory(t, s, fact("org only", orgScope))
+	if _, err := s.db.ExecContext(ctx, "INSERT INTO memory_scopes(memory_id,kind,repo) VALUES(?, 'repository', 'o/r')", orgOnly.ID); err == nil {
+		t.Fatal("a repository row next to an org row was accepted")
+	}
+	if _, err := s.db.ExecContext(ctx, "UPDATE memory_scopes SET kind='org', repo=NULL WHERE memory_id=?", repoOnly.ID); err == nil {
+		t.Fatal("a scope row was updated in place")
+	}
+}
+
+func TestSaveMemoryValidates(t *testing.T) {
+	s := portfolioStore(t)
+	ctx := t.Context()
+	if _, err := s.SaveGroup(ctx, GroupInput{Key: "gui-apps", Title: "GUI apps"}); err != nil {
+		t.Fatal(err)
+	}
+	for name, in := range map[string]MemoryInput{
+		"no title":          {Type: "fact", Source: "s", Scopes: []MemoryScope{orgScope}},
+		"no source":         {Type: "fact", Title: "t", Scopes: []MemoryScope{orgScope}},
+		"unknown type":      {Type: "rumour", Title: "t", Source: "s", Scopes: []MemoryScope{orgScope}},
+		"no scope":          {Type: "fact", Title: "t", Source: "s"},
+		"unknown kind":      {Type: "fact", Title: "t", Source: "s", Scopes: []MemoryScope{{Kind: "team"}}},
+		"org with repo":     {Type: "fact", Title: "t", Source: "s", Scopes: []MemoryScope{{Kind: "org", Repo: "o/r"}}},
+		"group without key": {Type: "fact", Title: "t", Source: "s", Scopes: []MemoryScope{{Kind: "group"}}},
+		"group with repo":   {Type: "fact", Title: "t", Source: "s", Scopes: []MemoryScope{{Kind: "group", Group: "gui-apps", Repo: "o/r"}}},
+		"unknown group":     {Type: "fact", Title: "t", Source: "s", Scopes: []MemoryScope{groupScope("cli-apps")}},
+		"bad repository":    {Type: "fact", Title: "t", Source: "s", Scopes: []MemoryScope{repoScope("not-a-repo")}},
+		"repo with group":   {Type: "fact", Title: "t", Source: "s", Scopes: []MemoryScope{{Kind: "repository", Repo: "o/r", Group: "gui-apps"}}},
+		"org and a group":   {Type: "fact", Title: "t", Source: "s", Scopes: []MemoryScope{orgScope, groupScope("gui-apps")}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := s.SaveMemory(ctx, in)
+			wantValidation(t, err)
+		})
+	}
+	if got := countRows(t, s, "memories"); got != 0 {
+		t.Fatalf("refused saves left %d memories", got)
+	}
+	if got := countRows(t, s, "repositories"); got != 0 {
+		t.Fatalf("refused saves registered %d repositories", got)
+	}
+}
+
+func TestSaveMemoryRegistersRepositoriesAndCollapsesScopes(t *testing.T) {
+	s := portfolioStore(t)
+	ctx := t.Context()
+	if _, err := s.SaveGroup(ctx, GroupInput{Key: "gui-apps", Title: "GUI apps"}); err != nil {
+		t.Fatal(err)
+	}
+	m := mustSaveMemory(t, s, MemoryInput{
+		Type: "decision", Title: "  Ship weekly  ", Body: "b", Rationale: "r", Source: "Brian, 2026-12-21", RevisitWhen: "after 4 releases",
+		Scopes: []MemoryScope{repoScope("Frostyard/NSL"), repoScope("frostyard/nsl"), groupScope("gui-apps"), groupScope("gui-apps"), repoScope("frostyard/chairlift")},
+	})
+	if m.ID == 0 || m.Status != "active" || m.Type != "decision" || m.Title != "Ship weekly" || m.Rationale != "r" || m.RevisitWhen != "after 4 releases" {
+		t.Fatalf("saved memory = %+v", m)
+	}
+	want := []MemoryScope{groupScope("gui-apps"), repoScope("frostyard/chairlift"), repoScope("frostyard/nsl")}
+	if !reflect.DeepEqual(m.Scopes, want) {
+		t.Fatalf("scopes = %+v, want %+v", m.Scopes, want)
+	}
+	if _, err := s.Repository(ctx, "frostyard/nsl"); err != nil {
+		t.Fatalf("the scoped repository wasn't registered: %v", err)
+	}
+	got, err := s.Memory(ctx, m.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, m) {
+		t.Fatalf("Memory(%d) = %+v, want %+v", m.ID, got, m)
+	}
+	if _, err := s.Memory(ctx, m.ID+100); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Memory(unknown) error = %v, want ErrNotFound", err)
+	}
+}
+
+func TestSetMemoryScopesCorrectsInPlace(t *testing.T) {
+	s := portfolioStore(t)
+	ctx := t.Context()
+	if _, err := s.SaveGroup(ctx, GroupInput{Key: "go-apps", Title: "Go apps"}); err != nil {
+		t.Fatal(err)
+	}
+	m := mustSaveMemory(t, s, fact("scoped", orgScope))
+	for _, scopes := range [][]MemoryScope{{groupScope("go-apps")}, {repoScope("o/r"), groupScope("go-apps")}, {orgScope}} {
+		got, err := s.SetMemoryScopes(ctx, m.ID, scopes)
+		if err != nil {
+			t.Fatalf("SetMemoryScopes(%+v): %v", scopes, err)
+		}
+		if got.ID != m.ID || len(got.Scopes) != len(scopes) {
+			t.Fatalf("after SetMemoryScopes(%+v): %+v", scopes, got)
+		}
+	}
+	_, err := s.SetMemoryScopes(ctx, m.ID, nil)
+	wantValidation(t, err)
+	got, err := s.Memory(ctx, m.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.Scopes, []MemoryScope{orgScope}) {
+		t.Fatalf("a refused correction changed the scopes to %+v", got.Scopes)
+	}
+	if _, err := s.SetMemoryScopes(ctx, m.ID+100, []MemoryScope{orgScope}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("SetMemoryScopes(unknown) error = %v, want ErrNotFound", err)
+	}
+}
+
+func TestRetireMemory(t *testing.T) {
+	s := portfolioStore(t)
+	ctx := t.Context()
+	m := mustSaveMemory(t, s, fact("old", orgScope))
+	_, err := s.RetireMemory(ctx, m.ID, "  ")
+	wantValidation(t, err)
+	got, err := s.RetireMemory(ctx, m.ID, "no longer true")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "retired" || got.EndedReason != "no longer true" || got.EndedAt.IsZero() {
+		t.Fatalf("retired memory = %+v", got)
+	}
+	_, err = s.RetireMemory(ctx, m.ID, "again")
+	wantValidation(t, err)
+	if _, err := s.RetireMemory(ctx, m.ID+100, "gone"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("RetireMemory(unknown) error = %v, want ErrNotFound", err)
+	}
+}
+
+func TestSupersedeMemory(t *testing.T) {
+	s := portfolioStore(t)
+	ctx := t.Context()
+	old := mustSaveMemory(t, s, fact("Go 1.24", repoScope("o/r")))
+	repl, err := s.SupersedeMemory(ctx, old.ID, MemoryInput{Type: "fact", Title: "Go 1.25", Source: "go.mod"}, "upgraded")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if repl.ID == old.ID || repl.Status != "active" || !reflect.DeepEqual(repl.Scopes, old.Scopes) {
+		t.Fatalf("replacement = %+v (old scopes %+v)", repl, old.Scopes)
+	}
+	ended, err := s.Memory(ctx, old.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ended.Status != "superseded" || ended.SupersededBy != repl.ID || ended.EndedReason != "upgraded" || ended.EndedAt.IsZero() {
+		t.Fatalf("superseded memory = %+v", ended)
+	}
+	before := countRows(t, s, "memories")
+	_, err = s.SupersedeMemory(ctx, old.ID, fact("Go 1.26", orgScope), "")
+	wantValidation(t, err)
+	_, err = s.SupersedeMemory(ctx, repl.ID, MemoryInput{Type: "fact", Source: "s"}, "")
+	wantValidation(t, err)
+	if got := countRows(t, s, "memories"); got != before {
+		t.Fatalf("refused supersedes inserted %d memories", got-before)
+	}
+	again, err := s.Memory(ctx, repl.ID)
+	if err != nil || again.Status != "active" {
+		t.Fatalf("a refused supersede changed the replacement: %+v, %v", again, err)
+	}
+	if _, err := s.SupersedeMemory(ctx, old.ID+100, fact("x", orgScope), ""); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("SupersedeMemory(unknown) error = %v, want ErrNotFound", err)
+	}
+}
+
+func TestPromoteMemory(t *testing.T) {
+	s := portfolioStore(t)
+	ctx := t.Context()
+	m := mustSaveMemory(t, s, MemoryInput{Type: "aspiration", Title: "One pane of glass", Source: "Brian", Scopes: []MemoryScope{orgScope}})
+	_, err := s.PromoteMemory(ctx, m.ID, "no-such-initiative", "")
+	wantValidation(t, err)
+	if _, err := s.SaveInitiative(ctx, InitiativeInput{Key: "dashboard", Title: "Dashboard", Summary: "See everything.", DoneWhen: "Brian uses it daily."}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.PromoteMemory(ctx, m.ID, "dashboard", "planned")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "promoted" || got.PromotedTo != "dashboard" || got.EndedReason != "planned" || got.EndedAt.IsZero() {
+		t.Fatalf("promoted memory = %+v", got)
+	}
+	_, err = s.PromoteMemory(ctx, m.ID, "dashboard", "")
+	wantValidation(t, err)
+}
+
+func TestMemoriesForRepository(t *testing.T) {
+	s := portfolioStore(t)
+	ctx := t.Context()
+	for _, g := range []string{"gui-apps", "go-apps", "cli-apps"} {
+		if _, err := s.SaveGroup(ctx, GroupInput{Key: g, Title: g}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, r := range []string{"o/app", "o/other"} {
+		if _, _, err := s.AddRepository(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.SetRepositoryGroups(ctx, "o/app", []string{"gui-apps", "go-apps"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetRepositoryGroups(ctx, "o/other", []string{"cli-apps"}); err != nil {
+		t.Fatal(err)
+	}
+	orgFact := mustSaveMemory(t, s, fact("org fact", orgScope))
+	twoGroups := mustSaveMemory(t, s, fact("both groups", groupScope("gui-apps"), groupScope("go-apps")))
+	repoQ := mustSaveMemory(t, s, MemoryInput{Type: "question", Title: "repo question", Source: "s", Scopes: []MemoryScope{repoScope("O/App")}})
+	decision := mustSaveMemory(t, s, MemoryInput{Type: "decision", Title: "group decision", Source: "Brian", Scopes: []MemoryScope{groupScope("go-apps")}})
+	newerFact := mustSaveMemory(t, s, fact("newer repo fact", repoScope("o/app")))
+	mustSaveMemory(t, s, fact("other repo", repoScope("o/other")))
+	mustSaveMemory(t, s, fact("other group", groupScope("cli-apps")))
+	retired := mustSaveMemory(t, s, fact("retired", orgScope))
+	if _, err := s.RetireMemory(ctx, retired.ID, "stale"); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.MemoriesFor(ctx, "o/app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	type row struct {
+		id  int64
+		via []MemoryScope
+	}
+	var rows []row
+	for _, a := range got {
+		rows = append(rows, row{a.ID, a.Via})
+	}
+	want := []row{
+		{decision.ID, []MemoryScope{groupScope("go-apps")}},
+		{repoQ.ID, []MemoryScope{repoScope("o/app")}},
+		{newerFact.ID, []MemoryScope{repoScope("o/app")}},
+		{twoGroups.ID, []MemoryScope{groupScope("go-apps"), groupScope("gui-apps")}},
+		{orgFact.ID, []MemoryScope{orgScope}},
+	}
+	if !reflect.DeepEqual(rows, want) {
+		t.Fatalf("MemoriesFor(o/app) =\n %+v\nwant\n %+v", rows, want)
+	}
+	if got[0].Title != "group decision" || !strings.Contains(got[3].Body, "both groups") {
+		t.Fatalf("applied memories don't carry their fields: %+v", got)
+	}
+	if _, err := s.MemoriesFor(ctx, "o/unregistered"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("MemoriesFor(unregistered) error = %v, want ErrNotFound", err)
+	}
+	_, err = s.MemoriesFor(ctx, "not a repo")
+	wantValidation(t, err)
+}
