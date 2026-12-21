@@ -1,0 +1,195 @@
+package store
+
+import (
+	"errors"
+	"path/filepath"
+	"reflect"
+	"testing"
+)
+
+func portfolioStore(t *testing.T) *Store {
+	t.Helper()
+	return openStore(t, filepath.Join(t.TempDir(), "test.db"))
+}
+
+func wantValidation(t *testing.T, err error) {
+	t.Helper()
+	var v *ValidationError
+	if !errors.As(err, &v) {
+		t.Fatalf("want a validation error, got %v", err)
+	}
+}
+
+func TestGroupsMigrationKeepsRepositoriesAndForeignKeys(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+	db := legacyDB(t, path)
+	mustExec(t, db, "INSERT INTO targets(repo,base_branch,check_command,coder,reviewer,budget,updated_at) VALUES('o/r','main','make verify','c','r',3,'now')")
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s := openStore(t, path)
+	repos, err := s.Repositories(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(repos) != 1 || repos[0].FullName != "o/r" || repos[0].Criticality != "unset" || len(repos[0].Groups) != 0 {
+		t.Fatalf("repositories after migration = %+v", repos)
+	}
+	rows, err := s.db.QueryContext(t.Context(), "PRAGMA foreign_key_check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	if rows.Next() {
+		t.Fatal("foreign_key_check found violations")
+	}
+}
+
+func TestAddRepositoryNormalizesAndIsIdempotent(t *testing.T) {
+	s, ctx := portfolioStore(t), t.Context()
+	r, added, err := s.AddRepository(ctx, "Bketelsen/Frosty")
+	if err != nil || !added || r.FullName != "bketelsen/frosty" || r.Lifecycle != "unset" {
+		t.Fatalf("first add = %+v, %v, %v", r, added, err)
+	}
+	r, added, err = s.AddRepository(ctx, "bketelsen/frosty")
+	if err != nil || added || r.FullName != "bketelsen/frosty" {
+		t.Fatalf("second add = %+v, %v, %v", r, added, err)
+	}
+	for _, bad := range []string{"", "https://github.com/o/r", "o/r/tree/main", "nope", "o/ r"} {
+		_, _, err := s.AddRepository(ctx, bad)
+		wantValidation(t, err)
+	}
+	repos, err := s.Repositories(ctx)
+	if err != nil || len(repos) != 1 {
+		t.Fatalf("repositories = %+v, %v", repos, err)
+	}
+}
+
+func TestSetRepositoryAttributes(t *testing.T) {
+	s, ctx := portfolioStore(t), t.Context()
+	if _, _, err := s.AddRepository(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	before, err := s.Repository(ctx, "o/r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := RepositoryAttributes{Purpose: "Delivery engine", Criticality: "critical", Lifecycle: "growing", Priority: "invest"}
+	if err := s.SetRepositoryAttributes(ctx, "O/R", in); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Repository(ctx, "o/r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Purpose != in.Purpose || got.Criticality != in.Criticality || got.Lifecycle != in.Lifecycle || got.Priority != in.Priority {
+		t.Fatalf("attributes = %+v", got)
+	}
+	if !got.UpdatedAt.After(before.UpdatedAt) && !got.UpdatedAt.Equal(before.UpdatedAt) {
+		t.Fatal("updated_at went backwards")
+	}
+	for _, bad := range []RepositoryAttributes{
+		{Criticality: "urgent", Lifecycle: "growing", Priority: "invest"},
+		{Criticality: "critical", Lifecycle: "", Priority: "invest"},
+		{Criticality: "critical", Lifecycle: "growing", Priority: "someday"},
+	} {
+		wantValidation(t, s.SetRepositoryAttributes(ctx, "o/r", bad))
+	}
+	if again, _ := s.Repository(ctx, "o/r"); again.Criticality != "critical" || again.Priority != "invest" {
+		t.Fatalf("a rejected change changed the row: %+v", again)
+	}
+	if err := s.SetRepositoryAttributes(ctx, "o/missing", in); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unregistered repository: %v", err)
+	}
+	if _, err := s.Repository(ctx, "o/missing"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Repository of an unregistered repository: %v", err)
+	}
+}
+
+func TestRepositoryChoicesFollowPosition(t *testing.T) {
+	s := portfolioStore(t)
+	c, err := s.RepositoryChoices(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := RepositoryChoices{
+		Criticalities: []string{"unset", "critical", "high", "medium", "low"},
+		Lifecycles:    []string{"unset", "new", "growing", "stable", "infra", "upstream-fork", "retired"},
+		Priorities:    []string{"unset", "invest", "sustain", "hold"},
+	}
+	if !reflect.DeepEqual(c, want) {
+		t.Fatalf("choices = %+v", c)
+	}
+}
+
+func TestSaveGroupValidatesAndUpdates(t *testing.T) {
+	s, ctx := portfolioStore(t), t.Context()
+	g, err := s.SaveGroup(ctx, GroupInput{Key: "gui-apps", Title: "GUI apps"})
+	if err != nil || g.Key != "gui-apps" || g.Title != "GUI apps" {
+		t.Fatalf("save = %+v, %v", g, err)
+	}
+	g, err = s.SaveGroup(ctx, GroupInput{Key: "gui-apps", Title: "GUI applications", Purpose: "Apps with a window"})
+	if err != nil || g.Title != "GUI applications" || g.Purpose != "Apps with a window" {
+		t.Fatalf("update = %+v, %v", g, err)
+	}
+	for _, bad := range []GroupInput{{Key: "GUI", Title: "x"}, {Key: "-x", Title: "x"}, {Key: "a b", Title: "x"}, {Key: "", Title: "x"}, {Key: "ok", Title: "  "}} {
+		_, err := s.SaveGroup(ctx, bad)
+		wantValidation(t, err)
+	}
+	groups, err := s.Groups(ctx)
+	if err != nil || len(groups) != 1 {
+		t.Fatalf("groups = %+v, %v", groups, err)
+	}
+}
+
+func TestSetRepositoryGroupsReplacesMemberships(t *testing.T) {
+	s, ctx := portfolioStore(t), t.Context()
+	for _, name := range []string{"o/a", "o/b"} {
+		if _, _, err := s.AddRepository(ctx, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, key := range []string{"go-apps", "gui-apps", "cli-apps"} {
+		if _, err := s.SaveGroup(ctx, GroupInput{Key: key, Title: key}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.SetRepositoryGroups(ctx, "O/A", []string{"gui-apps", "go-apps", "go-apps"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetRepositoryGroups(ctx, "o/b", []string{"go-apps"}); err != nil {
+		t.Fatal(err)
+	}
+	a, err := s.Repository(ctx, "o/a")
+	if err != nil || !reflect.DeepEqual(a.Groups, []string{"go-apps", "gui-apps"}) {
+		t.Fatalf("o/a groups = %v, %v", a.Groups, err)
+	}
+	wantValidation(t, s.SetRepositoryGroups(ctx, "o/a", []string{"cli-apps", "nope"}))
+	if a, _ = s.Repository(ctx, "o/a"); !reflect.DeepEqual(a.Groups, []string{"go-apps", "gui-apps"}) {
+		t.Fatalf("a rejected change changed memberships: %v", a.Groups)
+	}
+	if err := s.SetRepositoryGroups(ctx, "o/a", nil); err != nil {
+		t.Fatal(err)
+	}
+	if a, _ = s.Repository(ctx, "o/a"); len(a.Groups) != 0 {
+		t.Fatalf("clearing left %v", a.Groups)
+	}
+	if err := s.SetRepositoryGroups(ctx, "o/missing", []string{"go-apps"}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unregistered repository: %v", err)
+	}
+	groups, err := s.Groups(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	members := map[string][]string{}
+	for _, g := range groups {
+		members[g.Key] = g.Members
+	}
+	if !reflect.DeepEqual(members["go-apps"], []string{"o/b"}) || len(members["gui-apps"]) != 0 {
+		t.Fatalf("members = %v", members)
+	}
+	repos, err := s.Repositories(ctx)
+	if err != nil || len(repos) != 2 || !reflect.DeepEqual(repos[1].Groups, []string{"go-apps"}) {
+		t.Fatalf("Repositories = %+v, %v", repos, err)
+	}
+}
