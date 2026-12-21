@@ -200,7 +200,7 @@ Entities (names indicative; the builder owns the schema):
 
 - **repos**: owner/name, App installed (bool), installation id, default branch, publication target settings (base branch, default check command, default models), watch settings.
 - **watches**: repo, cadence, enabled, last pass, attention flags (failing workflow, stale PRs).
-- **snapshots**: what the collector saw (issues, PRs, workflow runs) with snapshot ids, so findings can cite stable evidence.
+- **snapshots**: what the collector saw (issues, PRs, workflow runs) Findings cite the issue, PR and run URLs and when they were observed. Frosty keeps the last five snapshots for each repository.
 - **findings**: key, repo, source (issue, PR, run URL), problem statement, status (`open | in_progress | deferred | resolved | dismissed`), defer reason and revisit condition, links.
 - **initiatives**: key, title, **summary (required, at least one sentence on what it is for)**, **done_when (required)**, status, order.
 - **milestones**: initiative, title, acceptance, evidence, status, prerequisites.
@@ -230,7 +230,7 @@ A task moves through these steps; each is a segment of its progress bar:
 10. **Merging**: Brian approved; Frosty marks it ready and merges at the approved head when required checks pass (§10).
 11. **Merged** or **Closed**.
 
-Other terminal or waiting states: `needs_scope`, `budget_exhausted`, `ci_failed`, `stale_base` (handled by §9.5), `withdrawn`, `denied`, `expired`, `error` (infrastructure; retryable).
+Other task statuses the code sets, besides `queued`, `running`, `merged` and `closed`: `reviewed`, `publishing`, `ci`, `your_review`, `approved`, `merging`, `updating`, `question` and `awaiting_approval` (a task in a batch waiting for your decision) for the steps above and the work around them; and `needs_scope`, `budget_exhausted`, `publish_refused`, `ci_failed`, `stale_base` (handled by §9.5), `withdrawn`, `denied` and `error` (infrastructure; retryable unless the external PR head or branch changed) for tasks that stopped or finished.
 
 ### 9.2 Plans and batches
 
@@ -300,7 +300,7 @@ Every page ends with a footer reading "Frosty <version>", the value `frosty vers
 - **Needs you**: batches awaiting approval, PRs ready for review, CI rerun requests, stage questions, tasks stopped at `needs_scope` / `budget_exhausted` / `ci_failed`. Each with its action button. A task stopped at `needs_scope`, `budget_exhausted` or `publish_refused` with no open PR also offers Withdraw (no passkey); it moves to Recently finished as `withdrawn` and nothing on GitHub changes. With an open PR it leaves Needs you when the PR is closed or merged.
 - **Running**: one row per task with the step progress bar (§9.1), attempt and round counts, elapsed time, PR link once published, Details and Stop.
 - **Queued**: in the order they will run, with Run next and Withdraw. Run next (no passkey) moves a task ahead of the others without changing its plan ([ADR-0023](../adr/0023-keep-bases-fresh-and-let-the-owner-order-the-queue.md)).
-- **Recently finished**: merged, closed, failed (with "Why?" showing the reason and evidence links, and Retry where allowed).
+- **Recently finished**: merged, closed, withdrawn and denied tasks, newest first. There is no "Why?" link and no Retry here: Retry is offered only for `error` tasks, which stay in Needs you.
 
 ### 11.2 Pull requests
 
@@ -320,7 +320,7 @@ Every task's spec (expandable), repo and base SHA, check command, coder and revi
 - **Watch badge**: a watch with a flag shows the flag. A watch with a successful collection, no error and no flag shows "<P> open PRs · <F> failing workflows" (from its latest snapshot) in the "ok" style, with the title "Newest run of each workflow among the last <R> runs on <branch>. Issues are not checked." A watch that never succeeded, or has an error, shows no such badge.
 - **Findings**: title, repo, source link, linked PR or milestone, status; un-defer.
 - **Plans**: each initiative shows its **summary sentence and "done when" line** above milestone progress, then the next milestone, its acceptance, and linked work. (Owner requirement.)
-- Memory is mostly for looking; Claude writes it.
+- Claude writes memory, but the page also offers actions: Pause/Resume on a watch, Un-defer on a finding, Check now, and Request review and Request rerun on snapshot items (above).
 
 ### 11.5 Settings
 
