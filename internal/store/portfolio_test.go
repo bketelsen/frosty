@@ -258,3 +258,52 @@ func TestPortfolioLimitsCountCharacters(t *testing.T) {
 	_, err := s.SaveGroup(ctx, GroupInput{Key: "k", Title: strings.Repeat("é", 101)})
 	wantValidation(t, err)
 }
+
+func TestSetGroupMembersReplacesAndRegisters(t *testing.T) {
+	s := portfolioStore(t)
+	ctx := t.Context()
+	if _, err := s.SaveGroup(ctx, GroupInput{Key: "go-apps", Title: "Go apps"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.AddRepository(ctx, "o/old"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetGroupMembers(ctx, "go-apps", []string{"o/old"}); err != nil {
+		t.Fatal(err)
+	}
+	g, err := s.SetGroupMembers(ctx, "go-apps", []string{"O/New", "o/new", "o/two"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(g.Members, []string{"o/new", "o/two"}) {
+		t.Fatalf("members = %v", g.Members)
+	}
+	if _, err := s.Repository(ctx, "o/new"); err != nil {
+		t.Fatalf("a new member wasn't registered: %v", err)
+	}
+	if last := lastEventSummary(t, s); last != "Set members of group go-apps" {
+		t.Fatalf("last event = %q", last)
+	}
+	for _, bad := range []struct {
+		key   string
+		repos []string
+	}{{"missing", []string{"o/new"}}, {"Not A Key", nil}, {"go-apps", []string{"not-a-repo"}}} {
+		_, err := s.SetGroupMembers(ctx, bad.key, bad.repos)
+		wantValidation(t, err)
+	}
+	if g, _ := s.SetGroupMembers(ctx, "go-apps", []string{}); len(g.Members) != 0 {
+		t.Fatalf("an empty list left members %v", g.Members)
+	}
+	if got := countRows(t, s, "repositories"); got != 3 {
+		t.Fatalf("repositories = %d, want 3 (refused writes register nothing)", got)
+	}
+}
+
+func lastEventSummary(t *testing.T, s *Store) string {
+	t.Helper()
+	var summary string
+	if err := s.db.QueryRowContext(t.Context(), "SELECT summary FROM events ORDER BY id DESC LIMIT 1").Scan(&summary); err != nil {
+		t.Fatal(err)
+	}
+	return summary
+}

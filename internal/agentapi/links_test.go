@@ -9,10 +9,10 @@ import (
 	"github.com/bketelsen/frosty/internal/store"
 )
 
-func TestLinksNoteCanonicalAndRefusals(t *testing.T) {
+func TestLinksMemoryCanonicalAndRefusals(t *testing.T) {
 	a, st := setup(t)
 	c := t.Context()
-	n, err := a.SaveNote(c, store.NoteInput{Title: "Memo", Body: "body"})
+	n, err := a.SaveMemory(c, store.MemoryInput{Type: "fact", Title: "Memo", Body: "body", Source: "s", Scopes: []store.MemoryScope{{Kind: "org"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -20,14 +20,14 @@ func TestLinksNoteCanonicalAndRefusals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := a.Link(c, store.Link{From: "finding:" + f.Key, To: "note:0" + "1", Relation: "see"}); err != nil {
+	if err := a.Link(c, store.Link{From: "finding:" + f.Key, To: "memory:0" + "1", Relation: "see"}); err != nil {
 		t.Fatal(err)
 	}
-	links, _ := st.LinksFor(c, "note:1")
-	if len(links) != 1 || links[0].To != "note:1" || n.ID != 1 {
+	links, _ := st.LinksFor(c, "memory:1")
+	if len(links) != 1 || links[0].To != "memory:1" || n.ID != 1 {
 		t.Fatalf("not canonical: %+v", links)
 	}
-	for _, ref := range []string{"note:999", "note:abc", "note:-1", "note:0"} {
+	for _, ref := range []string{"memory:999", "memory:abc", "memory:-1", "memory:0", "note:1"} {
 		err := a.Link(c, store.Link{From: "finding:" + f.Key, To: ref})
 		var ve *store.ValidationError
 		if !errors.As(err, &ve) {
@@ -74,8 +74,8 @@ func TestLinksGetMemoryAllKinds(t *testing.T) {
 		}
 	}
 	// Record without links encodes [] and initiatives are unchanged.
-	n, _ := a.SaveNote(c, store.NoteInput{Title: "Memo", Body: "b"})
-	rec, _ := a.GetMemory(c, "note:1")
+	n, _ := a.SaveMemory(c, store.MemoryInput{Type: "fact", Title: "Memo", Body: "body", Source: "s", Scopes: []store.MemoryScope{{Kind: "org"}}})
+	rec, _ := a.GetMemory(c, "memory:1")
 	data, _ := json.Marshal(rec)
 	if !strings.Contains(string(data), `"links":[]`) || n.ID != 1 {
 		t.Errorf("want empty links: %s", data)
@@ -84,7 +84,7 @@ func TestLinksGetMemoryAllKinds(t *testing.T) {
 	if _, ok := rec.(store.Plan); !ok {
 		t.Errorf("initiative changed: %T", rec)
 	}
-	if _, err := a.GetMemory(c, "note:42"); !errors.Is(err, store.ErrNotFound) {
+	if _, err := a.GetMemory(c, "memory:42"); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("want not found, got %v", err)
 	}
 }

@@ -148,14 +148,14 @@ func (a *API) Link(ctx context.Context, l store.Link) error {
 				return err
 			}
 			*ref = kind + ":" + strconv.FormatInt(id, 10)
-		case "note":
+		case "memory":
 			id, err := strconv.ParseInt(key, 10, 64)
 			if err != nil || id < 1 || strings.Trim(key, "0123456789") != "" {
-				return &store.ValidationError{Field: "ref", Message: "expected note:positive number"}
+				return &store.ValidationError{Field: "ref", Message: "expected memory:positive number"}
 			}
-			canonical := "note:" + strconv.FormatInt(id, 10)
+			canonical := "memory:" + strconv.FormatInt(id, 10)
 			if _, err = a.st.GetMemory(ctx, canonical); errors.Is(err, store.ErrNotFound) {
-				return &store.ValidationError{Field: "ref", Message: "note not found"}
+				return &store.ValidationError{Field: "ref", Message: "memory not found"}
 			} else if err != nil {
 				return err
 			}
@@ -178,9 +178,41 @@ func (a *API) Link(ctx context.Context, l store.Link) error {
 	return a.record(ctx, a.st.SaveLink(ctx, l), "Saved", "link", l.From+" to "+l.To)
 }
 
-func (a *API) SaveNote(ctx context.Context, in store.NoteInput) (store.Note, error) {
-	n, err := a.st.SaveNote(ctx, in)
-	return n, a.record(ctx, err, "Saved", "note", strconv.FormatInt(n.ID, 10))
+// scrubMemoryInput scrubs the free text an agent sends, before it is
+// stored. Types, scopes and keys are validated identifiers.
+func scrubMemoryInput(in store.MemoryInput) store.MemoryInput {
+	in.Title, in.Body, in.Rationale = redact.Scrub(in.Title), redact.Scrub(in.Body), redact.Scrub(in.Rationale)
+	in.Source, in.RevisitWhen = redact.Scrub(in.Source), redact.Scrub(in.RevisitWhen)
+	return in
+}
+
+// The memory writes record their events in the store, in the same
+// transaction as the change.
+
+func (a *API) SaveMemory(ctx context.Context, in store.MemoryInput) (store.Memory, error) {
+	return a.st.SaveMemory(ctx, scrubMemoryInput(in))
+}
+
+func (a *API) SetMemoryScopes(ctx context.Context, id int64, scopes []store.MemoryScope) (store.Memory, error) {
+	return a.st.SetMemoryScopes(ctx, id, scopes)
+}
+
+func (a *API) RetireMemory(ctx context.Context, id int64, reason string) (store.Memory, error) {
+	return a.st.RetireMemory(ctx, id, redact.Scrub(reason))
+}
+
+// SupersedeMemory returns the replacement.
+func (a *API) SupersedeMemory(ctx context.Context, id int64, in store.MemoryInput, reason string) (store.Memory, error) {
+	return a.st.SupersedeMemory(ctx, id, scrubMemoryInput(in), redact.Scrub(reason))
+}
+
+func (a *API) PromoteMemory(ctx context.Context, id int64, initiative, reason string) (store.Memory, error) {
+	// The key is a foreign key, so it can't be scrubbed: one that looks like
+	// a credential is refused instead of stored.
+	if redact.Scrub(initiative) != initiative {
+		return store.Memory{}, &store.ValidationError{Field: "initiative", Message: "the key looks like a credential; rename the initiative first"}
+	}
+	return a.st.PromoteMemory(ctx, id, initiative, redact.Scrub(reason))
 }
 
 func (a *API) SaveWatch(ctx context.Context, in store.WatchInput) (store.Watch, error) {
@@ -245,8 +277,35 @@ func (a *API) SearchMemory(ctx context.Context, query string, limit int) ([]stor
 
 // Repository reads a registered repository's attributes and groups. Agents
 // can read them; only the owner sets them, on the dashboard.
-func (a *API) Repository(ctx context.Context, repo string) (store.Repository, error) {
-	return a.st.Repository(ctx, repo)
+// SaveGroup creates or updates a group. The store records the event.
+func (a *API) SaveGroup(ctx context.Context, in store.GroupInput) (store.Group, error) {
+	in.Title, in.Purpose = redact.Scrub(in.Title), redact.Scrub(in.Purpose)
+	return a.st.SaveGroup(ctx, in)
+}
+
+// Groups lists every group with its members.
+func (a *API) Groups(ctx context.Context) ([]store.Group, error) { return a.st.Groups(ctx) }
+
+// SetGroupMembers replaces a group's members. The store records the event.
+func (a *API) SetGroupMembers(ctx context.Context, group string, repos []string) (store.Group, error) {
+	return a.st.SetGroupMembers(ctx, group, repos)
+}
+
+// RepositoryView is a repository with the memories that apply to it.
+type RepositoryView struct {
+	store.Repository
+	Applies []store.AppliedMemory `json:"applies"`
+}
+
+// Repository returns a registered repository's attributes and groups, and
+// what applies to it: its own memories, its groups' and the org's, each
+// with the routes by which it applies.
+func (a *API) Repository(ctx context.Context, repo string) (RepositoryView, error) {
+	r, applies, err := a.st.RepositoryWithMemories(ctx, repo)
+	if err != nil {
+		return RepositoryView{}, err
+	}
+	return RepositoryView{r, applies}, nil
 }
 
 func (a *API) GetMemory(ctx context.Context, ref string) (any, error) {

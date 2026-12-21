@@ -45,8 +45,9 @@ func TestMemoriesMigrationSeedsTypesAndKeepsData(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := openStore(t, path)
-	if got := countRows(t, s, "notes"); got != 1 {
-		t.Fatalf("notes after migration = %d, want 1", got)
+	// 0021 then turns the note into a memory.
+	if got := countRows(t, s, "memories"); got != 1 {
+		t.Fatalf("memories after migration = %d, want 1 (from the note)", got)
 	}
 	rows, err := s.db.QueryContext(t.Context(), "SELECT value, authority FROM memory_types ORDER BY position")
 	if err != nil {
@@ -367,4 +368,72 @@ func TestMemoriesForRepository(t *testing.T) {
 	}
 	_, err = s.MemoriesFor(ctx, "not a repo")
 	wantValidation(t, err)
+}
+
+func TestMemoryWritesRecordOneEventEach(t *testing.T) {
+	s := portfolioStore(t)
+	ctx := t.Context()
+	if _, err := s.SaveInitiative(ctx, InitiativeInput{Key: "i", Title: "I", Summary: "S.", DoneWhen: "D."}); err != nil {
+		t.Fatal(err)
+	}
+	events := func() int { return countRows(t, s, "events") }
+	steps := []struct {
+		name string
+		run  func() error
+		want string
+	}{
+		{"save", func() error { _, err := s.SaveMemory(ctx, fact("a", orgScope)); return err }, "Saved memory 1"},
+		{"rescope", func() error { _, err := s.SetMemoryScopes(ctx, 1, []MemoryScope{repoScope("o/r")}); return err }, "Rescoped memory 1"},
+		{"supersede", func() error { _, err := s.SupersedeMemory(ctx, 1, fact("b"), ""); return err }, "Superseded memory 1 with 2"},
+		{"promote", func() error { _, err := s.PromoteMemory(ctx, 2, "i", ""); return err }, "Promoted memory 2 to i"},
+		{"retire", func() error {
+			if _, err := s.SaveMemory(ctx, fact("c", orgScope)); err != nil {
+				return err
+			}
+			_, err := s.RetireMemory(ctx, 3, "stale")
+			return err
+		}, "Retired memory 3"},
+	}
+	for _, st := range steps {
+		before := events()
+		if err := st.run(); err != nil {
+			t.Fatalf("%s: %v", st.name, err)
+		}
+		if got := lastEventSummary(t, s); got != st.want {
+			t.Fatalf("%s: last event = %q, want %q", st.name, got, st.want)
+		}
+		if st.name != "retire" && events() != before+1 {
+			t.Fatalf("%s recorded %d events", st.name, events()-before)
+		}
+	}
+	before := events()
+	_, err := s.RetireMemory(ctx, 3, "again")
+	wantValidation(t, err)
+	_, err = s.SaveMemory(ctx, fact("no scope"))
+	wantValidation(t, err)
+	if events() != before {
+		t.Fatalf("refused writes recorded %d events", events()-before)
+	}
+}
+
+func TestRepositoryWithMemories(t *testing.T) {
+	s := portfolioStore(t)
+	ctx := t.Context()
+	if _, err := s.SaveGroup(ctx, GroupInput{Key: "go-apps", Title: "Go apps"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetGroupMembers(ctx, "go-apps", []string{"o/app"}); err != nil {
+		t.Fatal(err)
+	}
+	mustSaveMemory(t, s, fact("group fact", groupScope("go-apps")))
+	r, applies, err := s.RepositoryWithMemories(ctx, "O/App")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.FullName != "o/app" || len(r.Groups) != 1 || len(applies) != 1 || applies[0].Via[0].Group != "go-apps" {
+		t.Fatalf("RepositoryWithMemories = %+v, %+v", r, applies)
+	}
+	if _, _, err := s.RepositoryWithMemories(ctx, "o/missing"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unregistered repository error = %v, want ErrNotFound", err)
+	}
 }

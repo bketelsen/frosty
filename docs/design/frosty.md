@@ -207,8 +207,7 @@ Entities (names indicative; the builder owns the schema):
 - **initiatives**: key, title, **summary (required, at least one sentence on what it is for)**, **done_when (required)**, status, order.
 - **milestones**: initiative, title, acceptance, evidence, status, prerequisites.
 - **links**: any entity or URL to any other (finding ↔ task ↔ PR ↔ milestone).
-- **notes**: free-form knowledge with provenance and dates (replaces the portfolio `knowledge` and `relationships` tables).
-- **memories**: typed knowledge (decision, principle, goal, question, aspiration, fact) with a source, scoped to the org, to groups or to repositories, and ended by retiring, superseding or promoting, never deleted ([ADR-0027](../adr/0027-keep-memory-in-a-relational-schema-around-repositories.md)). They replace notes when the MCP tools move to them; until then only the store uses them.
+- **memories**: typed knowledge (decision, principle, goal, question, aspiration, fact) with a source, scoped to the org, to groups or to repositories, and ended by retiring, superseding or promoting, never deleted ([ADR-0027](../adr/0027-keep-memory-in-a-relational-schema-around-repositories.md)). They replaced the free-form `notes` table (migration 0021), which had replaced the portfolio `knowledge` and `relationships` tables.
 - **drafts** (specs being written), **batches**, **tasks**, **steps** (per task: step name, attempt, round, Stageflow run id, timestamps, outcome), **prs**.
 - **approvals**: an audit record of every human decision: action, target, bound digest or head SHA, actor login, Tailscale node, passkey credential id, time.
 - **events**: append-only audit log of state changes; also feeds live updates.
@@ -349,7 +348,7 @@ Below the rows, the owner can:
 - its delivery settings when it is a target (base branch, acceptance check, coder and reviewer models, budget, merge method, when they were saved; an empty merge method shows "Repository default": Frosty uses the first of squash, merge and rebase that the repository allows), or a note that agents add a target with `save_target`;
 - its App and watch.
 
-Adding a repository and changing its attributes or groups, and saving a group, need no passkey, like lowering a limit (§10, §11.5): they change nothing that runs or ships. Each writes an `events` row. A value outside the lookup tables, a malformed name or an unknown group is refused with a 400 and changes nothing. Agents register repositories as a side effect of saving a target, watch, finding or draft, and read attributes with `get_repository`. They can't set them.
+Adding a repository and changing its attributes or groups, and saving a group, need no passkey, like lowering a limit (§10, §11.5): they change nothing that runs or ships. Each writes an `events` row. A value outside the lookup tables, a malformed name or an unknown group is refused with a 400 and changes nothing. Agents register repositories as a side effect of saving a target, watch, finding, draft or group membership, and read attributes, groups and the memories that apply with `get_repository`. They list groups with `list_groups` and manage them with `save_group` and `set_group_members` ([ADR-0028](../adr/0028-let-agents-manage-repository-groups.md)), but can't set a repository's attributes.
 
 ## 12. MCP surface
 
@@ -361,8 +360,8 @@ Prompts: `write-draft` teaches how to write a draft's title (Conventional Commit
 
 Tools (indicative names):
 
-- Read: `status`, `list_work`, `get_work`, `list_prs`, `get_pr` (with paged diff), `search_memory`, `get_memory`, `get_repository` (attributes and groups, §11.6), and GitHub evidence ported from `githubTools.mjs`: workflow runs, jobs, job logs (paged, secret-redacted), issue, discussion, PR files, file at revision, reviews, compare.
-- Write (propose or record): `save_draft`, `delete_draft`, `submit_batch` (returns the batch id, preview and dashboard link), `withdraw`, `retry`, `prioritize`, `request_pr_review`, `request_rerun`, `save_finding`, `defer_finding`, `resolve_finding`, `save_initiative` (summary and done_when required), `save_milestone`, `link`, `save_note`, `save_watch`, `pause_watch`, `save_target` (only repositories where the App is installed can be targets).
+- Read: `status`, `list_work`, `get_work`, `list_prs`, `get_pr` (with paged diff), `search_memory`, `get_memory`, `get_repository` (attributes and groups, §11.6, and the memories that apply, each with its routes: the org, a group or the repository), `list_groups`, and GitHub evidence ported from `githubTools.mjs`: workflow runs, jobs, job logs (paged, secret-redacted), issue, discussion, PR files, file at revision, reviews, compare.
+- Write (propose or record): `save_draft`, `delete_draft`, `submit_batch` (returns the batch id, preview and dashboard link), `withdraw`, `retry`, `prioritize`, `request_pr_review`, `request_rerun`, `save_finding`, `defer_finding`, `resolve_finding`, `save_initiative` (summary and done_when required), `save_milestone`, `link`, `save_memory`, `supersede_memory`, `retire_memory`, `promote_memory`, `set_memory_scopes`, `save_group`, `set_group_members`, `save_watch`, `pause_watch`, `save_target` (only repositories where the App is installed can be targets).
 - Never exposed: approving or denying anything, merging, answering stage questions, sending back, changing settings or the model map.
 
 Every result that contains GitHub-sourced text (issues, comments, reviews, PR bodies, diffs, logs) wraps it in `<untrusted_external_text source="…">` with XML escaping, as Frosty does today, and logs pass through secret-pattern redaction (port from `githubTools.mjs`).
@@ -458,7 +457,7 @@ Suggested slice order: (1) binary skeleton, config, SQLite, `frosty serve` on ts
 - Stage questions answered only from the dashboard.
 - First passkey registration via a one-time setup code.
 - `html/template` for the dashboard; systemd `LoadCredential` for secrets.
-- A generic `notes` table replaces the portfolio knowledge tables.
+- A generic `notes` table replaces the portfolio knowledge tables. (Since replaced by typed memories: [ADR-0027](../adr/0027-keep-memory-in-a-relational-schema-around-repositories.md).)
 - The pinned Stageflow engine branch (from `5883b0c3` plus four cherry-picks), passed on from a side review; the designer added `a9997751` to the three runtime fixes.
 - Tagged tailnet nodes are refused; send back and stage answers need a passkey.
 

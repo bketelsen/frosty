@@ -18,8 +18,8 @@ type MilestoneWithLinks struct {
 	Links []store.Link `json:"links"`
 }
 
-type NoteWithLinks struct {
-	store.Note
+type MemoryWithLinks struct {
+	store.Memory
 	Links []store.Link `json:"links"`
 }
 
@@ -35,8 +35,8 @@ func memoryRef(rec any) (string, bool) {
 		return "finding:" + r.Key, true
 	case store.Milestone:
 		return "milestone:" + r.Key, true
-	case store.Note:
-		return "note:" + strconv.FormatInt(r.ID, 10), true
+	case store.Memory:
+		return "memory:" + strconv.FormatInt(r.ID, 10), true
 	case store.Watch:
 		return "watch:" + r.Repo, true
 	}
@@ -65,8 +65,8 @@ func (a *API) withLinks(ctx context.Context, rec any) (any, error) {
 		return FindingWithLinks{r, links}, nil
 	case store.Milestone:
 		return MilestoneWithLinks{r, links}, nil
-	case store.Note:
-		return NoteWithLinks{r, links}, nil
+	case store.Memory:
+		return MemoryWithLinks{r, links}, nil
 	default:
 		return WatchWithLinks{rec.(store.Watch), links}, nil
 	}

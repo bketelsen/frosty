@@ -122,7 +122,7 @@ func seed(t *testing.T, s *Store) {
 	check(t, err)
 	_, err = s.SaveFinding(c, FindingInput{Key: "f", Repo: "a/b", Title: "Bug", Problem: "Find me"})
 	check(t, err)
-	_, err = s.SaveNote(c, NoteInput{Title: "Memo", Body: "Find me"})
+	_, err = s.SaveMemory(c, MemoryInput{Type: "fact", Title: "Memo", Body: "Find me", Source: "a review", Scopes: []MemoryScope{{Kind: "org"}}})
 	check(t, err)
 	_, err = s.SaveWatch(c, WatchInput{Repo: "a/b"})
 	check(t, err)
@@ -160,17 +160,49 @@ func TestSearchMemory(t *testing.T) {
 	}
 }
 
+func TestSearchMemoryFindsMemoriesBySource(t *testing.T) {
+	s := memoryStore(t)
+	seed(t, s)
+	hits, err := s.SearchMemory(t.Context(), "a review", 10)
+	check(t, err)
+	if len(hits) != 1 || hits[0].Ref != "memory:1" || hits[0].Title != "Memo" {
+		t.Fatal(hits)
+	}
+}
+
+func TestSearchMemoryFindsMemoriesByScope(t *testing.T) {
+	s := memoryStore(t)
+	c := t.Context()
+	_, err := s.SaveGroup(c, GroupInput{Key: "gui-apps", Title: "GUI apps"})
+	check(t, err)
+	_, err = s.SaveMemory(c, MemoryInput{Type: "fact", Title: "Scoped", Source: "s", Scopes: []MemoryScope{{Kind: "repository", Repo: "o/app"}, {Kind: "group", Group: "gui-apps"}}})
+	check(t, err)
+	if _, err := s.SaveMemory(c, MemoryInput{Type: "question", Title: "Later", Source: "s", RevisitWhen: "after the spring release", Scopes: []MemoryScope{{Kind: "org"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if hits, err := s.SearchMemory(c, "spring release", 10); err != nil || len(hits) != 1 || hits[0].Ref != "memory:2" {
+		t.Fatalf("search by revisit condition = %+v, %v", hits, err)
+	}
+	for _, q := range []string{"o/app", "gui-apps"} {
+		hits, err := s.SearchMemory(c, q, 10)
+		check(t, err)
+		if len(hits) != 1 || hits[0].Ref != "memory:1" {
+			t.Fatalf("search %q = %+v", q, hits)
+		}
+	}
+}
+
 func TestGetMemoryRefs(t *testing.T) {
 	s := memoryStore(t)
 	seed(t, s)
-	for _, ref := range []string{"finding:f", "initiative:i", "milestone:m", "note:1", "watch:a/b"} {
+	for _, ref := range []string{"finding:f", "initiative:i", "milestone:m", "memory:1", "watch:a/b"} {
 		v, err := s.GetMemory(t.Context(), ref)
 		check(t, err)
 		if v == nil {
 			t.Fatal(ref)
 		}
 	}
-	for _, ref := range []string{"missing", "note:2", "finding:z", "initiative:z"} {
+	for _, ref := range []string{"missing", "note:1", "memory:2", "memory:x", "memory:-1", "finding:z", "initiative:z"} {
 		_, err := s.GetMemory(t.Context(), ref)
 		if !errors.Is(err, ErrNotFound) {
 			t.Error(ref)
@@ -210,12 +242,28 @@ func TestWritesNotify(t *testing.T) {
 	notified("SaveLink", func() error {
 		return s.SaveLink(c, Link{From: "finding:f", To: "milestone:m", Relation: "tracks"})
 	})
-	notified("SaveNote", func() error {
-		_, err := s.SaveNote(c, NoteInput{Title: "Memo", Body: "Details"})
+	org := []MemoryScope{{Kind: "org"}}
+	notified("SaveMemory", func() error {
+		_, err := s.SaveMemory(c, MemoryInput{Type: "fact", Title: "Memo", Source: "s", Scopes: org})
 		return err
 	})
-	notified("SaveNote update", func() error {
-		_, err := s.SaveNote(c, NoteInput{ID: 1, Title: "Changed", Body: "updated"})
+	notified("SetMemoryScopes", func() error {
+		_, err := s.SetMemoryScopes(c, 1, []MemoryScope{{Kind: "repository", Repo: "a/b"}})
+		return err
+	})
+	notified("SupersedeMemory", func() error {
+		_, err := s.SupersedeMemory(c, 1, MemoryInput{Type: "fact", Title: "Memo 2", Source: "s"}, "")
+		return err
+	})
+	notified("RetireMemory", func() error {
+		_, err := s.RetireMemory(c, 2, "stale")
+		return err
+	})
+	notified("PromoteMemory", func() error {
+		m, err := s.SaveMemory(c, MemoryInput{Type: "aspiration", Title: "Idea", Source: "s", Scopes: org})
+		if err == nil {
+			_, err = s.PromoteMemory(c, m.ID, "i", "")
+		}
 		return err
 	})
 	notified("DeferFinding", func() error { return s.DeferFinding(c, "f", "wait", "tomorrow") })
@@ -251,16 +299,5 @@ func TestSaveMilestonePreservesEvidenceAndPrerequisites(t *testing.T) {
 	check(t, err)
 	if m.Acceptance != "Updated" || m.Evidence != "CI" || m.Prerequisites != "Review" {
 		t.Fatal(m)
-	}
-}
-
-func TestSaveNotePreservesSourceAndScope(t *testing.T) {
-	s, c := memoryStore(t), t.Context()
-	n, err := s.SaveNote(c, NoteInput{Title: "Memo", Body: "Details", Source: "Review", Scope: "a/b"})
-	check(t, err)
-	n, err = s.SaveNote(c, NoteInput{ID: n.ID, Title: "Memo", Body: "Updated"})
-	check(t, err)
-	if n.Body != "Updated" || n.Source != "Review" || n.Scope != "a/b" {
-		t.Fatal(n)
 	}
 }

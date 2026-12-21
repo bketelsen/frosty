@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -244,24 +245,6 @@ type Link struct {
 	Relation  string    `json:"relation"`
 	URL       string    `json:"url"`
 	CreatedAt time.Time `json:"created_at"`
-}
-
-type Note struct {
-	ID        int64     `json:"id"`
-	Title     string    `json:"title"`
-	Body      string    `json:"body"`
-	Source    string    `json:"source"`
-	Scope     string    `json:"scope"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
-}
-
-type NoteInput struct {
-	ID     int64  `json:"id,omitempty" jsonschema:"Existing note ID, omit to create"`
-	Title  string `json:"title" jsonschema:"Title"`
-	Body   string `json:"body" jsonschema:"Body"`
-	Source string `json:"source,omitempty" jsonschema:"Source"`
-	Scope  string `json:"scope,omitempty" jsonschema:"Scope"`
 }
 
 type MemoryHit struct {
@@ -521,27 +504,6 @@ func (s *Store) LinksFor(ctx context.Context, ref string) ([]Link, error) {
 	return collect(ctx, s, scanLink, "SELECT "+linkFields+" FROM links WHERE from_ref=?1 OR to_ref=?1 ORDER BY created_at", ref)
 }
 
-const noteFields = "id,title,body,source,scope,created_at,updated_at"
-
-func scanNote(r scanner) (Note, error) {
-	var n Note
-	err := r.Scan(&n.ID, &n.Title, &n.Body, &n.Source, &n.Scope, (*timestamp)(&n.CreatedAt), (*timestamp)(&n.UpdatedAt))
-	return n, err
-}
-
-func (s *Store) SaveNote(ctx context.Context, in NoteInput) (Note, error) {
-	if err := required("title", in.Title, "body", in.Body); err != nil {
-		return Note{}, err
-	}
-	now := stamp(time.Now())
-	if in.ID == 0 {
-		return saved(s, s.db.QueryRowContext(ctx, `INSERT INTO notes(title,body,source,scope,created_at,updated_at) VALUES(?,?,?,?,?,?) RETURNING `+noteFields, in.Title, in.Body, in.Source, in.Scope, now, now), scanNote)
-	}
-	return saved(s, s.db.QueryRowContext(ctx, `UPDATE notes SET title=?,body=?,source=coalesce(nullif(?,''),source),
- scope=coalesce(nullif(?,''),scope),updated_at=? WHERE id=? RETURNING `+noteFields,
-		in.Title, in.Body, in.Source, in.Scope, now, in.ID), scanNote)
-}
-
 func (s *Store) SearchMemory(ctx context.Context, query string, limit int) ([]MemoryHit, error) {
 	if limit <= 0 {
 		limit = 30
@@ -555,7 +517,8 @@ func (s *Store) SearchMemory(ctx context.Context, query string, limit int) ([]Me
  SELECT 'finding:'||key,title,concat_ws(' ',problem,source_url,defer_reason,revisit_when,resolution,repo),updated_at FROM findings
  UNION ALL SELECT 'initiative:'||key,title,summary||' '||done_when,updated_at FROM initiatives
  UNION ALL SELECT 'milestone:'||key,title,concat_ws(' ',acceptance,evidence,prerequisites),updated_at FROM milestones
- UNION ALL SELECT 'note:'||id,title,concat_ws(' ',body,source,scope),updated_at FROM notes)
+ UNION ALL SELECT 'memory:'||id,title,concat_ws(' ',body,rationale,source,status,type,revisit_when,ended_reason,
+  (SELECT group_concat(coalesce(repo,group_key,kind),' ') FROM memory_scopes WHERE memory_id=memories.id)),updated_at FROM memories)
  SELECT ref,title,substr(body,1,240) FROM memory WHERE ref LIKE ?1 ESCAPE '!' OR title LIKE ?1 ESCAPE '!' OR body LIKE ?1 ESCAPE '!'
  ORDER BY updated DESC,ref LIMIT ?2`, pattern, limit)
 }
@@ -578,8 +541,12 @@ func (s *Store) GetMemory(ctx context.Context, ref string) (any, error) {
 		}
 	case "milestone":
 		return one(s.db.QueryRowContext(ctx, "SELECT "+milestoneFields+" FROM milestones WHERE key=?", key), scanMilestone)
-	case "note":
-		return one(s.db.QueryRowContext(ctx, "SELECT "+noteFields+" FROM notes WHERE id=?", key), scanNote)
+	case "memory":
+		id, err := strconv.ParseInt(key, 10, 64)
+		if err != nil || id < 1 {
+			return nil, ErrNotFound
+		}
+		return s.Memory(ctx, id)
 	case "watch":
 		return one(s.db.QueryRowContext(ctx, "SELECT "+watchFields+" FROM watches WHERE repo=?", strings.ToLower(key)), scanWatch)
 	}
