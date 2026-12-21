@@ -1,0 +1,1 @@
+UPDATE pull_requests SET ci_state='pending', ci_summary='CI on the final head was not recorded', failures='[]' WHERE state IN ('merged','closed') AND (ci_state='pending' OR (state='merged' AND ci_state='failed'));

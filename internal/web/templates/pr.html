@@ -23,7 +23,7 @@
       <h2>How Frosty got here</h2>
       <a href="/tasks/{{.TaskID}}">Read the spec</a> · <a href="/batches/{{.Task.BatchID}}">Batch #{{.Task.BatchID}}</a>
       <p>{{.Task.AttemptsUsed}} of {{.Task.Allowed}} attempts used{{with .Task.Granted}} ({{.}} granted){{end}} · {{.Task.Round}} review rounds</p>
-      <div>Frosty review · {{.Task.Verdict}}</div>
+      <div>Frosty review · {{.Task.Verdict}}{{if and .Task.Verdict .Task.Candidate (ne .Task.Candidate .HeadSHA)}} (for {{shortSHA .Task.Candidate}}){{end}}</div>
       <div>{{.Login}} · {{.Review}}</div>
       <details><summary>Reviewer notes</summary><pre>{{scrub .Task.Summary}}
 {{scrub .Task.Feedback}}

@@ -7,8 +7,8 @@
         <tr>
           <td><a href="/prs/{{.Repo}}/{{.Number}}">{{.Name}}</a><br><span class="repo">{{.Repo}}#{{.Number}} · {{printf "%.7s" .HeadSHA}}</span></td>
           <td data-label="State">{{if and .Draft (eq .State "open")}}Draft{{else}}{{.State}}{{end}}</td>
-          <td data-label="CI"><span class="badge {{if eq .CIState "passed"}}b-ok{{else if eq .CIState "failed"}}b-bad{{else}}b-warn{{end}}">{{.CIState}}</span></td>
-          <td data-label="Frosty review">{{.Task.Verdict}}</td><td data-label="{{$.Login}} review">{{.Review}}</td>{{if .BaseStatus}}<td data-label="Base">{{.BaseStatus}}</td>{{else}}<td class="no-base"></td>{{end}}
+          <td data-label="CI">{{if and (ne .State "open") (eq .CIState "pending")}}<span class="badge b-ice">not recorded</span>{{else}}<span class="badge {{if eq .CIState "passed"}}b-ok{{else if eq .CIState "failed"}}b-bad{{else}}b-warn{{end}}">{{.CIState}}</span>{{end}}</td>
+          <td data-label="Frosty review">{{.Task.Verdict}}{{if and .Task.Verdict .Task.Candidate (ne .Task.Candidate .HeadSHA)}} (for {{shortSHA .Task.Candidate}}){{end}}</td><td data-label="{{$.Login}} review">{{.Review}}</td>{{if .BaseStatus}}<td data-label="Base">{{.BaseStatus}}</td>{{else}}<td class="no-base"></td>{{end}}
         </tr>
       {{else}}<tr><td colspan="6" class="empty">{{.Empty}}</td></tr>{{end}}
       </tbody>
