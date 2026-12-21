@@ -20,7 +20,7 @@ func TestRunNextMovesQueuedTaskToFront(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := tasks[0].ID
-	click := fmt.Sprintf("@post('/work/%d/prioritize')", id)
+	click := fmt.Sprintf(`data-action="/work/%d/prioritize"`, id)
 	if body := get(identified(h), "/").Body.String(); !strings.Contains(body, click) {
 		t.Fatal("a queued task should offer Run next")
 	}

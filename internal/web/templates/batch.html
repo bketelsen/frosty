@@ -17,7 +17,7 @@
   {{if .Summary}}
   <div class="actionbar decision">
     <div class="why"><span class="summary">{{.Summary}}</span><div id="action-notice" role="status"></div></div>
-    <button class="btn danger" data-kind="deny" data-target="{{.Batch.ID}}">Deny</button>
+    <button class="btn danger" data-kind="deny" data-confirm="Deny this batch?" data-target="{{.Batch.ID}}">Deny</button>
     <button class="btn you" data-kind="approve_batch" data-target="{{.Batch.ID}}" data-binding="{{.Batch.Digest}}">Approve {{len .Plans}} task{{if ne (len .Plans) 1}}s{{end}} 🔑</button>
   </div>
   {{end}}

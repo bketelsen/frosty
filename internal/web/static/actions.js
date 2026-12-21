@@ -1,0 +1,76 @@
+// Dashboard action buttons. One delegated click listener sends every
+// mutation the dashboard makes (Datastar only does live GET streams).
+//
+// Convention for a new button:
+//   <button data-action="/work/1/stop" data-confirm="Stop this task?"
+//           data-payload="{{payload "key" .Key}}">Stop</button>
+//   data-action   the POST path (required).
+//   data-payload  optional JSON text sent verbatim as the body. Build it with
+//                 the payload template function, never by hand.
+//   data-confirm  optional text for a native confirm(); cancel sends nothing.
+// One click sends at most one request: no retry, no abort. A button whose
+// action+payload key is already in flight is ignored. A non-2xx response
+// body, or a fixed network message, is shown in <p id="action-result">,
+// which only this script writes. A success clears it.
+const inflight = new Set()
+const NETWORK = 'The action failed; check your connection.'
+const MAX = 300
+
+function result(message) {
+  const el = document.getElementById('action-result')
+  if (el) el.textContent = message
+}
+
+function matching(key) {
+  return [...document.querySelectorAll('button[data-action]')].filter(
+    b => b.getAttribute('data-action') + b.getAttribute('data-payload') === key)
+}
+
+document.addEventListener('click', async event => {
+  const button = event.target.closest?.('button[data-action]')
+  if (!button) return
+  const path = button.getAttribute('data-action')
+  const body = button.getAttribute('data-payload')
+  const key = path + body
+  if (inflight.has(key)) return
+  const text = button.getAttribute('data-confirm')
+  if (text && !confirm(text)) return
+  inflight.add(key)
+  button.disabled = true
+  button.setAttribute('aria-busy', 'true')
+  try {
+    const init = {
+      method: 'POST',
+      headers: {'Datastar-Request': 'true', 'Content-Type': 'application/json'},
+      credentials: 'same-origin'
+    }
+    if (body !== null) init.body = body
+    let response
+    try {
+      response = await fetch(path, init)
+    } catch {
+      result(NETWORK)
+      return
+    }
+    if (response.ok) {
+      result('')
+    } else {
+      let message
+      try {
+        message = (await response.text()).trim()
+      } catch {
+        result(NETWORK)
+        return
+      }
+      result((message || 'The action failed (' + response.status + ').').slice(0, MAX))
+    }
+  } finally {
+    inflight.delete(key)
+    for (const b of matching(key)) {
+      b.disabled = false
+      b.removeAttribute('aria-busy')
+    }
+    button.disabled = false
+    button.removeAttribute('aria-busy')
+  }
+})

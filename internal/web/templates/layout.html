@@ -6,6 +6,7 @@
   <title>{{.DocTitle}} · Frosty</title>
   <link rel="stylesheet" href="/static/app.css">
   {{$live := or (eq .Title "Work") (eq .Title "Memory") (eq .Title "Pull request") (eq .Title "Task")}}
+  <script type="module" src="/static/actions.js"></script>
   {{if or $live (eq .Title "Batch")}}
   <script type="module" src="/static/datastar.js"></script>
   {{end}}
@@ -35,6 +36,7 @@
           <span>{{.Identity.Login}} · {{.Identity.Node}}</span>
         </div>
       </header>
+      <p id="action-result" role="status"></p>
       {{if eq .Title "Passkeys"}}{{template "settings_passkeys" .}}
       {{else if eq .Title "Settings"}}{{template "settings" .}}
       {{else if eq .Title "Pull request"}}{{template "pr" .}}

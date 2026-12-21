@@ -36,7 +36,7 @@ func actionsIn(n *html.Node) []string {
 		if label == "Details" {
 			continue
 		}
-		out = append(out, label+" -> "+attr(b, "href")+attr(b, "data-on:click"))
+		out = append(out, label+" -> "+attr(b, "href")+attr(b, "data-action"))
 	}
 	slices.Sort(out)
 	return out

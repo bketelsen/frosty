@@ -90,6 +90,6 @@
 
 {{define "stop-review"}}
   {{if or (eq .Status "queued") (eq .Status "running")}}
-  <button class="btn danger" data-stop-review="/pr-reviews/{{.ID}}/stop">Stop</button>
+  <button class="btn danger" data-confirm="Stop this review?" data-stop-review="/pr-reviews/{{.ID}}/stop">Stop</button>
   {{end}}
 {{end}}
