@@ -18,7 +18,7 @@ type Scheduler struct {
 		Refresh(context.Context, int64) error
 	}
 	refreshes  refreshQueue
-	admission  sync.Mutex
+	admission  admissionLock
 	refreshing map[int64]string
 	// waiting holds, per repository, the first due refresh that has no slot
 	// yet. Guarded by admission, like refreshing.
