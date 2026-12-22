@@ -163,9 +163,63 @@ A snapshot contains GitHub refresh tokens and passkey public keys. Keep it owner
 
 ## 10. Updates
 
-`frosty-update.timer` keeps the Stageflow VM on the newest build of `main` ([ADR-0017](adr/0017-deploy-main-from-a-verified-rolling-dev-release.md)). Every five minutes it reads the `dev` prerelease of the repository named in the unit's `FROSTY_UPDATE_REPO`. When the release targets another commit, it downloads the binary and verifies its build provenance offline: CI's `.github/workflows/ci.yml` on `refs/heads/main` must have built it. It installs the build only if the attested commit is ahead of the installed one, then restarts `frosty-serve` and `frosty-webhook`. If either is not running 20 seconds later, it restores the previous binary and skips that commit from then on; the next merge to `main` is tried as usual.
+`frosty-update.timer` keeps the Stageflow VM on the newest build of `main`
+([ADR-0017](adr/0017-deploy-main-from-a-verified-rolling-dev-release.md)). Every
+five minutes it reads the `dev` prerelease of the repository named in the
+unit's `FROSTY_UPDATE_REPO`. When the release targets another commit, it
+downloads the binary and verifies its build provenance offline: CI's
+`.github/workflows/ci.yml` on `refs/heads/main` must have built it. It installs
+the build only if the attested commit is ahead of the installed one.
 
-Rolling back the binary does not roll back a database migration that the new binary applied ([ADR-0017](adr/0017-deploy-main-from-a-verified-rolling-dev-release.md)). The previous binary refuses to open a database with more applied migrations than it embeds (`inconsistent migration history`), so `frosty-serve` cannot open the database and stays down. `frosty-webhook` can stay active, but returns 502 when it cannot forward to `frosty-serve`. `journalctl -u frosty-update` and `journalctl -u frosty-serve` say why. To recover, stop `frosty-update.timer` and restore the newest `premigrate-*.db` in /var/lib/frosty/backups, or else the last snapshot taken before the update, as described in §9 (Backups). That puts back a database the previous binary can open. Then start the services and start `frosty-update.timer` again, or automatic updates stay off. Changes made after that snapshot are lost. The skipped commit stays skipped, and the next merge to `main` is tried as usual.
+An update succeeds only if the restart command succeeds and `frosty-serve`
+and `frosty-webhook` are both active 20 seconds later. If either check fails,
+the updater restores the previous binary, records the failed commit so it is
+skipped, and applies the same restart and active checks to the restored
+binary. The updater exits nonzero even if both services recover. Check
+`journalctl -u frosty-update` to see whether the fallback recovered both
+units or needs manual recovery. These checks measure systemd unit state, not
+whether the dashboard or webhook handling works end to end.
+
+Fallback replaces only the binary. It does not undo schema migrations,
+restore a database snapshot, or revert configuration, unit files or
+credentials. If the new binary applied migrations the previous one doesn't
+know about, `frosty-serve` refuses to open the database (`inconsistent
+migration history`). `frosty-webhook` can still be active and return 502 when
+it cannot forward to `frosty-serve`. Configuration that is incompatible with
+the previous binary can also prevent recovery.
+
+For manual recovery, stop `frosty-update.timer` and check the affected service
+journals. If the failure is a schema mismatch, identify the compatible
+`premigrate-*.db` snapshot taken just before the failed update in
+`/var/lib/frosty/backups`, or use the last compatible snapshot from before the
+update. Restore it as described in [Backups](#9-backups). Changes made after
+that snapshot are lost. If the problem is configuration, restore compatible
+configuration instead. Verify both services work before starting
+`frosty-update.timer` again. The failed commit stays skipped while the release
+still targets it; a newer `main` build can be tried once updates resume.
+
+### Builds that store unconfirmed label requests
+
+[PR #89](https://github.com/bketelsen/frosty/pull/89) adds no migration, but
+stores a new value, `2`, in `pull_requests.ready_label` for a `ready-for-human`
+request whose outcome is unconfirmed. Builds before
+[PR #90](https://github.com/bketelsen/frosty/pull/90) read it as a boolean:
+after a fallback they can add the label again, or clear the value before the
+late request lands. Builds with PR #90 leave it alone.
+
+- **Upgrade in two steps.** Never deploy PR #89 onto a build without PR #90.
+  Merge and deploy PR #90 first. Merge PR #89 only after `frosty version` on
+  the server names a commit that contains PR #90 and both services are active.
+  If both land between two updater runs, the server skips PR #90's build, and
+  the fallback is the unsafe older one.
+- **Only the one-step fallback is covered.** Do not go back to a build without
+  PR #90 while any row holds `2`.
+- **After a fallback to PR #90's build,** Frosty's labeler does nothing for a
+  PR that holds `2`, so its label can be missing or out of date until a build
+  with PR #89 runs again. An update of the PR still removes the label before
+  the push. The label is a signal only: it never approves or merges anything.
+
+### Install the updater
 
 ```sh
 sudo install -o root -g root -m 0755 deploy/update/frosty-update /usr/local/libexec/frosty-update
