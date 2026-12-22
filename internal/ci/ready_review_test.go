@@ -124,27 +124,33 @@ func TestLabelerRequiresWatcherCIAndSeparateTriage(t *testing.T) {
 }
 
 func TestLabelerKeepsKnownPRFailuresFromPartialEventJoin(t *testing.T) {
-	f := prtest.New(t, "frostyard", false)
-	const ok = `{"id":1,"name":"ready-check","status":"completed","conclusion":"success","app":{"id":14},"check_suite":{"id":90}}`
-	const failed = `{"id":1,"name":"ready-check","status":"completed","conclusion":"failure","app":{"id":14},"check_suite":{"id":90}}`
-	const pushJob = `,{"id":2,"name":"ready-check","status":"completed","conclusion":"success","app":{"id":14},"check_suite":{"id":91}}`
-	pr := prWorkflow("verify PR", "completed", "success")
-	push := prWorkflow("verify push", "completed", "success")
-	push.ID, push.SuiteID, push.Event = 10, 91, "push"
-	f.Checks = ok + pushJob
-	setWorkflows(t, f, pr, push)
+	for _, repo := range []string{"sled", "snosi"} {
+		for _, partial := range []string{"workflow_runs", "statuses", "check_runs"} {
+			t.Run(repo+"/"+partial, func(t *testing.T) {
+				f := prtest.NewRepo(t, "frostyard", repo, false, "your_review")
+				const ok = `{"id":1,"name":"ready-check","status":"completed","conclusion":"success","app":{"id":14},"check_suite":{"id":90}}`
+				const failed = `{"id":1,"name":"ready-check","status":"completed","conclusion":"failure","app":{"id":14},"check_suite":{"id":90}}`
+				const pushJob = `,{"id":2,"name":"ready-check","status":"completed","conclusion":"success","app":{"id":14},"check_suite":{"id":91}}`
+				pr := prWorkflow("verify PR", "completed", "success")
+				push := prWorkflow("verify push", "completed", "success")
+				push.ID, push.SuiteID, push.Event = 10, 91, "push"
+				f.Checks = ok + pushJob
+				setWorkflows(t, f, pr, push)
 
-	// Both event mappings are known even though another page is unavailable.
-	f.PartialEvidence = "workflow_runs"
-	if err := labeler(f).Sync(t.Context()); err == nil || f.Operations() != "" {
-		t.Fatal("incomplete event evidence justified an add:", err, f.Operations())
-	}
-	f.PartialEvidence = ""
-	passAfterRestart(t, f)
-	f.Checks, f.PartialEvidence = failed+pushJob, "workflow_runs"
-	passAfterRestart(t, f)
-	if f.Operations() != "label,unlabel" || hasReadyLabel(f) {
-		t.Fatal("a failed later page hid a known required PR failure:", f.Operations())
+				// The PR event is known even though another page is unavailable.
+				f.PartialEvidence = partial
+				if err := labeler(f).Sync(t.Context()); err == nil || f.Operations() != "" {
+					t.Fatal("incomplete event evidence justified an add:", err, f.Operations())
+				}
+				f.PartialEvidence = ""
+				passAfterRestart(t, f)
+				f.Checks, f.PartialEvidence = failed+pushJob, partial
+				passAfterRestart(t, f)
+				if f.Operations() != "label,unlabel" || hasReadyLabel(f) {
+					t.Fatal("a failed later page hid a known required PR failure:", f.Operations())
+				}
+			})
+		}
 	}
 }
 

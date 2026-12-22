@@ -248,11 +248,6 @@ func (l *Labeler) headGreen(ctx context.Context, tok github.Token, w store.Ready
 		return false, nil
 	}
 	readErr := errors.Join(runsErr, statusErr)
-	if readErr != nil && (snosi || !slices.ContainsFunc(runs, func(r github.CheckRunState) bool {
-		return r.Event == "pull_request" && !triageRunGreen(r.Status, r.Conclusion)
-	})) {
-		return false, readErr
-	}
 	required, err := l.GitHub.RequiredChecks(ctx, tok, w.Repo, w.BaseBranch)
 	if err != nil {
 		return false, errors.Join(readErr, err)
@@ -262,11 +257,17 @@ func (l *Labeler) headGreen(ctx context.Context, tok github.Token, w store.Ready
 	}
 	apps := l.GitHub.Apps()
 	if readErr != nil {
-		// Only joined PR jobs can establish a new blocker on a partial
-		// snapshot. An unjoined job could be a push, and missing evidence
-		// does not prove a required check failed to pass.
-		joinedPR := slices.DeleteFunc(runs, func(r github.CheckRunState) bool { return r.Event != "pull_request" })
-		observed := Evaluate(required.Names, joinedPR, nil, time.Minute, apps)
+		// An incomplete read can disprove green but never establish it.
+		// Keep snosi's exact-head filtering. Elsewhere only joined PR
+		// jobs can establish an additional blocker: a job with no event
+		// on a partial snapshot might be a push.
+		var observed Result
+		if snosi {
+			observed, _ = snosiResult(w.HeadSHA, required.Names, runs, statuses, workflows, time.Minute, apps)
+		} else {
+			joinedPR := slices.DeleteFunc(runs, func(r github.CheckRunState) bool { return r.Event != "pull_request" })
+			observed = Evaluate(required.Names, joinedPR, nil, time.Minute, apps)
+		}
 		if len(observed.Failing) > 0 || observed.hasPendingReport {
 			return false, nil
 		}
