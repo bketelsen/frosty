@@ -51,3 +51,4 @@ of the same workflow is not a rerun.
 
 - Shapes: [design: Frosty, task states and steps](../design/frosty.md#91-task-states-and-steps)
 - Builds on: [ADR-0012](0012-merge-only-after-a-head-bound-approval-and-green-checks.md)
+- Extended by: [ADR-0030](0030-set-the-draft-ci-wait-per-repository.md)

@@ -42,6 +42,7 @@ Docs are split by the question they answer:
 - [0027 — Keep memory in a relational schema around repositories](adr/0027-keep-memory-in-a-relational-schema-around-repositories.md)
 - [0028 — Let agents manage repository groups](adr/0028-let-agents-manage-repository-groups.md)
 - [0029 — Count reported snosi pull request workflows](adr/0029-count-reported-snosi-pull-request-workflows.md)
+- [0030 — Set the draft CI wait per repository](adr/0030-set-the-draft-ci-wait-per-repository.md)
 
 ### Org-wide decisions
 

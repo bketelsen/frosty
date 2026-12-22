@@ -105,6 +105,19 @@ Copy [`docs/frosty.example.toml`](frosty.example.toml) to `/etc/frosty/frosty.to
 
 Put each secret in `/etc/frosty/credentials/` (root, mode `0600`) under the names used in [`frosty-serve.service`](../deploy/systemd/frosty-serve.service) and [`frosty-webhook.service`](../deploy/systemd/frosty-webhook.service). The Stageflow token is a copy of `/etc/stageflow/control-token`. systemd passes each process only the credentials its unit lists: the webhook receiver gets its auth key and the webhook secrets, nothing else.
 
+### Slow CI in one repository
+
+A draft PR's CI ends as `ci_failed` after `limits.ci_timeout`. If a repository's normal CI takes longer, give it its own draft wait, from `5m` to `12h`, with room for runner queueing ([ADR-0030](adr/0030-set-the-draft-ci-wait-per-repository.md)):
+
+```toml
+[draft_ci_timeouts]
+"example-org/images" = "3h"
+```
+
+Then run `sudo systemctl restart frosty-serve`. The new wait applies to PRs already in CI, counted from when their current head entered CI. For a PR that already timed out, use **Recheck CI**. Other repositories and the merge wait (45 minutes at most) don't change.
+
+Add the table only once the installed build supports it, and remove it before you go back to an older build: both services refuse to start on a setting they don't know.
+
 ## 7. Caddy VM
 
 1. Copy the binary to `/usr/local/bin/frosty` as in step 2.
