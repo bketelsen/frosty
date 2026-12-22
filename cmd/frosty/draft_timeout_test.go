@@ -69,16 +69,21 @@ func TestDraftCITimeoutSurvivesRestart(t *testing.T) {
 		}
 
 		st, stop := serve()
+		// Also after t.Fatal: a goroutine left in the bubble makes synctest panic.
+		defer func() { stop() }()
 		ids := map[string]int64{}
-		for _, repo := range []string{"o/slow", "o/other"} {
-			ids[repo] = trackPR(t, st, repo).TaskID
-		}
-		start := began(t, st, ids["o/slow"])
+		ids["o/slow"] = trackPR(t, st, "o/slow").TaskID
+		// Keep the two PRs' polls, and so their writes, half a minute apart.
+		// SQLite's busy handler sleeps on the bubble's clock, so synctest.Wait
+		// can return while a write that met another one is still waiting.
+		time.Sleep(30 * time.Second)
+		ids["o/other"] = trackPR(t, st, "o/other").TaskID
+		start, otherStart := began(t, st, ids["o/slow"]), began(t, st, ids["o/other"])
 		at := func(elapsed time.Duration) { time.Sleep(time.Until(start.Add(elapsed))) }
 
-		at(45*time.Minute - time.Second)
+		time.Sleep(time.Until(otherStart.Add(45*time.Minute - time.Second)))
 		status(st, ids["o/other"], "ci")
-		at(45 * time.Minute)
+		time.Sleep(time.Until(otherStart.Add(45 * time.Minute)))
 		status(st, ids["o/other"], "ci_failed")
 		status(st, ids["o/slow"], "ci")
 		at(127*time.Minute + 10*time.Second)
@@ -86,7 +91,6 @@ func TestDraftCITimeoutSurvivesRestart(t *testing.T) {
 
 		stop()
 		st, stop = serve()
-		defer func() { stop() }()
 		if got := began(t, st, ids["o/slow"]); !got.Equal(start) {
 			t.Fatalf("restart moved the CI clock from %s to %s", start, got)
 		}
