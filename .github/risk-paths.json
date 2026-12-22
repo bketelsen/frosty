@@ -168,6 +168,11 @@
       "why": "publication: the merge after an approval and the CI evidence it checks"
     },
     {
+      "glob": "internal/store/ready.go",
+      "level": "L2",
+      "why": "publication: the durable ready-for-human claim, which must survive a fallback to an older build"
+    },
+    {
       "glob": "internal/delivery/proof/**",
       "level": "L1",
       "why": "publication: the evidence checked before a candidate may be published"

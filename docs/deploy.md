@@ -198,6 +198,29 @@ configuration instead. Verify both services work before starting
 `frosty-update.timer` again. The failed commit stays skipped while the release
 still targets it; a newer `main` build can be tried once updates resume.
 
+### Builds that store unconfirmed label requests
+
+[PR #89](https://github.com/bketelsen/frosty/pull/89) adds no migration, but
+stores a new value, `2`, in `pull_requests.ready_label` for a `ready-for-human`
+request whose outcome is unconfirmed. Builds before
+[PR #90](https://github.com/bketelsen/frosty/pull/90) read it as a boolean:
+after a fallback they can add the label again, or clear the value before the
+late request lands. Builds with PR #90 leave it alone.
+
+- **Upgrade in two steps.** Never deploy PR #89 onto a build without PR #90.
+  Merge and deploy PR #90 first. Merge PR #89 only after `frosty version` on
+  the server names a commit that contains PR #90 and both services are active.
+  If both land between two updater runs, the server skips PR #90's build, and
+  the fallback is the unsafe older one.
+- **Only the one-step fallback is covered.** Do not go back to a build without
+  PR #90 while any row holds `2`.
+- **After a fallback to PR #90's build,** Frosty's labeler does nothing for a
+  PR that holds `2`, so its label can be missing or out of date until a build
+  with PR #89 runs again. An update of the PR still removes the label before
+  the push. The label is a signal only: it never approves or merges anything.
+
+### Install the updater
+
 ```sh
 sudo install -o root -g root -m 0755 deploy/update/frosty-update /usr/local/libexec/frosty-update
 sudo install -m 0644 deploy/systemd/frosty-update.service deploy/systemd/frosty-update.timer /etc/systemd/system/

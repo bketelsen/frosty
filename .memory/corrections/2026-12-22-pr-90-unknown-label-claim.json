@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-22",
+  "scope": "internal/store ready label claim",
+  "correction": "Make the build that an update falls back to preserve stored values it does not know. Deploy that build before the one that writes them, even when there is no migration.",
+  "evidence": "PR #90, from the independent review of PR #89. A fallback to 1ceba6d would treat ready_label=2 as a boolean and erase it before a late label request settles. TestReadyLabelKeepsUnknownClaims and TestUpdateKeepsUnconfirmedReadyLabelClaim fail on 1ceba6d.",
+  "promoted_to": "internal/store/ready_downgrade_test.go"
+}
