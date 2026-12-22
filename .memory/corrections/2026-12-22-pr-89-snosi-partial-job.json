@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-22",
+  "scope": "internal/ci snosi label probes",
+  "correction": "Apply the snosi CI filter to available evidence even on a partial probe. A newer successful push can hide a failed PR job from triage, but cannot make the known PR failure unknown.",
+  "evidence": "PR #89 independent review of 49e50c0. TestLabelerKeepsKnownPRFailuresFromPartialEventJoin returned 503 rather than withdrawing on all three snosi subcases: missing check, workflow or status page. The six subcases pass under -race after this change.",
+  "promoted_to": "internal/ci/ready_review_test.go"
+}

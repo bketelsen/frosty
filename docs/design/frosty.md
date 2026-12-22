@@ -229,7 +229,7 @@ A task moves through these steps; each is a segment of its progress bar:
 6. **Review** (round k). `changes_requested` with budget left → a correction round (back to Implement on the same checkout chain). `needs_scope` → stops in Needs you.
 7. **Publish**: verify evidence (§9.3), push the reviewed commit to `frosty/<approval>`, open a **draft** PR, post check runs.
 8. **CI**: wait for required checks on the exact head. Required check names come from branch protection and rulesets (port `ci.mjs`); fall back to "all reported PR checks" only after checks have registered; timeout 45 minutes (`limits.ci_timeout`), or the repository's own entry in `draft_ci_timeouts` ([ADR-0030](../adr/0030-set-the-draft-ci-wait-per-repository.md)). That entry never changes the merge wait in step 10.
-9. **Your review**: CI passed. The PR stays a **draft** and appears in Needs you with its diff. Frosty adds the `ready-for-human` label once every check at the head is green by core's triage rule, and removes it when the head moves, CI fails, the work is sent back or a replay starts ([ADR-0016](../adr/0016-label-pull-requests-ready-for-human-when-every-gate-has-passed.md)).
+9. **Your review**: CI passed. The PR stays a **draft** and appears in Needs you with its diff. Frosty adds `ready-for-human` only after confirming the live head, CI evidence and core's triage rule. It removes a tracked label on state exit or when a later probe finds that head or its checks no longer ready ([ADR-0016](../adr/0016-label-pull-requests-ready-for-human-when-every-gate-has-passed.md), [ADR-0031](../adr/0031-withdraw-stale-ready-for-human-labels.md)).
 10. **Merging**: Brian approved; Frosty marks it ready and merges at the approved head when required checks pass (§10).
 11. **Merged** or **Closed**.
 
@@ -239,6 +239,25 @@ branch rules name those workflows. Recheck CI and the merge poll use the
 same evidence. A run that hasn't reported isn't verified, and a skipped or
 neutral workflow doesn't count as a success
 ([ADR-0029](../adr/0029-count-reported-snosi-pull-request-workflows.md)).
+The ready-label probe also reads these exact-head workflow outcomes, even
+before a run reports its first job.
+
+Core's triage rule looks at the newest job per App and name across all event
+types. The labeler separately applies the watcher's PR CI rules to the
+uncollapsed jobs after joining their Actions events. A successful push job
+cannot mask a failed PR job. Outside snosi, workflow outcomes do not gate the
+label, and a required job's newer skipped PR report does not carry forward
+its older success.
+
+The labeler probes issued labels in Your review and Approved on startup or
+on the next minute pass after an add, then about every five minutes. Known
+negative reports still count if another page or source fails; repeated
+unknown probes only withdraw a label if Frosty can confirm it is still on
+an open PR. Owner, triage and Frosty removals do not re-arm the add in the
+same ready period. A POST that overlaps a replay or gets an ambiguous reply
+stays tracked for cleanup, not treated as valid on a new head. The labeler
+leaves ongoing merge check decisions to the merge watcher. Stale checks can
+change the label without changing the task, stored CI result or approval.
 
 Other task statuses the code sets, besides `queued`, `running`, `merged` and `closed`: `reviewed`, `publishing`, `ci`, `your_review`, `approved`, `merging`, `updating`, `question` and `awaiting_approval` (a task in a batch waiting for your decision) for the steps above and the work around them; and `needs_scope`, `budget_exhausted`, `publish_refused`, `ci_failed`, `stale_base` (handled by §9.5), `withdrawn`, `denied` and `error` (infrastructure; retryable unless the external PR head or branch changed) for tasks that stopped or finished.
 

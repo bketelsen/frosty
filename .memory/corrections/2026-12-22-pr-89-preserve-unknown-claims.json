@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-22",
+  "scope": "internal/store ready label claim",
+  "correction": "Preserve the forward compatibility guard on rollout. A build that now knows claim 2 must still ignore claims it does not recognize in reconciliation and publisher cleanup.",
+  "evidence": "PR #89 final rollback review and PR #90 follow-up. TestReadyLabelKeepsUnknownClaims failed against 10d8a14 using claims 3 and 4: a row was queued for label work and a boolean write erased the claim.",
+  "promoted_to": "internal/store/ready_downgrade_test.go"
+}

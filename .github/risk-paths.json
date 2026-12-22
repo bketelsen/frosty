@@ -168,6 +168,11 @@
       "why": "publication: the merge after an approval and the CI evidence it checks"
     },
     {
+      "glob": "internal/{ci/ready.go,store/ready.go,github/ci.go,github/publish.go}",
+      "level": "L2",
+      "why": "publication: the ready-for-human label, its durable claim and the GitHub evidence behind it"
+    },
+    {
       "glob": "internal/delivery/proof/**",
       "level": "L1",
       "why": "publication: the evidence checked before a candidate may be published"

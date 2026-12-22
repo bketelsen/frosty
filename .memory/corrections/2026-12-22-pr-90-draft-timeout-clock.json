@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-22",
+  "scope": "cmd/frosty scheduler test",
+  "correction": "Keep concurrent SQLite writers off the same simulated tick when checking an exact CI deadline. A busy handler can park on simulated time while synctest.Wait returns. Measure each PR from its own stored start and defer cleanup immediately.",
+  "evidence": "PR #90 review, issue #91 and hosted run 51066507850. Forced contention reproduced the premature read five times; the timeout committed after the simulated lock wait. Staggering the starts preserved both exact deadline assertions and a one-second late mutation still failed.",
+  "promoted_to": "cmd/frosty/draft_timeout_test.go"
+}

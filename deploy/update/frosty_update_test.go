@@ -20,6 +20,8 @@ const (
 	otherSHA    = "3333333333333333333333333333333333333333"
 	releaseURL  = "https://api.github.com/repos/o/r/releases/tags/dev"
 	downloadURL = "https://github.com/o/r/releases/download/dev/frosty-linux-amd64"
+	restartBoth = "restart frosty-serve frosty-webhook\n"
+	checkBoth   = "sleep 20\nis-active --quiet frosty-serve\nis-active --quiet frosty-webhook\n"
 )
 
 // The fakes keep their state in $FAKE. curl serves $FAKE/curl/<key>, where
@@ -42,11 +44,32 @@ printf '%s\n' "$@" >"$FAKE/gh.args"
 if [ -f "$FAKE/gh.fail" ]; then echo "verification failed" >&2; exit 1; fi
 cat "$FAKE/gh.out"
 `,
-	// A service is active unless the installed binary is marked BROKEN.
+	// A restart job can succeed even if a process exits after launch.
+	// Model its result separately from each unit's eventual active state.
 	"systemctl": `#!/bin/bash
+set -eu
 echo "$*" >>"$FAKE/systemctl.log"
-if [ "$1" = is-active ] && grep -q BROKEN "$FROSTY_UPDATE_BIN"; then exit 3; fi
-exit 0
+version=$("$FROSTY_UPDATE_BIN" version)
+state="$FAKE/${version#frosty }"
+case $1 in
+restart)
+	[[ "$*" == "restart frosty-serve frosty-webhook" ]] || exit 2
+	[[ ! -f "$state.restart-fails" ]]
+	;;
+is-active)
+	shift
+	[[ $1 == --quiet ]] || exit 2
+	shift
+	# systemctl succeeds if ANY of the requested units is active.
+	rc=3
+	for unit in "$@"; do
+		case $unit in frosty-serve|frosty-webhook) ;; *) exit 2 ;; esac
+		if [[ ! -f "$state.$unit-inactive" ]]; then rc=0; fi
+	done
+	exit "$rc"
+	;;
+*) exit 2 ;;
+esac
 `,
 	"install": `#!/bin/bash
 mode=0755
@@ -56,7 +79,7 @@ while [ $# -gt 2 ]; do
 done
 cp "$1" "$2" && chmod "$mode" "$2"
 `,
-	"sleep": "#!/bin/sh\nexit 0\n",
+	"sleep": "#!/bin/sh\necho \"sleep $*\" >>\"$FAKE/systemctl.log\"\n",
 }
 
 type server struct {
@@ -88,18 +111,20 @@ func newServer(t *testing.T, installed string) *server {
 	for name, body := range fakes {
 		s.write(filepath.Join(fakebin, name), []byte(body), 0o755)
 	}
-	s.write(s.bin, build(installed, false), 0o755)
+	s.write(s.bin, build(installed), 0o755)
 	s.path = fakebin + string(os.PathListSeparator) + os.Getenv("PATH")
 	return s
 }
 
 // build is a stand-in binary whose `frosty version` reports commit.
-func build(commit string, broken bool) []byte {
-	b := "#!/bin/sh\necho \"frosty " + commit[:12] + "\"\n"
-	if broken {
-		b += "# BROKEN\n"
+func build(commit string) []byte {
+	return []byte("#!/bin/sh\necho \"frosty " + commit[:12] + "\"\n")
+}
+
+func (s *server) serviceFaults(commit string, faults ...string) {
+	for _, fault := range faults {
+		s.write(filepath.Join(s.fake, commit[:12]+"."+fault), nil, 0o644)
 	}
-	return []byte(b)
 }
 
 func (s *server) write(path string, data []byte, mode os.FileMode) {
@@ -199,7 +224,7 @@ func (s *server) reset() {
 
 func TestInstallsAVerifiedNewerBuild(t *testing.T) {
 	s := newServer(t, oldSHA)
-	s.publish(newSHA, build(newSHA, false), true)
+	s.publish(newSHA, build(newSHA), true)
 	s.verifies(newSHA)
 	s.compares(oldSHA, newSHA, "ahead")
 
@@ -207,15 +232,14 @@ func TestInstallsAVerifiedNewerBuild(t *testing.T) {
 	if err != nil {
 		t.Fatalf("run: %v\n%s", err, out)
 	}
-	if got := s.installed(); got != string(build(newSHA, false)) {
+	if got := s.installed(); got != string(build(newSHA)) {
 		t.Fatalf("installed %q, want the new build", got)
 	}
 	prev, err := os.ReadFile(s.bin + ".prev")
-	if err != nil || string(prev) != string(build(oldSHA, false)) {
+	if err != nil || string(prev) != string(build(oldSHA)) {
 		t.Fatalf("previous binary not kept: %q, %v", prev, err)
 	}
-	if log := s.read("systemctl.log"); !strings.Contains(log, "restart frosty-serve frosty-webhook\n") ||
-		!strings.Contains(log, "is-active --quiet frosty-serve frosty-webhook\n") {
+	if log := s.read("systemctl.log"); log != restartBoth+checkBoth {
 		t.Fatalf("systemctl calls:\n%s", log)
 	}
 	args := s.read("gh.args")
@@ -238,7 +262,7 @@ func TestInstallsAVerifiedNewerBuild(t *testing.T) {
 
 func TestDoesNothingWhenTheReleaseIsInstalled(t *testing.T) {
 	s := newServer(t, oldSHA)
-	s.publish(oldSHA, build(oldSHA, false), true)
+	s.publish(oldSHA, build(oldSHA), true)
 
 	if out, err := s.run(); err != nil || out != "" {
 		t.Fatalf("run: %v, output %q", err, out)
@@ -267,7 +291,7 @@ func TestRefusesBuildsItCannotVerify(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newServer(t, oldSHA)
-			s.publish(newSHA, build(newSHA, false), tc.attested)
+			s.publish(newSHA, build(newSHA), tc.attested)
 			tc.gh(s)
 			s.compares(oldSHA, newSHA, "ahead")
 
@@ -275,7 +299,7 @@ func TestRefusesBuildsItCannotVerify(t *testing.T) {
 			if err == nil || !strings.Contains(out, tc.want) {
 				t.Fatalf("run: %v, output %q, want an error with %q", err, out, tc.want)
 			}
-			if got := s.installed(); got != string(build(oldSHA, false)) {
+			if got := s.installed(); got != string(build(oldSHA)) {
 				t.Fatalf("binary replaced: %q", got)
 			}
 			if log := s.read("systemctl.log"); log != "" {
@@ -289,7 +313,7 @@ func TestNeverInstallsAnOlderOrUnrelatedBuild(t *testing.T) {
 	for _, status := range []string{"behind", "diverged", "identical"} {
 		t.Run(status, func(t *testing.T) {
 			s := newServer(t, oldSHA)
-			s.publish(newSHA, build(newSHA, false), true)
+			s.publish(newSHA, build(newSHA), true)
 			s.verifies(newSHA)
 			s.compares(oldSHA, newSHA, status)
 
@@ -297,7 +321,7 @@ func TestNeverInstallsAnOlderOrUnrelatedBuild(t *testing.T) {
 			if err != nil || !strings.Contains(out, "skipped "+newSHA+": it is "+status) {
 				t.Fatalf("run: %v, output %q", err, out)
 			}
-			if got := s.installed(); got != string(build(oldSHA, false)) {
+			if got := s.installed(); got != string(build(oldSHA)) {
 				t.Fatalf("binary replaced: %q", got)
 			}
 		})
@@ -306,38 +330,102 @@ func TestNeverInstallsAnOlderOrUnrelatedBuild(t *testing.T) {
 
 func TestFailsWhenItCannotCompareCommits(t *testing.T) {
 	s := newServer(t, oldSHA)
-	s.publish(newSHA, build(newSHA, false), true)
+	s.publish(newSHA, build(newSHA), true)
 	s.verifies(newSHA)
 
 	out, err := s.run()
 	if err == nil || !strings.Contains(out, "could not compare") {
 		t.Fatalf("run: %v, output %q", err, out)
 	}
-	if got := s.installed(); got != string(build(oldSHA, false)) {
+	if got := s.installed(); got != string(build(oldSHA)) {
 		t.Fatalf("binary replaced: %q", got)
+	}
+}
+
+func (s *server) requireFailedUpgrade(out string, err error) {
+	s.t.Helper()
+	if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 1 {
+		s.t.Fatalf("run: %v, want exit 1\n%s", err, out)
+	}
+	if got := s.installed(); got != string(build(oldSHA)) {
+		s.t.Fatalf("previous binary not restored: %q\n%s", got, out)
+	}
+	failed, err := os.ReadFile(filepath.Join(s.state, "failed"))
+	if err != nil || string(failed) != newSHA+"\n" {
+		s.t.Fatalf("failed commit not recorded: %q, %v", failed, err)
+	}
+}
+
+func TestUnhealthyUpgradeRestartsPreviousBuild(t *testing.T) {
+	for _, tc := range []struct {
+		fault string
+		want  string
+		calls string
+	}{
+		{"frosty-serve-inactive", "upgrade: frosty-serve is not active", restartBoth + checkBoth},
+		{"frosty-webhook-inactive", "upgrade: frosty-webhook is not active", restartBoth + checkBoth},
+		{"restart-fails", "upgrade: could not restart", restartBoth},
+	} {
+		t.Run(tc.fault, func(t *testing.T) {
+			s := newServer(t, oldSHA)
+			s.publish(newSHA, build(newSHA), true)
+			s.verifies(newSHA)
+			s.compares(oldSHA, newSHA, "ahead")
+			s.serviceFaults(newSHA, tc.fault)
+
+			out, err := s.run()
+			s.requireFailedUpgrade(out, err)
+			if !strings.Contains(out, tc.want) || !strings.Contains(out, "restored "+oldSHA[:12]+"; both services are active") {
+				t.Fatalf("want upgrade failure and confirmed recovery:\n%s", out)
+			}
+			if log := s.read("systemctl.log"); log != tc.calls+restartBoth+checkBoth {
+				t.Fatalf("systemctl calls:\n%s", log)
+			}
+		})
+	}
+}
+
+func TestReportsUnsuccessfulRollback(t *testing.T) {
+	for _, tc := range []struct {
+		fault string
+		want  string
+		calls string
+	}{
+		{"frosty-serve-inactive", "rollback: frosty-serve is not active", restartBoth + checkBoth},
+		{"restart-fails", "rollback: could not restart", restartBoth},
+	} {
+		t.Run(tc.fault, func(t *testing.T) {
+			s := newServer(t, oldSHA)
+			s.publish(newSHA, build(newSHA), true)
+			s.verifies(newSHA)
+			s.compares(oldSHA, newSHA, "ahead")
+			// Take both new units down so we reach rollback even when testing
+			// against the old updater's any-active check.
+			s.serviceFaults(newSHA, "frosty-serve-inactive", "frosty-webhook-inactive")
+			s.serviceFaults(oldSHA, tc.fault)
+
+			out, err := s.run()
+			s.requireFailedUpgrade(out, err)
+			if !strings.Contains(out, tc.want) || !strings.Contains(out, "manual recovery required") ||
+				strings.Contains(out, "both services are active") {
+				t.Fatalf("want explicit rollback failure without a recovery claim:\n%s", out)
+			}
+			if log := s.read("systemctl.log"); log != restartBoth+checkBoth+tc.calls {
+				t.Fatalf("systemctl calls:\n%s", log)
+			}
+		})
 	}
 }
 
 func TestRestoresABuildThatDoesNotStartAndSkipsIt(t *testing.T) {
 	s := newServer(t, oldSHA)
-	s.publish(newSHA, build(newSHA, true), true)
+	s.publish(newSHA, build(newSHA), true)
 	s.verifies(newSHA)
 	s.compares(oldSHA, newSHA, "ahead")
+	s.serviceFaults(newSHA, "frosty-serve-inactive", "frosty-webhook-inactive")
 
 	out, err := s.run()
-	if err == nil || !strings.Contains(out, "restoring "+oldSHA[:12]) {
-		t.Fatalf("run: %v, output %q", err, out)
-	}
-	if got := s.installed(); got != string(build(oldSHA, false)) {
-		t.Fatalf("previous binary not restored: %q", got)
-	}
-	if log := s.read("systemctl.log"); strings.Count(log, "restart frosty-serve frosty-webhook\n") != 2 {
-		t.Fatalf("want a restart after installing and after restoring:\n%s", log)
-	}
-	failed, err := os.ReadFile(filepath.Join(s.state, "failed"))
-	if err != nil || strings.TrimSpace(string(failed)) != newSHA {
-		t.Fatalf("failed commit not recorded: %q, %v", failed, err)
-	}
+	s.requireFailedUpgrade(out, err)
 
 	// The next run skips the same commit without downloading it.
 	s.reset()
@@ -350,13 +438,13 @@ func TestRestoresABuildThatDoesNotStartAndSkipsIt(t *testing.T) {
 
 	// A newer commit on main is tried as usual.
 	s.reset()
-	s.publish(otherSHA, build(otherSHA, false), true)
+	s.publish(otherSHA, build(otherSHA), true)
 	s.verifies(otherSHA)
 	s.compares(oldSHA, otherSHA, "ahead")
 	if out, err := s.run(); err != nil {
 		t.Fatalf("third run: %v\n%s", err, out)
 	}
-	if got := s.installed(); got != string(build(otherSHA, false)) {
+	if got := s.installed(); got != string(build(otherSHA)) {
 		t.Fatalf("newer build not installed: %q", got)
 	}
 }

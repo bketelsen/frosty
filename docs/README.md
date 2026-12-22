@@ -43,6 +43,7 @@ Docs are split by the question they answer:
 - [0028 — Let agents manage repository groups](adr/0028-let-agents-manage-repository-groups.md)
 - [0029 — Count reported snosi pull request workflows](adr/0029-count-reported-snosi-pull-request-workflows.md)
 - [0030 — Set the draft CI wait per repository](adr/0030-set-the-draft-ci-wait-per-repository.md)
+- [0031 — Withdraw stale ready-for-human labels](adr/0031-withdraw-stale-ready-for-human-labels.md)
 
 ### Org-wide decisions
 

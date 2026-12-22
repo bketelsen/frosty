@@ -6,9 +6,9 @@
 # that the repository's CI workflow built it on refs/heads/main, and only when
 # the attested commit is newer than the installed one. It needs no GitHub
 # credentials: the repository is public, and the attestation is verified
-# offline with `gh attestation verify --bundle`. If either service is not
-# active after the restart, it puts the previous binary back and never tries
-# that commit again.
+# offline with `gh attestation verify --bundle`. If the restart fails or
+# either service is not active after it, it puts the previous binary back
+# and skips the failed commit. It does not roll back data or configuration.
 set -euo pipefail
 
 repo=${FROSTY_UPDATE_REPO:?set FROSTY_UPDATE_REPO to the source repository, owner/name}
@@ -23,6 +23,23 @@ log() { echo "frosty-update: $*"; }
 api() {
 	curl -fsSL --max-time 60 -H "Accept: application/vnd.github+json" \
 		-H "X-GitHub-Api-Version: 2022-11-28" "https://api.github.com$1"
+}
+
+restart_and_check() {
+	local phase=$1 service inactive=0
+	if ! systemctl restart "${services[@]}"; then
+		log "$phase: could not restart ${services[*]}"
+		return 1
+	fi
+	sleep 20 || return 1
+	# is-active succeeds if ANY named unit is active, so check each unit.
+	for service in "${services[@]}"; do
+		if ! systemctl is-active --quiet "$service"; then
+			log "$phase: $service is not active"
+			inactive=1
+		fi
+	done
+	return "$inactive"
 }
 
 [[ $repo =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { log "invalid repository: $repo"; exit 1; }
@@ -78,14 +95,16 @@ log "installing $commit over $installed"
 install -o root -g root -m 0755 "$bin" "$bin.prev"
 install -o root -g root -m 0755 "$work/frosty" "$bin.new"
 mv -f "$bin.new" "$bin"
-systemctl restart "${services[@]}"
-sleep 20
-if systemctl is-active --quiet "${services[@]}"; then
+if restart_and_check upgrade; then
 	log "installed $commit"
 	exit 0
 fi
-log "a service is not active after installing $commit; restoring $installed and skipping $commit from now on"
+log "upgrade failed; restoring $installed and skipping $commit"
 mv -f "$bin.prev" "$bin"
 echo "$commit" >"$failed_file"
-systemctl restart "${services[@]}"
+if restart_and_check rollback; then
+	log "restored $installed; both services are active"
+else
+	log "rollback to $installed did not recover both services; manual recovery required"
+fi
 exit 1

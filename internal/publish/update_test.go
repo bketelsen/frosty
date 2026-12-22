@@ -2,6 +2,7 @@ package publish_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -328,5 +329,33 @@ func TestUpdateRemovesReadyLabelBeforePush(t *testing.T) {
 	work, err := f.Store.ReadyLabelWork(ctx)
 	if err != nil || len(work) != 0 {
 		t.Fatal(work, err)
+	}
+}
+
+// After a fallback from a newer build, the removal before a push may beat a
+// label request that build still had in flight. The push goes ahead, but the
+// newer build's unconfirmed claim (2) must stay for it to settle later.
+func TestUpdateKeepsUnconfirmedReadyLabelClaim(t *testing.T) {
+	f := setupUpdate(t, "updating")
+	ctx := t.Context()
+	db, err := sql.Open("sqlite", f.db)
+	must(t, err)
+	defer db.Close()
+	_, err = db.ExecContext(ctx, "UPDATE pull_requests SET ready_label=2 WHERE task_id=?", f.task.ID)
+	must(t, err)
+	claim := func() (n int) {
+		must(t, db.QueryRowContext(ctx, "SELECT ready_label FROM pull_requests WHERE task_id=?", f.task.ID).Scan(&n))
+		return n
+	}
+	f.update.tip = func() string { return git(t, f.remote, "rev-parse", "refs/heads/"+f.branch) }
+	must(t, f.Update(ctx, f.task.ID, f.update.old, f.update.next))
+	f.mu.Lock()
+	unlabeled := append([]string(nil), f.update.unlabeled...)
+	f.mu.Unlock()
+	if len(unlabeled) != 1 || unlabeled[0] != f.update.old || f.tip(t) != f.update.next {
+		t.Fatalf("label removals at heads %v, tip %s; want one at %s before the push", unlabeled, f.tip(t), f.update.old)
+	}
+	if got := claim(); got != 2 {
+		t.Fatalf("ready_label is %d after the update, want the unconfirmed claim 2", got)
 	}
 }

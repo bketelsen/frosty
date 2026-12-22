@@ -5,8 +5,8 @@ import (
 	"time"
 )
 
-// ReadyLabelWork lists open PRs whose ready-for-human label, as Frosty last
-// set it, differs from what the task's state calls for.
+// ReadyLabelWork lists eligible PRs even after claiming their label, and
+// keeps listing an ineligible PR until its old claim is cleared.
 func TestReadyLabelWork(t *testing.T) {
 	s, ctx := deliveryStore(t), t.Context()
 	b, err := s.CreateBatch(ctx, "abc", []Task{{Repo: "o/r", Name: "task"}})
@@ -74,11 +74,22 @@ func TestReadyLabelWork(t *testing.T) {
 	if err = s.SetReadyLabel(ctx, id, true); err != nil {
 		t.Fatal(err)
 	}
-	want("labelled")
+	want("labelled", true)
+	claimed, err := s.ReadyLabelWork(ctx)
+	if err != nil || len(claimed) != 1 || claimed[0].Claim != ReadyLabelIssued {
+		t.Fatal(claimed, err)
+	}
 	set("error", "pending", "open")
-	want("head moved", false)
-	if err = s.SetReadyLabel(ctx, id, false); err != nil {
-		t.Fatal(err)
+	want("state exit", false)
+	if recorded, err := s.RecordReadyLabel(ctx, claimed[0], ReadyLabelUnclaimed); err != nil || recorded {
+		t.Fatalf("stale snapshot cleared the claim: %v, %v", recorded, err)
+	}
+	left, err := s.ReadyLabelWork(ctx)
+	if err != nil || len(left) != 1 || left[0].Claim != ReadyLabelIssued {
+		t.Fatal(left, err)
+	}
+	if recorded, err := s.RecordReadyLabel(ctx, left[0], ReadyLabelUnclaimed); err != nil || !recorded {
+		t.Fatal(recorded, err)
 	}
 	want("unlabelled")
 

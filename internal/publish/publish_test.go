@@ -44,6 +44,7 @@ type fixture struct {
 	update               *updateAPI
 	task                 store.Task
 	remote, branch, base string
+	db                   string // path of the Store's database file
 	mu                   sync.Mutex
 	pulls                int
 	pull                 struct {
@@ -197,7 +198,8 @@ func fixtureWithTitle(t *testing.T, file, summary, title string) (*fixture, *del
 	})
 	sf := stageflow.New(url, "", nil, nil)
 	t.Cleanup(sf.Close)
-	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "db"))
+	db := filepath.Join(t.TempDir(), "db")
+	st, err := store.Open(ctx, db)
 	must(t, err)
 	t.Cleanup(func() { st.Close() })
 	p, err := delivery.BuildPlan(ctx, store.Draft{Name: "hello", Title: title, Repo: "o/r", BaseBranch: "main", Spec: "first paragraph\n\nsecond paragraph", Coder: "a/c", Reviewer: "a/r", Check: "test -f " + file}, base)
@@ -217,7 +219,7 @@ func fixtureWithTitle(t *testing.T, file, summary, title string) (*fixture, *del
 		t.Fatal("not queued")
 	}
 	runner := delivery.Runner{Store: st, SF: sf, Helper: gitops.NewLocalHelper(root), Mirrors: &gitops.Mirrors{Dir: t.TempDir(), WebURL: web}, ProjectRoot: root}
-	f := &fixture{task: task, remote: remote, base: base, branch: "frosty/" + pd[:16]}
+	f := &fixture{db: db, task: task, remote: remote, base: base, branch: "frosty/" + pd[:16]}
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
