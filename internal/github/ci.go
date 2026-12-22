@@ -142,34 +142,34 @@ func (c *Client) CheckRuns(ctx context.Context, tok Token, repo, sha string) ([]
 	return runs, nil
 }
 
-// CIRuns joins Actions triggers to checks. Publication reconciliation uses
-// CheckRuns alone because its write token has no Actions permission.
-func (c *Client) CIRuns(ctx context.Context, tok Token, repo, sha string) ([]CheckRunState, error) {
-	repo, err := normalizeRepo(repo)
-	if err != nil {
-		return nil, err
-	}
+// CIRuns joins Actions triggers to checks and returns the workflow runs from
+// the same read. Publication reconciliation uses CheckRuns alone because its
+// write token has no Actions permission.
+func (c *Client) CIRuns(ctx context.Context, tok Token, repo, sha string) ([]CheckRunState, []WorkflowRun, error) {
 	runs, err := c.CheckRuns(ctx, tok, repo, sha)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	workflows, err := c.WorkflowRuns(ctx, tok, repo, sha)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	events := make(map[int64]string)
 	for _, r := range workflows {
-		if r.SuiteID > 0 {
+		if r.SuiteID > 0 && (r.HeadSHA == "" || r.HeadSHA == sha) {
 			events[r.SuiteID] = r.Event
 		}
 	}
 	for i := range runs {
 		runs[i].Event = events[runs[i].CheckSuiteID]
 	}
-	return runs, nil
+	return runs, workflows, nil
 }
 
 type WorkflowRun struct {
+	Name       string    `json:"name"`
+	HeadSHA    string    `json:"head_sha"`
+	HTMLURL    string    `json:"html_url"`
 	Event      string    `json:"event"`
 	SuiteID    int64     `json:"check_suite_id"`
 	CreatedAt  time.Time `json:"created_at"`

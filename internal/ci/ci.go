@@ -28,13 +28,19 @@ type Result struct {
 // snapshot. A passing report cannot hide another pending or failed job of the
 // same name, even when one is a check run and the other is a commit status.
 func Evaluate(required []string, runs []github.CheckRunState, statuses []github.StatusState, elapsed time.Duration, frostyApps []*github.App) Result {
-	result, _ := evaluate(required, runs, statuses, elapsed, frostyApps)
+	result, _ := evaluate(required, runs, statuses, nil, elapsed, frostyApps)
 	return result
 }
 
-func evaluate(required []string, runs []github.CheckRunState, statuses []github.StatusState, elapsed time.Duration, frostyApps []*github.App) (Result, []store.CheckFailure) {
+func evaluate(required []string, runs []github.CheckRunState, statuses []github.StatusState, workflows []github.WorkflowRun, elapsed time.Duration, frostyApps []*github.App) (Result, []store.CheckFailure) {
 	result := Result{State: "pending", Summary: "Waiting for pull request checks"}
 	var failures []store.CheckFailure
+	fail := func(name, url string) {
+		if !slices.Contains(result.Failing, name) {
+			result.Failing = append(result.Failing, name)
+			failures = append(failures, store.CheckFailure{Name: name, URL: url})
+		}
+	}
 	registered := elapsed >= time.Minute
 	passed := make(map[string]bool)
 	pending := false
@@ -48,10 +54,7 @@ func evaluate(required []string, runs []github.CheckRunState, statuses []github.
 			passed[name] = true
 		case "skipped", "neutral":
 		case "failure", "error", "cancelled", "timed_out", "action_required", "startup_failure", "stale":
-			if !slices.Contains(result.Failing, name) {
-				result.Failing = append(result.Failing, name)
-				failures = append(failures, store.CheckFailure{Name: name, URL: url})
-			}
+			fail(name, url)
 		default:
 			pending = true
 		}
@@ -71,6 +74,28 @@ func evaluate(required []string, runs []github.CheckRunState, statuses []github.
 	for _, status := range statuses {
 		report(status.Context, "", status.State, status.TargetURL)
 	}
+	// Workflows are additional evidence, not required check contexts. Inspect
+	// the run's current outcome even if its jobs have not registered yet.
+	var active []string
+	workflowPassed := false
+	for _, run := range workflows {
+		registered = true
+		name := run.Name
+		if name == "" {
+			name = "GitHub Actions workflow"
+		}
+		switch {
+		case run.Status != "completed" || run.Conclusion == "":
+			active = append(active, name)
+		case run.Conclusion == "success":
+			workflowPassed = true
+		case run.Conclusion == "skipped" || run.Conclusion == "neutral":
+		default:
+			fail(name, run.HTMLURL)
+		}
+	}
+	pending = pending || len(active) > 0
+	hasSuccess := len(passed) > 0 || workflowPassed
 	for _, name := range required {
 		if !passed[name] {
 			result.Missing = append(result.Missing, name)
@@ -79,12 +104,17 @@ func evaluate(required []string, runs []github.CheckRunState, statuses []github.
 	switch {
 	case len(result.Failing) > 0:
 		result.State, result.Summary = "failed", "CI did not pass: "+strings.Join(result.Failing, ", ")
-	case registered && len(passed) > 0 && len(result.Missing) == 0 && !pending:
+	case registered && hasSuccess && len(result.Missing) == 0 && !pending:
 		result.State, result.Summary = "passed", "CI passed"
-	case len(passed) == 0 && !pending && elapsed >= 2*time.Minute:
+	case !hasSuccess && !pending && elapsed >= 2*time.Minute:
 		result.State, result.Summary = "failed", "No checks reported"
+		if len(workflows) > 0 {
+			result.Summary = "No successful checks or workflows reported"
+		}
 	case len(result.Missing) > 0:
 		result.Summary = "Awaiting " + strings.Join(result.Missing, ", ")
+	case len(active) > 0:
+		result.Summary = "Waiting for pull request workflows: " + strings.Join(active, ", ")
 	}
 	return result, failures
 }
@@ -230,27 +260,36 @@ type decision struct {
 	failures               []store.CheckFailure
 }
 
-// headResult applies Evaluate to the required checks of the base branch and
-// the check runs and statuses reported for one head.
+// headResult checks the base requirements and reported evidence for one head.
 func headResult(ctx context.Context, gh *github.Client, tok github.Token, repo, base, head string, elapsed time.Duration) (Result, []store.CheckFailure, github.Requirements, error) {
 	required, err := gh.RequiredChecks(ctx, tok, repo, base)
 	if err != nil {
 		return Result{}, nil, required, err
 	}
-	runs, err := gh.CIRuns(ctx, tok, repo, head)
+	result, failures, err := readHeadResult(ctx, gh, tok, repo, head, elapsed, required.Names)
+	return result, failures, required, err
+}
+
+func readHeadResult(ctx context.Context, gh *github.Client, tok github.Token, repo, head string, elapsed time.Duration, required []string) (Result, []store.CheckFailure, error) {
+	runs, workflows, err := gh.CIRuns(ctx, tok, repo, head)
 	if err != nil {
-		return Result{}, nil, required, err
+		return Result{}, nil, err
 	}
 	statuses, err := gh.CombinedStatus(ctx, tok, repo, head)
 	if err != nil {
-		return Result{}, nil, required, err
+		return Result{}, nil, err
 	}
-	result, failures := evaluate(required.Names, runs, statuses, elapsed, gh.Apps())
-	return result, failures, required, nil
+	apps := gh.Apps()
+	if snosiCI(repo) {
+		result, failures := snosiResult(head, required, runs, statuses, workflows, elapsed, apps)
+		return result, failures, nil
+	}
+	result, failures := evaluate(required, runs, statuses, nil, elapsed, apps)
+	return result, failures, nil
 }
 
-// HeadResult reports whether the checks required for base are green at head,
-// by the same rules the watcher applies to Frosty's own pull requests.
+// HeadResult reports whether CI is green at head, by the same rules the
+// watcher applies to Frosty's own pull requests.
 func HeadResult(ctx context.Context, gh *github.Client, tok github.Token, repo, base, head string, elapsed time.Duration) (Result, error) {
 	result, _, _, err := headResult(ctx, gh, tok, repo, base, head, elapsed)
 	return result, err

@@ -233,6 +233,13 @@ A task moves through these steps; each is a segment of its progress bar:
 10. **Merging**: Brian approved; Frosty marks it ready and merges at the approved head when required checks pass (§10).
 11. **Merged** or **Closed**.
 
+For `frostyard/snosi`, CI also considers the overall outcomes of reported
+GitHub Actions `pull_request` workflows for the exact head, whether or not
+branch rules name those workflows. Recheck CI and the merge poll use the
+same evidence. A run that hasn't reported isn't verified, and a skipped or
+neutral workflow doesn't count as a success
+([ADR-0029](../adr/0029-count-reported-snosi-pull-request-workflows.md)).
+
 Other task statuses the code sets, besides `queued`, `running`, `merged` and `closed`: `reviewed`, `publishing`, `ci`, `your_review`, `approved`, `merging`, `updating`, `question` and `awaiting_approval` (a task in a batch waiting for your decision) for the steps above and the work around them; and `needs_scope`, `budget_exhausted`, `publish_refused`, `ci_failed`, `stale_base` (handled by §9.5), `withdrawn`, `denied` and `error` (infrastructure; retryable unless the external PR head or branch changed) for tasks that stopped or finished.
 
 ### 9.2 Plans and batches

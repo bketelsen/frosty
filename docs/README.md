@@ -41,6 +41,7 @@ Docs are split by the question they answer:
 - [0026 — Publish a same-patch replay without a replay review, and carry an approval along its replay chain](adr/0026-publish-a-same-patch-replay-without-a-replay-review.md)
 - [0027 — Keep memory in a relational schema around repositories](adr/0027-keep-memory-in-a-relational-schema-around-repositories.md)
 - [0028 — Let agents manage repository groups](adr/0028-let-agents-manage-repository-groups.md)
+- [0029 — Count reported snosi pull request workflows](adr/0029-count-reported-snosi-pull-request-workflows.md)
 
 ### Org-wide decisions
 
