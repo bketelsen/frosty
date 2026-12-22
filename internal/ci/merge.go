@@ -20,6 +20,8 @@ func (w *Watcher) now() time.Time {
 	return time.Now()
 }
 
+// MergeTimeout bounds how long an approval may wait to merge (ADR-0012). It
+// ignores DraftTimeouts, so a slow draft never extends merge authority.
 func (w *Watcher) MergeTimeout() time.Duration {
 	if w.Timeout > 0 && w.Timeout < DefaultTimeout {
 		return w.Timeout

@@ -126,8 +126,11 @@ type Watcher struct {
 	GitHub  *github.Client
 	Users   *github.UserTokens
 	Timeout time.Duration
-	Log     *slog.Logger
-	Now     func() time.Time
+	// DraftTimeouts replaces Timeout for the draft wait, by lowercase
+	// repository. It never applies to a merge wait (see MergeTimeout).
+	DraftTimeouts map[string]time.Duration
+	Log           *slog.Logger
+	Now           func() time.Time
 
 	mu          sync.Mutex
 	wake        chan struct{}
@@ -153,6 +156,18 @@ func (w *Watcher) mergeSlot(repo string) chan struct{} {
 		w.mergeSlots[repo] = slot
 	}
 	return slot
+}
+
+// DraftTimeout is how long a draft PR's head may wait for CI. Check enforces
+// it and the scheduler plans its last poll with it.
+func (w *Watcher) DraftTimeout(repo string) time.Duration {
+	if timeout := w.DraftTimeouts[strings.ToLower(repo)]; timeout > 0 {
+		return timeout
+	}
+	if w.Timeout == 0 {
+		return DefaultTimeout
+	}
+	return w.Timeout
 }
 
 // Check runs one poll. The original creation time survives restarts and is
@@ -187,10 +202,7 @@ func (w *Watcher) Check(ctx context.Context, taskID int64) (bool, error) {
 	}
 
 	now := w.now
-	timeout := w.Timeout
-	if timeout == 0 {
-		timeout = DefaultTimeout
-	}
+	timeout := w.DraftTimeout(pr.Repo)
 	elapsed := now().Sub(pr.CreatedAt)
 	poll, cancel := context.WithTimeout(ctx, timeout-elapsed)
 	defer cancel()
