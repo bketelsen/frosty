@@ -59,6 +59,17 @@ type Fixture struct {
 	// status every label request returns instead of succeeding.
 	Labels      []string
 	LabelStatus int
+	// OnLabelPost runs before the label is written. LabelPostReply, when
+	// set, sends an error after the POST applies, as with a lost reply.
+	OnLabelPost    func()
+	LabelPostReply int
+	// PullStatus makes reads of this PR fail, without affecting label writes.
+	PullStatus int
+	// PartialEvidence and TruncatedEvidence select "check_runs", "statuses",
+	// or "workflow_runs". The former returns a 503 on the next page; the
+	// latter omits that page despite reporting more rows in total_count.
+	PartialEvidence, TruncatedEvidence string
+	WorkflowsStatus                    int
 	// HeadComparison is what comparing the main branch with the PR head
 	// reports: "ahead" (the default), "identical", "behind" or "diverged";
 	// "missing" answers 404 and "error" 500. HeadComparisons counts the
@@ -164,6 +175,20 @@ func build(t *testing.T, owner, name string, linked bool, status string, externa
 		path := r.URL.Path
 		pr := fmt.Sprintf("%s/pulls/%d", root, f.Number)
 		user := r.Header.Get("Authorization") == "Bearer user-"+owner
+		writeEvidence := func(field, reports string) {
+			if f.PartialEvidence == field {
+				if r.URL.Query().Get("page") == "2" {
+					http.Error(w, "page unavailable", http.StatusServiceUnavailable)
+					return
+				}
+				w.Header().Set("Link", `<?page=2>; rel="next"`)
+			}
+			if f.TruncatedEvidence == field {
+				fmt.Fprintf(w, `{"total_count":1000,%q:[%s]}`, field, reports)
+				return
+			}
+			fmt.Fprintf(w, `{%q:[%s]}`, field, reports)
+		}
 		if r.Method == "GET" && path != root+"/installation" && r.Header.Get("Authorization") != "Bearer read-only" {
 			t.Error("expected read token")
 		}
@@ -197,6 +222,10 @@ func build(t *testing.T, owner, name string, linked bool, status string, externa
 			if f.OnPull != nil {
 				f.OnPull(f.PullReads)
 			}
+			if f.PullStatus != 0 {
+				http.Error(w, "PR unavailable", f.PullStatus)
+				return
+			}
 			headRepo := repo
 			if f.HeadRepo != "" {
 				headRepo = f.HeadRepo
@@ -205,7 +234,12 @@ func build(t *testing.T, owner, name string, linked bool, status string, externa
 			if f.Closed {
 				state = "closed"
 			}
-			fmt.Fprintf(w, `{"number":%d,"title":"Sled","state":%q,"draft":%t,"merged":%t,"node_id":"node","head":{"sha":%q,"ref":%q,"repo":{"full_name":%q}},"base":{"sha":%q,"ref":%q,"repo":{"full_name":%q}}}`, f.Number, state, !f.Ready, f.Merged, f.Head, f.Branch, headRepo, f.Base, f.BaseRef, repo)
+			labels := make([]map[string]string, 0, len(f.Labels))
+			for _, name := range f.Labels {
+				labels = append(labels, map[string]string{"name": name})
+			}
+			rawLabels, _ := json.Marshal(labels)
+			fmt.Fprintf(w, `{"number":%d,"title":"Sled","state":%q,"draft":%t,"merged":%t,"node_id":"node","head":{"sha":%q,"ref":%q,"repo":{"full_name":%q}},"base":{"sha":%q,"ref":%q,"repo":{"full_name":%q}},"labels":%s}`, f.Number, state, !f.Ready, f.Merged, f.Head, f.Branch, headRepo, f.Base, f.BaseRef, repo, rawLabels)
 		case pr + "/reviews":
 			if r.Method == "GET" {
 				fmt.Fprint(w, "["+f.Review+"]")
@@ -280,6 +314,14 @@ func build(t *testing.T, owner, name string, linked bool, status string, externa
 			}
 			switch r.Method {
 			case "POST":
+				if before := f.OnLabelPost; before != nil {
+					f.OnLabelPost = nil
+					func() {
+						f.Mu.Unlock()
+						defer f.Mu.Lock()
+						before()
+					}()
+				}
 				var b struct{ Labels []string }
 				if json.NewDecoder(r.Body).Decode(&b) != nil || len(b.Labels) != 1 || b.Labels[0] != "ready-for-human" {
 					t.Error("wrong label request")
@@ -287,6 +329,10 @@ func build(t *testing.T, owner, name string, linked bool, status string, externa
 				f.Writes = append(f.Writes, "label")
 				if !slices.Contains(f.Labels, b.Labels[0]) {
 					f.Labels = append(f.Labels, b.Labels[0])
+				}
+				if f.LabelPostReply != 0 {
+					http.Error(w, "label reply unavailable", f.LabelPostReply)
+					return
 				}
 			case "DELETE":
 				f.Writes = append(f.Writes, "unlabel")
@@ -301,10 +347,14 @@ func build(t *testing.T, owner, name string, linked bool, status string, externa
 			}
 			fmt.Fprint(w, "[]")
 		case root + "/actions/runs":
-			if r.URL.Query().Get("head_sha") != Head {
+			if sha := r.URL.Query().Get("head_sha"); sha != Head && sha != f.Head {
 				t.Error("missing workflow head filter")
 			}
-			fmt.Fprintf(w, `{"workflow_runs":[%s]}`, f.Workflows)
+			if f.WorkflowsStatus != 0 {
+				http.Error(w, "workflows unavailable", f.WorkflowsStatus)
+				return
+			}
+			writeEvidence("workflow_runs", f.Workflows)
 		case root + "/branches/main":
 			if f.ProtectionStatus != 0 {
 				http.Error(w, `{"message":"secret-body"}`, f.ProtectionStatus)
@@ -322,14 +372,14 @@ func build(t *testing.T, owner, name string, linked bool, status string, externa
 				f.Head = Moved
 			}
 			if f.Checks != "" {
-				fmt.Fprintf(w, `{"check_runs":[%s]}`, f.Checks)
+				writeEvidence("check_runs", f.Checks)
 				return
 			}
 			state := "in_progress"
 			if f.Green {
 				state = "completed"
 			}
-			fmt.Fprintf(w, `{"check_runs":[{"name":"ready-check","status":%q,"conclusion":"success"},{"name":"Frosty review","status":"completed","conclusion":"success"}]}`, state)
+			writeEvidence("check_runs", fmt.Sprintf(`{"name":"ready-check","status":%q,"conclusion":"success"},{"name":"Frosty review","status":"completed","conclusion":"success"}`, state))
 		case root + "/commits/" + Head + "/status", root + "/commits/" + f.Head + "/status":
 			f.StatusReads++
 			if f.StatusError {
@@ -342,7 +392,7 @@ func build(t *testing.T, owner, name string, linked bool, status string, externa
 				f.Mu.Lock()
 				return
 			}
-			fmt.Fprintf(w, `{"statuses":[%s]}`, f.Statuses)
+			writeEvidence("statuses", f.Statuses)
 		case root + "/compare/" + MergeBase + "..." + f.Base, root + "/compare/" + MergeBase + "...main":
 			if f.BaseComparison == "missing" {
 				http.NotFound(w, r)

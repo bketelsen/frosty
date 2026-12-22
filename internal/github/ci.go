@@ -100,11 +100,20 @@ func (c *Client) RequiredChecks(ctx context.Context, tok Token, repo, branch str
 }
 
 func (c *Client) CheckRuns(ctx context.Context, tok Token, repo, sha string) ([]CheckRunState, error) {
+	runs, err := c.checkRuns(ctx, tok, repo, sha, false)
+	if err != nil {
+		return nil, err
+	}
+	return runs, nil
+}
+
+func (c *Client) checkRuns(ctx context.Context, tok Token, repo, sha string, requireComplete bool) ([]CheckRunState, error) {
 	repo, err := normalizeRepo(repo)
 	if err != nil {
 		return nil, err
 	}
 	var runs []CheckRunState
+	var total int
 	path := "/repos/" + repo + "/commits/" + url.PathEscape(sha) + "/check-runs"
 	err = c.syncPages(ctx, tok.Value, path, func(raw json.RawMessage) error {
 		var page struct {
@@ -124,6 +133,7 @@ func (c *Client) CheckRuns(ctx context.Context, tok Token, repo, sha string) ([]
 					ID int64 `json:"id"`
 				} `json:"check_suite"`
 			} `json:"check_runs"`
+			Total json.RawMessage `json:"total_count"`
 		}
 		if json.Unmarshal(raw, &page) != nil || page.Runs == nil {
 			return errors.New("github: invalid check runs response")
@@ -134,12 +144,15 @@ func (c *Client) CheckRuns(ctx context.Context, tok Token, repo, sha string) ([]
 				HTMLURL: r.HTMLURL, DetailsURL: r.DetailsURL, CheckSuiteID: r.Suite.ID,
 			})
 		}
+		if requireComplete {
+			return recordEvidenceTotal(&total, page.Total)
+		}
 		return nil
 	})
-	if err != nil {
-		return nil, err
+	if err == nil && requireComplete && len(runs) < total {
+		err = errors.New("github: incomplete check runs response")
 	}
-	return runs, nil
+	return runs, err
 }
 
 // CIRuns joins Actions triggers to checks and returns the workflow runs from
@@ -154,6 +167,24 @@ func (c *Client) CIRuns(ctx context.Context, tok Token, repo, sha string) ([]Che
 	if err != nil {
 		return nil, nil, err
 	}
+	joinWorkflowEvents(sha, runs, workflows)
+	return runs, workflows, nil
+}
+
+// ReadyLabelRuns returns even partially read evidence: a failed check or run
+// can justify withdrawing a label, but only a complete snapshot can be green.
+// Read workflows independently of check errors when their outcomes count.
+func (c *Client) ReadyLabelRuns(ctx context.Context, tok Token, repo, sha string, actions bool) ([]CheckRunState, []WorkflowRun, error) {
+	runs, err := c.checkRuns(ctx, tok, repo, sha, true)
+	if !actions {
+		return runs, nil, err
+	}
+	workflows, workflowErr := c.workflowRuns(ctx, tok, repo, sha, true)
+	joinWorkflowEvents(sha, runs, workflows)
+	return runs, workflows, errors.Join(err, workflowErr)
+}
+
+func joinWorkflowEvents(sha string, runs []CheckRunState, workflows []WorkflowRun) {
 	events := make(map[int64]string)
 	for _, r := range workflows {
 		if r.SuiteID > 0 && (r.HeadSHA == "" || r.HeadSHA == sha) {
@@ -163,7 +194,6 @@ func (c *Client) CIRuns(ctx context.Context, tok Token, repo, sha string) ([]Che
 	for i := range runs {
 		runs[i].Event = events[runs[i].CheckSuiteID]
 	}
-	return runs, workflows, nil
 }
 
 type WorkflowRun struct {
@@ -178,6 +208,10 @@ type WorkflowRun struct {
 }
 
 func (c *Client) WorkflowRuns(ctx context.Context, tok Token, repo, sha string) ([]WorkflowRun, error) {
+	return c.workflowRuns(ctx, tok, repo, sha, false)
+}
+
+func (c *Client) workflowRuns(ctx context.Context, tok Token, repo, sha string, keepPartial bool) ([]WorkflowRun, error) {
 	repo, err := normalizeRepo(repo)
 	if err != nil {
 		return nil, err
@@ -198,32 +232,67 @@ func (c *Client) WorkflowRuns(ctx context.Context, tok Token, repo, sha string) 
 		return nil
 	})
 	if err == nil && len(runs) < total {
-		return nil, errors.New("github: incomplete workflow runs response")
+		err = errors.New("github: incomplete workflow runs response")
+		if !keepPartial {
+			return nil, err
+		}
 	}
 	return runs, err
 }
 
 func (c *Client) CombinedStatus(ctx context.Context, tok Token, repo, sha string) ([]StatusState, error) {
+	statuses, err := c.combinedStatus(ctx, tok, repo, sha, false)
+	if err != nil {
+		return nil, err
+	}
+	return statuses, nil
+}
+
+// ReadyLabelStatuses keeps partially read statuses for the same reason as
+// ReadyLabelRuns. A truncated list still returns an error.
+func (c *Client) ReadyLabelStatuses(ctx context.Context, tok Token, repo, sha string) ([]StatusState, error) {
+	return c.combinedStatus(ctx, tok, repo, sha, true)
+}
+
+func (c *Client) combinedStatus(ctx context.Context, tok Token, repo, sha string, requireComplete bool) ([]StatusState, error) {
 	repo, err := normalizeRepo(repo)
 	if err != nil {
 		return nil, err
 	}
 	var statuses []StatusState
+	var total int
 	path := "/repos/" + repo + "/commits/" + url.PathEscape(sha) + "/status"
 	err = c.syncPages(ctx, tok.Value, path, func(raw json.RawMessage) error {
 		var page struct {
-			Statuses []StatusState `json:"statuses"`
+			Statuses []StatusState   `json:"statuses"`
+			Total    json.RawMessage `json:"total_count"`
 		}
 		if json.Unmarshal(raw, &page) != nil || page.Statuses == nil {
 			return errors.New("github: invalid combined status response")
 		}
 		statuses = append(statuses, page.Statuses...)
+		if requireComplete {
+			return recordEvidenceTotal(&total, page.Total)
+		}
 		return nil
 	})
-	if err != nil {
-		return nil, err
+	if err == nil && requireComplete && len(statuses) < total {
+		err = errors.New("github: incomplete combined status response")
 	}
-	return statuses, nil
+	return statuses, err
+}
+
+// Only label evidence reads check totals for checks and statuses. Do not
+// change what the existing approval and CI readers accept.
+func recordEvidenceTotal(total *int, value json.RawMessage) error {
+	if value != nil {
+		var n int
+		if err := json.Unmarshal(value, &n); err != nil || n < 0 {
+			return errors.New("github: invalid evidence total")
+		}
+		*total = max(*total, n)
+	}
+	return nil
 }
 
 func (c *Client) Compare(ctx context.Context, tok Token, repo, base, head string) (string, error) {

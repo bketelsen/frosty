@@ -42,6 +42,7 @@ Docs are split by the question they answer:
 - [0027 — Keep memory in a relational schema around repositories](adr/0027-keep-memory-in-a-relational-schema-around-repositories.md)
 - [0028 — Let agents manage repository groups](adr/0028-let-agents-manage-repository-groups.md)
 - [0029 — Count reported snosi pull request workflows](adr/0029-count-reported-snosi-pull-request-workflows.md)
+- [0031 — Withdraw stale ready-for-human labels](adr/0031-withdraw-stale-ready-for-human-labels.md)
 
 ### Org-wide decisions
 
