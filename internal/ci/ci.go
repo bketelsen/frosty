@@ -22,6 +22,7 @@ type Result struct {
 	State            string
 	Missing, Failing []string
 	Summary          string
+	hasPendingReport bool // observed pending evidence, not a wait for missing reports
 }
 
 // Evaluate applies the pull request registration and readiness rules to one
@@ -95,6 +96,7 @@ func evaluate(required []string, runs []github.CheckRunState, statuses []github.
 		}
 	}
 	pending = pending || len(active) > 0
+	result.hasPendingReport = pending
 	hasSuccess := len(passed) > 0 || workflowPassed
 	for _, name := range required {
 		if !passed[name] {

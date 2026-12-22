@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-22",
+  "scope": "internal/ci ready label evidence",
+  "correction": "Check watcher-equivalent PR CI on uncollapsed event-joined jobs separately from core triage's newest job across all events. A passing push job cannot satisfy or mask a required PR job.",
+  "evidence": "PR #89, peer review blocker (2) on 16abd18: the non-snosi labeler could add or keep ready-for-human when the watcher rejected a required PR check hidden by a newer push job.",
+  "promoted_to": "internal/ci/ready_review_test.go"
+}

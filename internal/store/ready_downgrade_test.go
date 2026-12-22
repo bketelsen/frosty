@@ -6,7 +6,7 @@ import (
 )
 
 // A newer build may leave a ready_label claim this build does not know, such
-// as 2 for a label request whose outcome is unconfirmed. After a fallback to
+// as a value above 2 from a future build. After a fallback to
 // this build, the claim must survive until the newer build returns: the
 // labeler gets no work for it, and neither recorder value replaces it.
 func TestReadyLabelKeepsUnknownClaims(t *testing.T) {
@@ -34,7 +34,7 @@ func TestReadyLabelKeepsUnknownClaims(t *testing.T) {
 	// The other PR always has work, so an unknown claim must not hide it.
 	exec("UPDATE tasks SET status='your_review' WHERE id=?", other)
 
-	for _, claim := range []int{2, 3} {
+	for _, claim := range []int{3, 4} {
 		for _, c := range []struct{ status, ci, state string }{
 			{"your_review", "passed", "open"},
 			{"approved", "passed", "open"},
@@ -68,7 +68,7 @@ func TestReadyLabelKeepsUnknownClaims(t *testing.T) {
 	}
 }
 
-// This build stores only 0 and 1, from either known claim.
+// The boolean setter stores only 0 and 1, from either boolean claim.
 func TestSetReadyLabelStoresKnownClaims(t *testing.T) {
 	s, ctx := deliveryStore(t), t.Context()
 	b, err := s.CreateBatch(ctx, "abc", []Task{{Repo: "o/r", Name: "task"}})

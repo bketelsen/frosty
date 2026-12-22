@@ -1,9 +1,9 @@
 package ci
 
 import (
-	"context"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/bketelsen/frosty/internal/github"
 	"github.com/bketelsen/frosty/internal/store"
@@ -34,8 +34,8 @@ func TestLabelerAddsWhenEveryGatePassed(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if f.Operations() != "label" || len(readyWork(t, f)) != 0 {
-		t.Fatal(f.Operations(), readyWork(t, f))
+	if work := readyWork(t, f); f.Operations() != "label" || len(work) != 1 || work[0].Claim != store.ReadyLabelIssued {
+		t.Fatal(f.Operations(), work)
 	}
 }
 
@@ -87,30 +87,37 @@ func TestLabelerRemovesWhenAGateStopsHolding(t *testing.T) {
 		if err := l.Sync(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if f.Operations() != "label,unlabel" || len(f.Labels) != 0 || len(readyWork(t, f)) != 0 {
+		want := "label,unlabel"
+		if gone {
+			want = "label" // Confirm absent without sending a redundant DELETE.
+		}
+		if f.Operations() != want || len(f.Labels) != 0 || len(readyWork(t, f)) != 0 {
 			t.Fatal(gone, f.Operations(), f.Labels, readyWork(t, f))
 		}
 	}
 }
 
-// A refused label request is retried on the next pass, not recorded as done.
+// A refused label request can retry, after the same pacing as failed reads.
 func TestLabelerRetriesAfterAFailure(t *testing.T) {
 	f := prtest.New(t, "frostyard", false)
 	f.Green = true
 	f.LabelStatus = http.StatusForbidden
 	l := labeler(f)
+	now := time.Unix(100, 0)
+	l.Now = func() time.Time { return now }
 	if err := l.Sync(t.Context()); err == nil {
 		t.Fatal("refusal not reported")
 	}
-	if len(readyWork(t, f)) != 1 {
-		t.Fatal(readyWork(t, f))
+	if work := readyWork(t, f); len(work) != 1 || work[0].Claim != store.ReadyLabelUnclaimed {
+		t.Fatal(work)
 	}
 	f.LabelStatus = 0
-	if err := l.Sync(context.Background()); err != nil {
+	now = now.Add(readyRecheck)
+	if err := l.Sync(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if f.Operations() != "label" || len(readyWork(t, f)) != 0 {
-		t.Fatal(f.Operations(), readyWork(t, f))
+	if work := readyWork(t, f); f.Operations() != "label" || len(work) != 1 || work[0].Claim != store.ReadyLabelIssued {
+		t.Fatal(f.Operations(), work)
 	}
 }
 
