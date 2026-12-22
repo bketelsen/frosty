@@ -192,7 +192,7 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	var workers sync.WaitGroup
 	var watcher *ci.Watcher
 	if client != nil {
-		watcher = &ci.Watcher{Store: st, GitHub: client, Users: users, Timeout: cfg.Limits.CITimeout.Duration, Log: log}
+		watcher = newWatcher(cfg, st, client, users, log)
 	}
 	if scheduler != nil {
 		if client != nil {
@@ -263,6 +263,14 @@ func servePasskeys(ctx context.Context, st *store.Store, rpID, origin, owner str
 		return nil, err
 	}
 	return keys, nil
+}
+
+func newWatcher(cfg *config.Config, st *store.Store, client *github.Client, users *github.UserTokens, log *slog.Logger) *ci.Watcher {
+	drafts := make(map[string]time.Duration, len(cfg.DraftCITimeouts))
+	for repo, timeout := range cfg.DraftCITimeouts {
+		drafts[repo] = timeout.Duration
+	}
+	return &ci.Watcher{Store: st, GitHub: client, Users: users, Timeout: cfg.Limits.CITimeout.Duration, DraftTimeouts: drafts, Log: log}
 }
 
 func newScheduler(cfg *config.Config, st *store.Store, client *github.Client, log *slog.Logger) (*delivery.Scheduler, error) {

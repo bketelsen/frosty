@@ -228,10 +228,17 @@ A task moves through these steps; each is a segment of its progress bar:
 5. **Acceptance**.
 6. **Review** (round k). `changes_requested` with budget left → a correction round (back to Implement on the same checkout chain). `needs_scope` → stops in Needs you.
 7. **Publish**: verify evidence (§9.3), push the reviewed commit to `frosty/<approval>`, open a **draft** PR, post check runs.
-8. **CI**: wait for required checks on the exact head. Required check names come from branch protection and rulesets (port `ci.mjs`); fall back to "all reported PR checks" only after checks have registered; timeout 45 minutes (configurable).
+8. **CI**: wait for required checks on the exact head. Required check names come from branch protection and rulesets (port `ci.mjs`); fall back to "all reported PR checks" only after checks have registered; timeout 45 minutes (`limits.ci_timeout`), or the repository's own entry in `draft_ci_timeouts` ([ADR-0030](../adr/0030-set-the-draft-ci-wait-per-repository.md)). That entry never changes the merge wait in step 10.
 9. **Your review**: CI passed. The PR stays a **draft** and appears in Needs you with its diff. Frosty adds the `ready-for-human` label once every check at the head is green by core's triage rule, and removes it when the head moves, CI fails, the work is sent back or a replay starts ([ADR-0016](../adr/0016-label-pull-requests-ready-for-human-when-every-gate-has-passed.md)).
 10. **Merging**: Brian approved; Frosty marks it ready and merges at the approved head when required checks pass (§10).
 11. **Merged** or **Closed**.
+
+For `frostyard/snosi`, CI also considers the overall outcomes of reported
+GitHub Actions `pull_request` workflows for the exact head, whether or not
+branch rules name those workflows. Recheck CI and the merge poll use the
+same evidence. A run that hasn't reported isn't verified, and a skipped or
+neutral workflow doesn't count as a success
+([ADR-0029](../adr/0029-count-reported-snosi-pull-request-workflows.md)).
 
 Other task statuses the code sets, besides `queued`, `running`, `merged` and `closed`: `reviewed`, `publishing`, `ci`, `your_review`, `approved`, `merging`, `updating`, `question` and `awaiting_approval` (a task in a batch waiting for your decision) for the steps above and the work around them; and `needs_scope`, `budget_exhausted`, `publish_refused`, `ci_failed`, `stale_base` (handled by §9.5), `withdrawn`, `denied` and `error` (infrastructure; retryable unless the external PR head or branch changed) for tasks that stopped or finished.
 
@@ -419,7 +426,7 @@ Invariants to keep from the Node implementation and its reviews:
 - `CGO_ENABLED=0 go build` produces one binary. CI publishes each push to `main` as the rolling `dev` prerelease with a build-provenance attestation, and `frosty-update.timer` on the Stageflow VM installs it after verifying that attestation ([ADR-0017](../adr/0017-deploy-main-from-a-verified-rolling-dev-release.md)).
 - On the Stageflow VM: `frosty-serve.service` and `frosty-webhook.service`, each under its own system user (the stage account stays separate). Secrets delivered with systemd `LoadCredential` **(my call)**.
 - On the Caddy VM: `frosty-caddy-ips.service` and `.timer` (daily), plus the Caddy site block that proxies the webhook route to `frosty-hooks` over the tailnet.
-- Config file (for example `/etc/frosty/frosty.toml`): owner login, allowed MCP nodes, Caddy node for the webhook, tsnet hostnames and state dirs, per-App id and installation ids, Stageflow MCP URL and project root, stage account name, the free space a run needs (`stageflow.min_free_gb`, default 5), model map, `max_tasks` and `max_tasks_per_repo`, budgets, Caddy snippet path (on the Caddy VM). None of it is committed.
+- Config file (for example `/etc/frosty/frosty.toml`): owner login, allowed MCP nodes, Caddy node for the webhook, tsnet hostnames and state dirs, per-App id and installation ids, Stageflow MCP URL and project root, stage account name, the free space a run needs (`stageflow.min_free_gb`, default 5), model map, `max_tasks` and `max_tasks_per_repo`, budgets, the CI timeout and its per-repository draft overrides, Caddy snippet path (on the Caddy VM). None of it is committed.
 - Secrets, per App: private key, client secret, webhook secret (webhook secrets also go to the webhook unit). Shared: Stageflow token, Tailscale auth key for first start.
 - Document: creating the App (permissions and events in §7.4, callback URL, webhook URL), the Caddy site block, the Tailscale ACL, the sudoers rule for `frosty stagehelper`, backups.
 

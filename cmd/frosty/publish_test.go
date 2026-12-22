@@ -24,13 +24,18 @@ import (
 
 func trackedPR(t *testing.T) (*store.Store, store.PR) {
 	t.Helper()
-	ctx := t.Context()
-	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "store"))
+	st, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "store"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	b, err := st.CreateBatch(ctx, "abc", []store.Task{{Repo: "o/r", Name: "one"}})
+	return st, trackPR(t, st, "o/r")
+}
+
+func trackPR(t *testing.T, st *store.Store, repo string) store.PR {
+	t.Helper()
+	ctx := t.Context()
+	b, err := st.CreateBatch(ctx, repo, []store.Task{{Repo: repo, Name: "one"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +57,7 @@ func trackedPR(t *testing.T) (*store.Store, store.PR) {
 	if _, err = st.SaveStep(ctx, store.Step{TaskID: task.ID, Name: "ci", Status: "running"}); err != nil {
 		t.Fatal(err)
 	}
-	return st, p
+	return p
 }
 
 func prNotice(t *testing.T, action string, merged bool, want string) {

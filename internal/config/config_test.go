@@ -1,6 +1,7 @@
 package config
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -224,5 +225,124 @@ func TestLoadCITimeoutMinimum(t *testing.T) {
 	}
 	if _, err := loadText(t, minimal+"[limits]\nci_timeout = \"5m\""); err != nil {
 		t.Errorf("minimum timeout failed: %v", err)
+	}
+}
+
+func TestLoadDraftCITimeouts(t *testing.T) {
+	c, err := loadText(t, minimal)
+	if err != nil || c.DraftCITimeouts != nil {
+		t.Fatalf("default overrides = %v, %v", c, err)
+	}
+	for name, text := range map[string]string{
+		"table":        "[draft_ci_timeouts]\n\"Example-Org/Images\" = \"3h30m\"\n\"example-org/a.b\" = \"5m\"\n\"example-org/c\" = \"12h\"",
+		"inline table": "draft_ci_timeouts = { \"Example-Org/Images\" = \"3h30m\", \"example-org/a.b\" = \"5m\", \"example-org/c\" = \"12h\" }",
+		"dotted keys":  "draft_ci_timeouts.\"Example-Org/Images\" = \"3h30m\"\ndraft_ci_timeouts.'example-org/a.b' = \"5m\"\ndraft_ci_timeouts.\"example-org/c\" = \"12h\"",
+	} {
+		c, err := loadText(t, minimal+text)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		want := map[string]Duration{"example-org/images": {210 * time.Minute}, "example-org/a.b": {5 * time.Minute}, "example-org/c": {12 * time.Hour}}
+		if !maps.Equal(c.DraftCITimeouts, want) || c.Limits.CITimeout.Duration != 45*time.Minute {
+			t.Errorf("%s: overrides = %v, limits = %+v", name, c.DraftCITimeouts, c.Limits)
+		}
+	}
+}
+
+func TestLoadRejectsBadDraftCITimeouts(t *testing.T) {
+	const table = "[draft_ci_timeouts]\n"
+	const private = "private-fixture"
+	for name, tc := range map[string]struct{ text, want string }{
+		"below minimum":                    {table + `"o/r" = "4m59s"`, `"o/r" must be from`},
+		"above maximum":                    {table + `"o/r" = "12h0m1s"`, `"o/r" must be from`},
+		"zero":                             {table + `"o/r" = "0s"`, `"o/r" must be from`},
+		"negative":                         {table + `"o/r" = "-3h"`, `"o/r" must be from`},
+		"overflow":                         {table + `"o/r" = "9999999999h"`, "draft_ci_timeouts"},
+		"not a duration":                   {table + `"o/r" = "` + private + `"`, "draft_ci_timeouts"},
+		"number":                           {table + `"o/r" = 90`, "draft_ci_timeouts"},
+		"not a table":                      {"draft_ci_timeouts = \"" + private + `"`, "must be a table"},
+		"array of tables":                  {"[[draft_ci_timeouts]]\n\"o/r\" = \"3h\"", "must be a table"},
+		"nested table":                     {table + "\"o/r\" = { Duration = \"" + private + "\" }", "invalid configuration value"},
+		"no owner":                         {table + private + ` = "3h"`, `"owner/name"`},
+		"URL":                              {table + `"https://` + private + `@github.com/o/r" = "3h"`, `"owner/name"`},
+		"spaces":                           {table + `" o/r" = "3h"`, `"owner/name"`},
+		"extra segment":                    {table + `"o/r/` + private + `" = "3h"`, `"owner/name"`},
+		"empty key":                        {table + `"" = "3h"`, "draft_ci_timeouts"},
+		"exact duplicate":                  {table + "\"o/r\" = \"3h\"\n\"o/r\" = \"3h\"", "draft_ci_timeouts"},
+		"case duplicate":                   {table + "\"o/r\" = \"3h\"\n\"O/R\" = \"3h\"", `more than one entry for "o/r"`},
+		"duplicate across table spellings": {table + "\"o/r\" = \"3h\"\n[Draft_CI_Timeouts]\n\"o/r\" = \"4h\"", `more than one entry for "o/r"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := loadText(t, minimal+tc.text)
+			if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), private) {
+				t.Errorf("error = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// A key an operator pasted in the wrong place can hold a credential. The TOML
+// decoder reports keys, sometimes without their table, before Load validates
+// them.
+func TestLoadDoesNotEchoUnexpectedKeys(t *testing.T) {
+	const private = "privatefixture"
+	const table = "[draft_ci_timeouts]\n"
+	for shape, key := range map[string]string{
+		"URL":         `"https://` + private + `@example.com/o/r"`,
+		"dotted name": `"` + private + `.example"`,
+		"literal":     `'` + private + `'`,
+		"bare":        private,
+	} {
+		for name, tc := range map[string]struct{ text, want string }{
+			"invalid duration":              {table + key + ` = "3x"`, `:4: invalid TOML near "draft_ci_timeouts"`},
+			"unterminated value":            {table + key + ` = "3h`, `:4: invalid TOML near "draft_ci_timeouts"`},
+			"missing value":                 {table + key + " =\n", `:4: invalid TOML near "draft_ci_timeouts"`},
+			"missing equals":                {table + key + "\n", `:4: invalid TOML`},
+			"exact duplicate":               {table + key + " = \"3h\"\n" + key + ` = "4h"`, `:5: invalid TOML near "draft_ci_timeouts"`},
+			"inline invalid duration":       {"draft_ci_timeouts = { " + key + ` = "3x" }`, `:3: invalid TOML near "draft_ci_timeouts"`},
+			"inline duplicate":              {"draft_ci_timeouts = { " + key + ` = "3h", ` + key + ` = "3h" }`, `:3: invalid TOML near "draft_ci_timeouts"`},
+			"dotted invalid duration":       {"draft_ci_timeouts." + key + ` = "3x"`, `:3: invalid TOML near "draft_ci_timeouts"`},
+			"dotted duplicate":              {"draft_ci_timeouts." + key + " = \"3h\"\ndraft_ci_timeouts." + key + ` = "3h"`, `:4: invalid TOML`},
+			"dotted below a value":          {"draft_ci_timeouts = \"3h\"\ndraft_ci_timeouts." + key + ` = "3h"`, `:4: invalid TOML`},
+			"dotted below an entry":         {"draft_ci_timeouts." + key + " = \"3h\"\ndraft_ci_timeouts." + key + "." + key + ` = "3h"`, `:4: invalid TOML`},
+			"header below a value":          {"draft_ci_timeouts = \"3h\"\n[draft_ci_timeouts." + key + "]", `:4: invalid TOML`},
+			"duplicate header":              {"[draft_ci_timeouts." + key + "]\n[draft_ci_timeouts." + key + "]", `:4: invalid TOML`},
+			"other table spelling":          {"[Draft_CI_Timeouts]\n" + key + ` = "3x"`, `:4: invalid TOML near "Draft_CI_Timeouts"`},
+			"inline array child":            {"draft_ci_timeouts = [{ " + key + ` = "3h" }]`, "draft_ci_timeouts must be a table"},
+			"array of tables child":         {"[[draft_ci_timeouts]]\n" + key + ` = "3h"`, "draft_ci_timeouts must be a table"},
+			"nested child":                  {table + key + " = { " + key + ` = "3h" }`, "invalid configuration value"},
+			"misspelled table":              {"[draft_ci_timeout]\n" + key + ` = "3h"`, "unknown key draft_ci_timeout"},
+			"misspelled table, dotted":      {"draft_ci_timeout." + key + ` = "3h"`, "unknown key draft_ci_timeout"},
+			"misspelled table, broken TOML": {"[draft_ci_timeout]\n" + key + ` = "3h`, ":4: invalid TOML"},
+			"wrong parent, dotted":          {"limits.draft_ci_timeouts." + key + ` = "3h"`, "unknown key limits.draft_ci_timeouts"},
+		} {
+			t.Run(name+"/"+shape, func(t *testing.T) {
+				_, err := loadText(t, minimal+tc.text)
+				if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), private) {
+					t.Errorf("error = %v, want %q", err, tc.want)
+				}
+			})
+		}
+	}
+}
+
+func TestLoadNamesSettingsInErrors(t *testing.T) {
+	for text, want := range map[string]string{
+		"[limits]\nci_timeout = \"3x\"":                       `:4: invalid TOML near "limits.ci_timeout"`,
+		"limits.ci_timeout = \"3x\"":                          `:3: invalid TOML near "limits.ci_timeout"`,
+		"[limits]\nmax_tasks = oops":                          `:4: invalid TOML near "limits.max_tasks"`,
+		"[[apps]]\nname = \"a\"\nname = \"b\"":                `:5: invalid TOML near "apps.name"`,
+		"[limits]\nmax_task = 8":                              "unknown key limits.max_task",
+		"max-tasks = 8":                                       "unknown key max-tasks",
+		"[[apps]]\nnmae = \"a\"":                              "unknown key apps.nmae",
+		"[github]\n\"user login\" = \"a\"":                    "unknown key in github",
+		"\"user login\" = \"a\"":                              "unknown key",
+		"[stageflow.limits]\nmax_tasks = 1":                   "unknown key stageflow.limits",
+		"[draft_ci_timeouts]\n\"o/r\" = \"3h\"\n[limit]\nx=1": "unknown key limit",
+	} {
+		if _, err := loadText(t, minimal+text); err == nil || !strings.HasSuffix(err.Error(), want) {
+			t.Errorf("%q: error = %v, want suffix %q", text, err, want)
+		}
 	}
 }
