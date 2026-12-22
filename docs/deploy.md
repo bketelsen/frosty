@@ -116,7 +116,7 @@ A draft PR's CI ends as `ci_failed` after `limits.ci_timeout`. If a repository's
 
 Then run `sudo systemctl restart frosty-serve`. The new wait applies to PRs already in CI, counted from when their current head entered CI. For a PR that already timed out, use **Recheck CI**. Other repositories and the merge wait (45 minutes at most) don't change.
 
-Add the table only once the installed build supports it, and remove it before you go back to an older build: both services refuse to start on a setting they don't know.
+Add the table only once the installed build supports it, and remove it before you go back to an older build: an older build rejects the unknown setting in serve, webhook and backup. Verify all three use a compatible build before adding the table.
 
 ## 7. Caddy VM
 
