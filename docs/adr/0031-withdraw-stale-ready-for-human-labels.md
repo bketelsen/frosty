@@ -84,8 +84,10 @@ leaving closed and merged PRs alone follow
   merge. GitHub does not make snapshots and label writes atomic; a report or
   head can change between reads or after verification.
 - Once withdrawn it stays off until the ready period ends, even when checks
-  recover. A lost or ambiguous add can also leave the label off for that
-  period. This favors a missing notification over repeated label writes.
+  recover. If an unconfirmed add never appears, the label can stay off
+  for the rest of the PR's life, even across head changes. While that
+  claim is outstanding the first label a person adds can be removed too.
+  This favors a missing notification over repeated label writes.
 - A suppressed label costs only one PR read per probe while absent. An open
   PR with the label also needs checks, statuses and branch requirements, plus
   workflow runs on snosi. On other repos, a queued workflow with no reported

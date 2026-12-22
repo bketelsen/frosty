@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-22",
+  "scope": "internal/ci ready label and replay cleanup",
+  "correction": "Keep a durable unconfirmed label claim across a replay cleanup. An absent label before the add returns cannot prove the add will never land.",
+  "evidence": "PR #89, independent precommit review. Replaying between the claim and the label POST left an untracked label on the changing PR. TestLabelerTracksLatePostAcrossReplayCleanup covers successful and ambiguous late writes after f25e1ab.",
+  "promoted_to": "internal/ci/ready_review_test.go"
+}
