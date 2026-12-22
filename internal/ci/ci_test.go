@@ -26,7 +26,7 @@ func TestEvaluate(t *testing.T) {
 	type run = github.CheckRunState
 	type status = github.StatusState
 	client := fakeGitHub(t, nil, greenRun+`,{"name":"build","status":"completed","conclusion":"success","check_suite":{"id":101}},{"name":"build","status":"completed","conclusion":"failure","check_suite":{"id":102}}`, nil, "")
-	jobs, err := client.CIRuns(t.Context(), github.Token{Value: "fixture"}, "o/r", headSHA)
+	jobs, _, err := client.CIRuns(t.Context(), github.Token{Value: "fixture"}, "o/r", headSHA)
 	if err != nil || len(jobs) != 3 {
 		t.Fatal(jobs, err)
 	}

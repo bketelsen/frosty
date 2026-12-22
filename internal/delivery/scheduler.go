@@ -257,7 +257,7 @@ func (s *Scheduler) WatchCI(ctx context.Context) {
 			if active[id] == nil && !at.After(now) {
 				poll, cancel := context.WithCancel(ctx)
 				active[id] = cancel
-				timeout := s.CI.Timeout
+				timeout := s.CI.DraftTimeout(pr.Repo)
 				if pr.Merging {
 					timeout = s.CI.MergeTimeout()
 				}
