@@ -1,6 +1,7 @@
 package ci
 
 import (
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -56,6 +57,94 @@ func TestLabelerSnosiWorkflowReadFailureDoesNotHideRedJob(t *testing.T) {
 	passAfterRestart(t, f)
 	if f.Operations() != "label,unlabel" || hasReadyLabel(f) {
 		t.Fatal("workflow read failure hid the failed job:", f.Operations())
+	}
+}
+
+func TestLabelerRequiresWatcherCIAndSeparateTriage(t *testing.T) {
+	job := func(id, suite int, name, status, conclusion string) string {
+		return fmt.Sprintf(`{"id":%d,"name":%q,"status":%q,"conclusion":%q,"app":{"id":14,"slug":"github-actions"},"check_suite":{"id":%d}}`, id, name, status, conclusion, suite)
+	}
+	pr := job(1, 90, "ready-check", "completed", "success")
+	prFailed := job(1, 90, "ready-check", "completed", "failure")
+	push := job(3, 91, "ready-check", "completed", "success")
+	prRun := prWorkflow("verify PR", "completed", "success")
+	pushRun := prWorkflow("verify push", "completed", "success")
+	pushRun.ID, pushRun.SuiteID, pushRun.Event = 10, 91, "push"
+	optionalFailed := prWorkflow("optional PR workflow", "completed", "failure")
+	optionalFailed.ID, optionalFailed.SuiteID = 11, 92
+	optionalQueued := prWorkflow("queued before jobs register", "queued", "")
+	optionalQueued.ID, optionalQueued.SuiteID = 12, 93
+
+	for _, tc := range []struct {
+		name, checks, task, ci string
+		label                  bool
+	}{
+		{"push must not mask required PR failure", prFailed + "," + push, "ci_failed", "failed", false},
+		{"push must not mask required PR pending", job(1, 90, "ready-check", "in_progress", "") + "," + push, "ci", "pending", false},
+		{"push cannot provide required success", push, "ci", "pending", false},
+		{"newer PR success must not hide another PR failure", prFailed + "," + job(2, 90, "ready-check", "completed", "success"), "ci_failed", "failed", false},
+		{"newest PR skip still drops earlier required success", pr + "," + job(2, 90, "ready-check", "completed", "skipped") + "," + push, "your_review", "passed", false},
+		{"triage still sees newer failed push", pr + "," + job(3, 91, "ready-check", "completed", "failure"), "your_review", "passed", false},
+		{"optional workflow outcomes are not themselves gates", pr + "," + push + "," + job(4, 92, "optional", "completed", "failure") + "," + job(5, 91, "optional", "completed", "success"), "your_review", "passed", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			snapshot := func(f *prtest.Fixture) {
+				f.Checks = tc.checks
+				setWorkflows(t, f, prRun, pushRun, optionalFailed, optionalQueued)
+			}
+			observed := prtest.NewRepo(t, "frostyard", "sled", false, "ci")
+			snapshot(observed)
+			w := &Watcher{Store: observed.Store, GitHub: observed.Client, Now: func() time.Time { return observed.PR.CreatedAt.Add(time.Minute) }}
+			checkState(t, w, observed.PR.TaskID, tc.task, tc.ci)
+
+			for _, issued := range []bool{false, true} {
+				f := prtest.New(t, "frostyard", false) // Prior passing CI, before the checks changed.
+				if issued {
+					f.Checks = pr
+					setWorkflows(t, f, prRun)
+					passAfterRestart(t, f)
+					if !hasReadyLabel(f) {
+						t.Fatal("setup: a green PR did not get the label")
+					}
+				}
+				snapshot(f)
+				passAfterRestart(t, f)
+				want := ""
+				if tc.label {
+					want = "label"
+				} else if issued {
+					want = "label,unlabel"
+				}
+				if hasReadyLabel(f) != tc.label || f.Operations() != want {
+					t.Errorf("watcher CI %s, issued %t: operations %q, want %q", tc.ci, issued, f.Operations(), want)
+				}
+			}
+		})
+	}
+}
+
+func TestLabelerKeepsKnownPRFailuresFromPartialEventJoin(t *testing.T) {
+	f := prtest.New(t, "frostyard", false)
+	const ok = `{"id":1,"name":"ready-check","status":"completed","conclusion":"success","app":{"id":14},"check_suite":{"id":90}}`
+	const failed = `{"id":1,"name":"ready-check","status":"completed","conclusion":"failure","app":{"id":14},"check_suite":{"id":90}}`
+	const pushJob = `,{"id":2,"name":"ready-check","status":"completed","conclusion":"success","app":{"id":14},"check_suite":{"id":91}}`
+	pr := prWorkflow("verify PR", "completed", "success")
+	push := prWorkflow("verify push", "completed", "success")
+	push.ID, push.SuiteID, push.Event = 10, 91, "push"
+	f.Checks = ok + pushJob
+	setWorkflows(t, f, pr, push)
+
+	// Both event mappings are known even though another page is unavailable.
+	f.PartialEvidence = "workflow_runs"
+	if err := labeler(f).Sync(t.Context()); err == nil || f.Operations() != "" {
+		t.Fatal("incomplete event evidence justified an add:", err, f.Operations())
+	}
+	f.PartialEvidence = ""
+	passAfterRestart(t, f)
+	f.Checks, f.PartialEvidence = failed+pushJob, "workflow_runs"
+	passAfterRestart(t, f)
+	if f.Operations() != "label,unlabel" || hasReadyLabel(f) {
+		t.Fatal("a failed later page hid a known required PR failure:", f.Operations())
 	}
 }
 

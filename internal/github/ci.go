@@ -171,14 +171,12 @@ func (c *Client) CIRuns(ctx context.Context, tok Token, repo, sha string) ([]Che
 	return runs, workflows, nil
 }
 
-// ReadyLabelRuns returns even partially read evidence: a failed check or run
-// can justify withdrawing a label, but only a complete snapshot can be green.
-// Read workflows independently of check errors when their outcomes count.
-func (c *Client) ReadyLabelRuns(ctx context.Context, tok Token, repo, sha string, actions bool) ([]CheckRunState, []WorkflowRun, error) {
+// ReadyLabelRuns joins Actions events like CIRuns, but also returns partial
+// evidence: a negative report can justify withdrawal when the full snapshot
+// cannot be verified. Workflows are read even when their outcomes do not count,
+// because their events determine which jobs count as PR CI.
+func (c *Client) ReadyLabelRuns(ctx context.Context, tok Token, repo, sha string) ([]CheckRunState, []WorkflowRun, error) {
 	runs, err := c.checkRuns(ctx, tok, repo, sha, true)
-	if !actions {
-		return runs, nil, err
-	}
 	workflows, workflowErr := c.workflowRuns(ctx, tok, repo, sha, true)
 	joinWorkflowEvents(sha, runs, workflows)
 	return runs, workflows, errors.Join(err, workflowErr)

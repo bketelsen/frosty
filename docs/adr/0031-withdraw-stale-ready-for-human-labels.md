@@ -20,14 +20,20 @@ probe. Failed operations also wait five minutes before retrying against the
 same local state, including persistent read failures before an add. No
 check-change webhook is needed.
 
-Core's triage rule must pass, required names must have successful reports,
-and there must be successful CI evidence. An unreadable ruleset or branch
-protection response makes the label probe unknown, even if the CI watcher
-passed with a warning. A newer skipped job for a required name can be green
-by triage but removes the earlier success from the labeler's newest-job
-view outside snosi. For snosi, the exact-head `pull_request` workflow policy
-in [ADR-0029](0029-count-reported-snosi-pull-request-workflows.md) also applies.
-An absent optional workflow is not proof of either success or failure.
+Both core's triage rule and the CI watcher's PR check rules must pass.
+Triage keeps the newest job per App and name across all events. Separately,
+Frosty joins jobs to their Actions events and evaluates the uncollapsed jobs
+under the PR rules. A newer successful push job cannot override a pending
+or failed required PR job or stand in for a missing successful PR check.
+Outside snosi the label also requires success in the newest PR job view:
+a newer skipped required job does not carry forward an earlier success.
+
+Outside snosi, Actions workflows supply event metadata, not overall
+pass/fail or pending evidence. For snosi, the exact-head `pull_request`
+workflow policy in [ADR-0029](0029-count-reported-snosi-pull-request-workflows.md)
+also applies. An absent optional workflow is not proof of either success
+or failure. An unreadable ruleset or branch protection response makes the
+label probe unknown, even if the CI watcher passed with a warning.
 
 A known non-green result or live head mismatch withdraws a tracked label.
 A valid negative report still counts if another source or page fails; a
@@ -89,9 +95,9 @@ leaving closed and merged PRs alone follow
   claim is outstanding the first label a person adds can be removed too.
   This favors a missing notification over repeated label writes.
 - A suppressed label costs only one PR read per probe while absent. An open
-  PR with the label also needs checks, statuses and branch requirements, plus
-  workflow runs on snosi. On other repos, a queued workflow with no reported
-  job or status is not yet visible to this check.
+  PR with the label also needs checks, statuses, branch requirements and
+  workflow runs to identify job events. Outside snosi, a queued workflow
+  with no reported job or status does not block the label.
 
 ## Alternatives considered
 

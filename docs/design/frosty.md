@@ -242,6 +242,13 @@ neutral workflow doesn't count as a success
 The ready-label probe also reads these exact-head workflow outcomes, even
 before a run reports its first job.
 
+Core's triage rule looks at the newest job per App and name across all event
+types. The labeler separately applies the watcher's PR CI rules to the
+uncollapsed jobs after joining their Actions events. A successful push job
+cannot mask a failed PR job. Outside snosi, workflow outcomes do not gate the
+label, and a required job's newer skipped PR report does not carry forward
+its older success.
+
 The labeler probes issued labels in Your review and Approved on startup or
 on the next minute pass after an add, then about every five minutes. Known
 negative reports still count if another page or source fails; repeated

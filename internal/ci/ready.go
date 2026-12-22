@@ -232,35 +232,62 @@ func (l *Labeler) withdraw(ctx context.Context, w store.ReadyLabel) error {
 // a read error or missing required evidence never justifies adding a label.
 func (l *Labeler) headGreen(ctx context.Context, tok github.Token, w store.ReadyLabel) (bool, error) {
 	snosi := snosiCI(w.Repo)
-	runs, workflows, err := l.GitHub.ReadyLabelRuns(ctx, tok, w.Repo, w.HeadSHA, snosi)
+	runs, workflows, runsErr := l.GitHub.ReadyLabelRuns(ctx, tok, w.Repo, w.HeadSHA)
 	if !triageGreen(runs, nil) {
 		return false, nil
 	}
-	for _, r := range workflows {
-		if r.HeadSHA == w.HeadSHA && r.Event == "pull_request" && !triageRunGreen(r.Status, r.Conclusion) {
-			return false, nil
+	if snosi {
+		for _, r := range workflows {
+			if r.HeadSHA == w.HeadSHA && r.Event == "pull_request" && !triageRunGreen(r.Status, r.Conclusion) {
+				return false, nil
+			}
 		}
 	}
 	statuses, statusErr := l.GitHub.ReadyLabelStatuses(ctx, tok, w.Repo, w.HeadSHA)
 	if !triageGreen(nil, statuses) {
 		return false, nil
 	}
-	if err := errors.Join(err, statusErr); err != nil {
-		return false, err
+	readErr := errors.Join(runsErr, statusErr)
+	if readErr != nil && (snosi || !slices.ContainsFunc(runs, func(r github.CheckRunState) bool {
+		return r.Event == "pull_request" && !triageRunGreen(r.Status, r.Conclusion)
+	})) {
+		return false, readErr
 	}
 	required, err := l.GitHub.RequiredChecks(ctx, tok, w.Repo, w.BaseBranch)
 	if err != nil {
-		return false, err
+		return false, errors.Join(readErr, err)
 	}
 	if len(required.Warnings) > 0 {
-		return false, errors.New("github: required checks unavailable for ready label")
+		return false, errors.Join(readErr, errors.New("github: required checks unavailable for ready label"))
 	}
 	apps := l.GitHub.Apps()
+	if readErr != nil {
+		// Only joined PR jobs can establish a new blocker on a partial
+		// snapshot. An unjoined job could be a push, and missing evidence
+		// does not prove a required check failed to pass.
+		joinedPR := slices.DeleteFunc(runs, func(r github.CheckRunState) bool { return r.Event != "pull_request" })
+		observed := Evaluate(required.Names, joinedPR, nil, time.Minute, apps)
+		if len(observed.Failing) > 0 || observed.hasPendingReport {
+			return false, nil
+		}
+		return false, readErr
+	}
 	if snosi {
 		result, _ := snosiResult(w.HeadSHA, required.Names, runs, statuses, workflows, time.Minute, apps)
 		return result.State == "passed", nil
 	}
-	return Evaluate(required.Names, triageRuns(runs), statuses, time.Minute, apps).State == "passed", nil
+	// Triage's newest run may be from a push while an older PR job is
+	// pending or failed. Like the watcher, evaluate all joined check runs
+	// under the PR rules, without collapsing by name or counting workflows.
+	if Evaluate(required.Names, runs, statuses, time.Minute, apps).State != "passed" {
+		return false, nil
+	}
+	// Keep the label's stricter newest-job requirement for PR CI. An older
+	// success alone cannot satisfy a required name after the job is skipped.
+	prRuns := slices.DeleteFunc(runs, func(r github.CheckRunState) bool {
+		return r.Event != "" && r.Event != "pull_request"
+	})
+	return Evaluate(required.Names, triageRuns(prRuns), statuses, time.Minute, apps).State == "passed", nil
 }
 
 // triageGreen is the readiness rule of core's pr-triage workflow
