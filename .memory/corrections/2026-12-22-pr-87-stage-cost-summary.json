@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-22",
+  "scope": "internal/web task usage",
+  "correction": "Format the value behind an optional stage cost, not the pointer. Check the exact summary node for zero, absent and nonzero estimates; the same text in a model row masked the defect.",
+  "evidence": "PR #87, independent review of 81d53f1 at internal/web/templates/task.html:64. TestReportedStageCostSummary failed on both reported amounts before b2c697d and passed with the fix.",
+  "promoted_to": "internal/web/task_test.go"
+}
