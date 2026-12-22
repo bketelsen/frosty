@@ -238,6 +238,13 @@ func stoppedReason(task store.Task, steps []store.Step) *whyStopped {
 	return w
 }
 
+func stageCost(cost *float64) string {
+	if cost == nil {
+		return ""
+	}
+	return fmt.Sprintf("%.4f", *cost)
+}
+
 func stepUsage(raw json.RawMessage) *delivery.StageUsage {
 	var u delivery.StageUsage
 	if len(raw) == 0 || json.Unmarshal(raw, &u) != nil || (u.CostUSD == nil && u.Breakdown == nil) {

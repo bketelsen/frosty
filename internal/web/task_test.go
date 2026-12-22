@@ -1,9 +1,12 @@
 package web
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/net/html"
 
 	"github.com/bketelsen/frosty/internal/store"
 )
@@ -159,5 +162,31 @@ func TestTaskUsageShowsReportedCoverageAndZero(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %s", want)
 		}
+	}
+}
+
+func TestReportedStageCostSummary(t *testing.T) {
+	for _, tc := range []struct{ name, usage, want string }{
+		{"zero", `{"stage_id":"review","cost_usd":0}`, "Reported usage · estimated $0.0000"},
+		{"cost only", `{"stage_id":"review","cost_usd":1.5}`, "Reported usage · estimated $1.5000"},
+		{"missing stage cost", `{"stage_id":"review","breakdown":{"reported_attempts":1,"attempt_count":1,"models":[{"model":"example","cost_usd":1.5}]}}`, "Reported usage"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st, h := testServer(t)
+			task := running(t, st)
+			step, err := st.SaveStep(t.Context(), store.Step{TaskID: task.ID, Name: "review", Round: 1, Status: "succeeded", RunID: "r1", Usage: []byte(tc.usage)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			body := get(identified(h), fmt.Sprintf("/tasks/%d", task.ID)).Body.String()
+			details := section(t, body, fmt.Sprintf("step-%d-usage", step.ID))
+			rows := findAll(details, func(n *html.Node) bool { return n.Data == "summary" })
+			if len(rows) != 1 {
+				t.Fatalf("got %d summaries", len(rows))
+			}
+			if got := text(rows[0]); got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
