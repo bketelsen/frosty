@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-22",
+  "scope": "deploy/update/frosty-update",
+  "correction": "Handle a failed restart explicitly instead of exiting under set -e. Check the recovery restart and report when manual intervention is needed.",
+  "evidence": "PR #90, deployment review during #87. Mocked regression against 9b37ada. Injected restart failure left the new binary installed or the rollback failure unexplained. TestUnhealthyUpgradeRestartsPreviousBuild and TestReportsUnsuccessfulRollback cover both phases.",
+  "promoted_to": "deploy/update/frosty_update_test.go"
+}

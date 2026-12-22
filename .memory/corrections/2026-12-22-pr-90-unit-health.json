@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-22",
+  "scope": "deploy/update/frosty-update",
+  "correction": "Check each unit separately on upgrade and fallback. systemctl is-active with several units can succeed when only one is up.",
+  "evidence": "PR #90, deployment review during #87. Mocked regression against 9b37ada. An active webhook masked an inactive serve and vice versa. TestUnhealthyUpgradeRestartsPreviousBuild and TestReportsUnsuccessfulRollback cover the failure.",
+  "promoted_to": "deploy/update/frosty_update_test.go"
+}
