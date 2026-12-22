@@ -163,9 +163,9 @@
       "why": "publication: the git operations behind every push, and the Stageflow helper"
     },
     {
-      "glob": "internal/ci/merge.go",
+      "glob": "internal/ci/{ci.go,merge.go,snosi.go}",
       "level": "L1",
-      "why": "publication: the merge after an approval, and the checks before it"
+      "why": "publication: the merge after an approval and the CI evidence it checks"
     },
     {
       "glob": "internal/delivery/proof/**",

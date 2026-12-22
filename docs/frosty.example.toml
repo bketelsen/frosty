@@ -20,6 +20,11 @@ max_tasks_per_repo = 2
 budget = 4
 ci_timeout = "45m"
 
+# Draft CI wait for a repository with slower workflows, instead of ci_timeout:
+# 5 minutes to 12 hours. It never extends the wait to merge (ADR-0030).
+# [draft_ci_timeouts]
+# "example-org/images" = "3h"
+
 # Webhook process (design §7.1 and §7.2).
 [webhook]
 hostname = "frosty-hooks"

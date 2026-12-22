@@ -84,7 +84,13 @@ func New(t *testing.T, owner string, linked bool) *Fixture {
 
 func NewWithStatus(t *testing.T, owner string, linked bool, status string) *Fixture {
 	t.Helper()
-	return build(t, owner, linked, status, false)
+	return NewRepo(t, owner, "sled", linked, status)
+}
+
+// NewRepo is like NewWithStatus but lets tests exercise repo-specific rules.
+func NewRepo(t *testing.T, owner, name string, linked bool, status string) *Fixture {
+	t.Helper()
+	return build(t, owner, name, linked, status, false)
 }
 
 // ExternalNumber is the PR number NewExternal serves.
@@ -96,7 +102,7 @@ const ExternalNumber = 43
 // approved.
 func NewExternal(t *testing.T, owner string, linked bool) *Fixture {
 	t.Helper()
-	return build(t, owner, linked, "", true)
+	return build(t, owner, "sled", linked, "", true)
 }
 
 // AddReview records a finished advisory review of the external PR.
@@ -113,7 +119,7 @@ func (f *Fixture) AddReview(ctx context.Context, verdict, head string) (int64, e
 	return id, f.FinishPRReview(ctx, r, "done")
 }
 
-func build(t *testing.T, owner string, linked bool, status string, external bool) *Fixture {
+func build(t *testing.T, owner, name string, linked bool, status string, external bool) *Fixture {
 	t.Helper()
 	ctx := t.Context()
 	must := func(err error) {
@@ -124,7 +130,7 @@ func build(t *testing.T, owner string, linked bool, status string, external bool
 	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "db"))
 	must(err)
 	t.Cleanup(func() { st.Close() })
-	repo := owner + "/sled"
+	repo := owner + "/" + name
 	f := &Fixture{BaseComparison: "ahead", HeadComparison: "ahead", Base: Moved, BaseRef: "main", Patch: "-old\n+<script>diff()</script>", Store: st, Head: Head, Method: "SQUASH", Number: 42, Branch: "frosty/test"}
 	f.PR = store.PR{CreatedAt: time.Now().Add(-time.Hour), Repo: repo, Number: 42, URL: "https://github.com/" + repo + "/pull/42", Branch: "frosty/test", BaseBranch: "main", Draft: true, State: "open", HeadSHA: Head, CIState: "passed"}
 	if external {
@@ -337,7 +343,7 @@ func build(t *testing.T, owner string, linked bool, status string, external bool
 				return
 			}
 			fmt.Fprintf(w, `{"statuses":[%s]}`, f.Statuses)
-		case root + "/compare/" + MergeBase + "..." + f.Base:
+		case root + "/compare/" + MergeBase + "..." + f.Base, root + "/compare/" + MergeBase + "...main":
 			if f.BaseComparison == "missing" {
 				http.NotFound(w, r)
 				return

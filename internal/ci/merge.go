@@ -20,6 +20,8 @@ func (w *Watcher) now() time.Time {
 	return time.Now()
 }
 
+// MergeTimeout bounds how long an approval may wait to merge (ADR-0012). It
+// ignores DraftTimeouts, so a slow draft never extends merge authority.
 func (w *Watcher) MergeTimeout() time.Duration {
 	if w.Timeout > 0 && w.Timeout < DefaultTimeout {
 		return w.Timeout
@@ -138,12 +140,8 @@ func (w *Watcher) pollMerge(ctx context.Context, p store.PR, m store.MergeWait, 
 	if err != nil || len(required.Warnings) > 0 {
 		return false, err
 	}
-	apps := w.GitHub.Apps()
-	// A known failure of a required check ends the wait now. Test Failing, not
-	// State: State is also "failed" when statuses alone report nothing.
-	// Only named required checks count: with an empty required list Evaluate
-	// accepts every name, and an optional failure must not end the wait.
-	endWait := func(failing []string) (bool, error) {
+	green, failing, err := w.mergeCI(ctx, tok, p, m, elapsed, required.Names)
+	if len(failing) > 0 {
 		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
 		err := w.Store.EndMergeWait(saveCtx, p, m.ApprovalID, scrub("CI did not pass: "+strings.Join(failing, ", ")))
@@ -152,44 +150,8 @@ func (w *Watcher) pollMerge(ctx context.Context, p store.PR, m store.MergeWait, 
 		}
 		return true, err
 	}
-	runs, err := w.GitHub.CheckRuns(ctx, tok, p.Repo, m.Head)
-	if err != nil {
+	if err != nil || !green {
 		return false, err
-	}
-	checks := latestChecks(runs, apps)
-	if r := Evaluate(required.Names, checks, nil, elapsed, apps); len(requiredFailing(required.Names, r.Failing)) > 0 {
-		return endWait(requiredFailing(required.Names, r.Failing))
-	}
-	statuses, err := w.GitHub.CombinedStatus(ctx, tok, p.Repo, m.Head)
-	if err != nil {
-		return false, err
-	}
-	final := Evaluate(required.Names, checks, statuses, elapsed, apps)
-	if len(requiredFailing(required.Names, final.Failing)) > 0 {
-		return endWait(requiredFailing(required.Names, final.Failing))
-	}
-	workflows, err := w.GitHub.WorkflowRuns(ctx, tok, p.Repo, m.Head)
-	if err != nil {
-		return false, err
-	}
-	for _, run := range workflows {
-		if run.CreatedAt.IsZero() {
-			return false, errors.New("ci: workflow missing creation time")
-		}
-		if run.CreatedAt.Before(m.WorkflowSince) {
-			continue
-		}
-		if run.Status != "completed" {
-			return false, nil
-		}
-		switch run.Conclusion {
-		case "success", "skipped", "neutral":
-		default:
-			return false, nil
-		}
-	}
-	if final.State != "passed" {
-		return false, nil
 	}
 	if w.Users == nil {
 		return false, errors.New("ci: missing user authorization")
@@ -225,6 +187,55 @@ func (w *Watcher) pollMerge(ctx context.Context, p store.PR, m store.MergeWait, 
 		return false, err
 	}
 	return true, w.Store.EndMergeWait(ctx, p, m.ApprovalID, "")
+}
+
+func (w *Watcher) mergeCI(ctx context.Context, tok github.Token, p store.PR, m store.MergeWait, elapsed time.Duration, required []string) (bool, []string, error) {
+	if snosiCI(p.Repo) {
+		// The ready-time window can't hide an earlier workflow or a rerun of
+		// one: a rerun keeps the original creation time on the run record.
+		r, _, err := readHeadResult(ctx, w.GitHub, tok, p.Repo, m.Head, elapsed, required)
+		return r.State == "passed", r.Failing, err
+	}
+	apps := w.GitHub.Apps()
+	runs, err := w.GitHub.CheckRuns(ctx, tok, p.Repo, m.Head)
+	if err != nil {
+		return false, nil, err
+	}
+	checks := latestChecks(runs, apps)
+	// Only failures of named required checks end the wait. With no required
+	// names, Evaluate also reports optional failures and "No checks reported".
+	if failing := requiredFailing(required, Evaluate(required, checks, nil, elapsed, apps).Failing); len(failing) > 0 {
+		return false, failing, nil
+	}
+	statuses, err := w.GitHub.CombinedStatus(ctx, tok, p.Repo, m.Head)
+	if err != nil {
+		return false, nil, err
+	}
+	final := Evaluate(required, checks, statuses, elapsed, apps)
+	if failing := requiredFailing(required, final.Failing); len(failing) > 0 {
+		return false, failing, nil
+	}
+	workflows, err := w.GitHub.WorkflowRuns(ctx, tok, p.Repo, m.Head)
+	if err != nil {
+		return false, nil, err
+	}
+	for _, run := range workflows {
+		if run.CreatedAt.IsZero() {
+			return false, nil, errors.New("ci: workflow missing creation time")
+		}
+		if run.CreatedAt.Before(m.WorkflowSince) {
+			continue
+		}
+		if run.Status != "completed" {
+			return false, nil, nil
+		}
+		switch run.Conclusion {
+		case "success", "skipped", "neutral":
+		default:
+			return false, nil, nil
+		}
+	}
+	return final.State == "passed", nil, nil
 }
 
 // CarryWindow is how old the owner's passkey approval may be when it carries

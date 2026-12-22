@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-22",
+  "scope": "internal/config diagnostics",
+  "correction": "Validate dynamic repository keys before rendering diagnostics. Do not copy a TOML parser's last key or an undecoded path into an error: a malformed override key can contain a URL with credentials.",
+  "evidence": "PR #88, independent review of the draft timeout override. A synthetic marker escaped on bad duration, syntax error, duplicate key and undecoded child paths before the diagnostic fix in c4dedbd. The no-echo regression passes after the fix.",
+  "promoted_to": "internal/config/config_test.go"
+}

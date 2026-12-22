@@ -18,8 +18,13 @@ import (
 // GitHub, its checks green and its merge wait a minute old.
 func mergingTask(t *testing.T) (*prtest.Fixture, *Watcher, store.Task) {
 	t.Helper()
+	return mergingRepoTask(t, "sled")
+}
+
+func mergingRepoTask(t *testing.T, repoName string) (*prtest.Fixture, *Watcher, store.Task) {
+	t.Helper()
 	ctx := t.Context()
-	f := prtest.New(t, "frostyard", true)
+	f := prtest.NewRepo(t, "frostyard", repoName, true, "your_review")
 	id, err := f.StartApproval(ctx, store.Approval{Kind: "approve_merge", Targets: fmt.Sprint(f.PR.TaskID), Binding: prtest.Head, Login: "owner", Node: "desktop", CredentialID: "credential"})
 	if err != nil {
 		t.Fatal(err)

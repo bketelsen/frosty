@@ -497,7 +497,9 @@ func TestMergeSchedulerUsesReadyTime(t *testing.T) {
 	if err := actions(f).ApproveAndMerge(ctx, f.PR.TaskID, prtest.Head, brian); err != nil {
 		t.Fatal(err)
 	}
-	s := delivery.Scheduler{Store: f.Store, CI: &ci.Watcher{Store: f.Store, GitHub: f.Client, Users: f.Users, Timeout: 100 * time.Millisecond}}
+	s := delivery.Scheduler{Store: f.Store, CI: &ci.Watcher{Store: f.Store, GitHub: f.Client, Users: f.Users, Timeout: 100 * time.Millisecond,
+		// A draft override must not delay the merge deadline.
+		DraftTimeouts: map[string]time.Duration{f.PR.Repo: 3 * time.Hour}}}
 	done := make(chan struct{})
 	go func() { defer close(done); s.WatchCI(ctx) }()
 	defer func() { cancel(); <-done }()
