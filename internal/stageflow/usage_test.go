@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	sf "github.com/bketelsen/frosty/internal/stageflow"
+	"github.com/bketelsen/frosty/internal/stageflow/fakehost"
 )
 
 const modelRow = `{"model":"org/M_1.2:+-","input_tokens":10,"output_tokens":3,"cache_read_tokens":2,"cache_write_tokens":1,"cost_usd":0.125,"unknown":"ignored"}`
@@ -40,6 +41,59 @@ func TestReportedStageUsage(t *testing.T) {
 				t.Fatalf("%s: %s, %v", tool, out, err)
 			}
 		}
+	}
+}
+
+// The deployment guide's bare hex bearer matches no generic credential format,
+// so only the client can recognize it in a model name.
+func TestStageUsageRejectsClientBearer(t *testing.T) {
+	bearer := strings.Repeat("0123456789abcdef", 4) // Synthetic, 32 bytes in hex.
+	root := t.TempDir()
+	url, h := fakehost.New(t, root, nil)
+	h.RequireBearer(bearer)
+	c := sf.New(url, bearer, nil, nil)
+	t.Cleanup(c.Close)
+	id := start(t, c, sf.StartRequest{ProjectRoot: root, Checkout: ".", GitSHA: strings.Repeat("a", 40),
+		Pipeline: map[string]any{"id": "test", "stages": []any{map[string]any{"id": "implement", "entry": true}}},
+		Task:     sf.Task{ID: "frosty-1-implement-1", Goal: "write hello"}})
+	if _, err := c.WaitRun(t.Context(), id, "terminal"); err != nil {
+		t.Fatal(err)
+	}
+	h.SetStageCost(id, 0.125)
+	for name, tc := range map[string]struct {
+		model string
+		kept  bool
+	}{
+		"other hex": {strings.Repeat("fedcba9876543210", 4), true},
+		"exact":     {bearer, false},
+		"embedded":  {"org/" + bearer + ":v1", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// A valid first row must not survive as a partial breakdown.
+			row := strings.Replace(modelRow, "org/M_1.2:+-", tc.model, 1)
+			h.SetStageUsage(id, json.RawMessage(strings.Replace(usageWire, modelRow, modelRow+","+row, 1)))
+			wait, waitErr := c.WaitRun(t.Context(), id, "terminal")
+			run, getErr := c.GetRun(t.Context(), id)
+			if waitErr != nil || getErr != nil {
+				t.Fatal(waitErr, getErr)
+			}
+			for tool, got := range map[string]sf.Run{"wait_run": wait.Run, "get_run": run} {
+				if got.Status != "succeeded" || len(got.Stages) != 1 {
+					t.Fatalf("%s: lost the run result", tool)
+				}
+				s := got.Stages[0]
+				if s.CostUSD == nil || *s.CostUSD != 0.125 {
+					t.Errorf("%s: lost the independent stage cost", tool)
+				}
+				if (s.Usage != nil) != tc.kept {
+					t.Errorf("%s: breakdown kept = %v, want %v", tool, s.Usage != nil, tc.kept)
+				}
+				out, err := json.Marshal(got)
+				if err != nil || strings.Contains(string(out), bearer) {
+					t.Errorf("%s: decoded run contains the bearer (marshal error: %v)", tool, err)
+				}
+			}
+		})
 	}
 }
 

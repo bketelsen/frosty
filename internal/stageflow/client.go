@@ -207,7 +207,26 @@ func (c *Client) StartRun(ctx context.Context, r StartRequest) (StartResult, err
 func (c *Client) GetRun(ctx context.Context, runID string) (Run, error) {
 	var out Run
 	err := c.call(ctx, "get_run", map[string]any{"runId": runID}, &out)
+	c.dropUnsafeUsage(&out)
 	return out, err
+}
+
+// dropUnsafeUsage discards a breakdown whose model name holds this client's
+// bearer. A bare token has no format for redact.Scrub to match while decoding.
+// Call it before returning any decoded run, even one with an error.
+func (c *Client) dropUnsafeUsage(run *Run) {
+	for i := range run.Stages {
+		usage := run.Stages[i].Usage
+		if usage == nil {
+			continue
+		}
+		for _, m := range usage.Models {
+			if c.redact(m.Model) != m.Model {
+				run.Stages[i].Usage = nil
+				break
+			}
+		}
+	}
 }
 
 func (c *Client) FindRunByTaskID(ctx context.Context, taskID string, since time.Time, pipeline ...string) (string, bool, error) {
@@ -249,6 +268,7 @@ func (c *Client) WaitRun(ctx context.Context, runID, until string) (WaitResult, 
 func (c *Client) PollRun(ctx context.Context, runID, until string) (WaitResult, error) {
 	var out WaitResult
 	err := c.call(ctx, "wait_run", map[string]any{"runId": runID, "until": until, "timeout_ms": 120000}, &out)
+	c.dropUnsafeUsage(&out.Run)
 	if err != nil || out.Reason != "timeout" {
 		return out, err
 	}
