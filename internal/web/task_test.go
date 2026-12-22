@@ -146,3 +146,18 @@ func TestWorkPageCountsMergesByFinishTime(t *testing.T) {
 		t.Error("expected two finished tasks, one merged this week")
 	}
 }
+
+func TestTaskUsageShowsReportedCoverageAndZero(t *testing.T) {
+	st, h := testServer(t)
+	task := running(t, st)
+	_, err := st.SaveStep(t.Context(), store.Step{TaskID: task.ID, Name: "review", Round: 1, Status: "succeeded", RunID: "r1", Usage: []byte(`{"stage_id":"review","cost_usd":0,"breakdown":{"reported_attempts":1,"attempt_count":2,"models":[{"model":"example","input_tokens":23,"output_tokens":1,"cache_read_tokens":11,"cache_write_tokens":7,"cost_usd":0}]}}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := get(identified(h), "/tasks/1").Body.String()
+	for _, want := range []string{"estimated $0.0000", "1 of 2 attempts with model data", "23 input", "11 cache read", "7 cache written"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+}

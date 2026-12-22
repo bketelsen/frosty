@@ -237,3 +237,11 @@ func stoppedReason(task store.Task, steps []store.Step) *whyStopped {
 	}
 	return w
 }
+
+func stepUsage(raw json.RawMessage) *delivery.StageUsage {
+	var u delivery.StageUsage
+	if len(raw) == 0 || json.Unmarshal(raw, &u) != nil || (u.CostUSD == nil && u.Breakdown == nil) {
+		return nil
+	}
+	return &u
+}

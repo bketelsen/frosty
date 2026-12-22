@@ -164,6 +164,18 @@ InlinePipeline = strict { id: string(min 1), stages: object[](min 1), agent?, mo
   - `task.bytes_sha256` = sha256 of the task YAML **before** redaction. `task.body` is the redacted YAML (E:src/runstore/runManifest.ts:283-298).
   - The inline task YAML is `yaml` (npm) `stringify` of `{id, goal, context?, constraints?, checkout?, repository?, ref?, run_branch_template?, git_identity?, input?}` in that key order (E:src/runtime/taskInput.ts:24-40).
 
+**Optional extension, not required of the pinned Host.** A stage may additionally
+report `usage: {attempt_count, reported_attempts, models: [{model, input_tokens,
+output_tokens, cache_read_tokens, cache_write_tokens, cost_usd}]}`. These are
+stage totals across reporting attempts. An older Host can supply just the stage
+`cost_usd`; an absent estimate is not zero. Model costs are not additional charges.
+Frosty records the optional estimate and breakdown on the originating delivery
+step after evidence verification, outside the proof and approval fingerprints.
+Read it in the task details or `get_work` under `steps[].usage` (`stage_id`,
+optional `cost_usd`, optional `breakdown`). No backfill, live polling sum,
+standalone PR review coverage or accounting for runs without verified steps.
+Never use this as a subscription balance or a complete bill.
+
 ### `wait_run` (E:src/mcp/tools.ts:107-177, E:src/runread/waitRun.ts)
 - Input: `{runId, timeout_ms?, until?: "any"|"waiting"|"terminal"}`.
   - `timeout_ms` defaults to 60000. The maximum is **240000**, and a value outside `(0, 240000]` returns an error `{error, status:400}`; it is **not clamped** (E:src/runread/waitRun.ts:15-16, 54-70).

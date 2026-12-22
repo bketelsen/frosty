@@ -2,6 +2,7 @@ package store
 
 import (
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -145,7 +146,7 @@ func TestStepRoundTrip(t *testing.T) {
 		t.Fatal("no notification")
 	}
 	open, err := s.OpenSteps(ctx)
-	if err != nil || len(open) != 1 || open[0] != step || step.ID == 0 || step.StartedAt.IsZero() {
+	if err != nil || len(open) != 1 || !reflect.DeepEqual(open[0], step) || step.ID == 0 || step.StartedAt.IsZero() {
 		t.Fatal(open, err)
 	}
 	now := time.Now().UTC()
