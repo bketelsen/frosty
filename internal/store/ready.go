@@ -34,7 +34,7 @@ const readyWanted = `(t.status IN ('your_review','approved') AND p.ci_state='pas
 
 const readyLabelRows = `SELECT p.task_id,p.number,p.repo,p.head_sha,p.base_branch,(` + readyWanted + `),t.status='merging',p.ready_label
  FROM pull_requests p JOIN tasks t ON t.id=p.task_id
- WHERE p.state='open' AND t.external=0`
+ WHERE p.state='open' AND t.external=0 AND p.ready_label IN (0,1,2)`
 
 func scanReadyLabel(row scanner) (ReadyLabel, error) {
 	var l ReadyLabel
@@ -79,10 +79,11 @@ func (s *Store) RecordReadyLabel(ctx context.Context, w ReadyLabel, claim ReadyL
 
 // SetReadyLabel records the marker without a labeler snapshot. The publisher
 // clears an issued claim before pushing a replayed head. Its DELETE may have
-// beaten a POST still in flight, so it must never clear an unconfirmed add.
+// beaten a POST still in flight, so it never clears an unconfirmed add
+// or a value this build does not understand.
 func (s *Store) SetReadyLabel(ctx context.Context, taskID int64, issued bool) error {
 	return s.deliveryWrite(ctx, "set ready label claim", func(tx *sql.Tx) (string, error) {
 		return fmt.Sprint(taskID), changed(tx.ExecContext(ctx, `UPDATE pull_requests SET ready_label=CASE
- WHEN ready_label=? THEN ready_label ELSE ? END WHERE task_id=?`, ReadyLabelUnconfirmed, issued, taskID))
+ WHEN ready_label IN (0,1) THEN ? ELSE ready_label END WHERE task_id=?`, issued, taskID))
 	})
 }

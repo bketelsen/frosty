@@ -82,7 +82,10 @@ leaving closed and merged PRs alone follow
   untracked outside a ready period. The label alone is never a gate.
 - A partial read can show a failure whose replacement is on a missing page.
   This can withdraw a good label, but cannot justify adding one.
-- Before reverting to a binary that treats the claim as a boolean, check
+- Deploy and verify the compatibility build from PR #90 first. Its labeler
+  skips `2` and its publisher preserves the claim, so a one-step fallback
+  does not lose track of a possible late write. This build likewise leaves
+  unknown values alone. Before reverting to a pre-#90 binary, check
   for unconfirmed adds. The old labeler does not understand `2`: it can
   reissue an add on a ready PR. A schema-compatible downgrade does not
   preserve suppression. Reconcile ambiguous writes before rollback.
