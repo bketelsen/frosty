@@ -1,5 +1,10 @@
 # Stageflow integration notes for Frosty (Go, MCP-only)
 
+Integration pin: `bketelsen/stageflow` on `frosty-engine` at
+`1eaa9512e4446b0a39d84855ef6c38b3e6ed113d` ([Stageflow #33](https://github.com/bketelsen/stageflow/pull/33)).
+The extension is optional. Older Hosts still work. The source line references
+below use the original integration baseline unless explicitly marked otherwise.
+
 Citation prefixes:
 - `E:` = the Stageflow fork `bketelsen/stageflow`, branch `frosty-engine` at `f0f84fba`
 - `M:` = `origin/main:examples/frosty/<file>` in the stageflow repo (read with `git show`)
@@ -164,7 +169,8 @@ InlinePipeline = strict { id: string(min 1), stages: object[](min 1), agent?, mo
   - `task.bytes_sha256` = sha256 of the task YAML **before** redaction. `task.body` is the redacted YAML (E:src/runstore/runManifest.ts:283-298).
   - The inline task YAML is `yaml` (npm) `stringify` of `{id, goal, context?, constraints?, checkout?, repository?, ref?, run_branch_template?, git_identity?, input?}` in that key order (E:src/runtime/taskInput.ts:24-40).
 
-**Optional extension, not required of the pinned Host.** A stage may additionally
+**Optional extension (Stageflow #33).** In `get_run` (default view) and
+`wait_run`, but not the list or resource projections, a stage may additionally
 report `usage: {attempt_count, reported_attempts, models: [{model, input_tokens,
 output_tokens, cache_read_tokens, cache_write_tokens, cost_usd}]}`. These are
 stage totals across reporting attempts. An older Host can supply just the stage
