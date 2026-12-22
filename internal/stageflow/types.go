@@ -54,6 +54,30 @@ type Stage struct {
 	ID       string    `json:"stage_id"`
 	Status   string    `json:"status"`
 	Envelope *Envelope `json:"envelope"`
+
+	// CostUSD is the Host's estimated total across reported attempts, not a bill.
+	CostUSD *float64 `json:"cost_usd,omitempty"`
+	Usage   *Usage   `json:"usage,omitempty"`
+}
+
+func (s *Stage) UnmarshalJSON(data []byte) error {
+	type stage Stage
+	var wire struct {
+		stage
+		Cost  json.RawMessage `json:"cost_usd"`
+		Usage json.RawMessage `json:"usage"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	*s = Stage(wire.stage)
+	// Optional telemetry must never invalidate a delivery result.
+	s.Usage = decodeUsage(wire.Usage)
+	var cost float64
+	if readNonnegative(wire.Cost, &cost) {
+		s.CostUSD = &cost
+	}
+	return nil
 }
 
 type Envelope struct {

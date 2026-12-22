@@ -282,6 +282,7 @@ func (r *Runner) rounds(ctx context.Context, t *store.Task, p Plan, steps []stor
 			acceptance := impl
 			acceptance.ID = 0
 			acceptance.Name = "acceptance"
+			acceptance.Usage = nil // Same run; the implementation step owns its usage.
 			acceptance.Outcome = work.Acceptance
 			acceptance.Status = work.Acceptance
 			acceptance.Excerpt = ""
@@ -561,6 +562,7 @@ func (r *Runner) stage(ctx context.Context, t *store.Task, p Plan, steps []store
 	}
 	now := time.Now().UTC()
 	step.Outcome, step.FinishedAt, step.Status = string(data), &now, "succeeded"
+	step.Usage = reportedUsage(step, *terminal)
 	if name == "implement" && out.Candidate == "" {
 		step.Status = "failed"
 	}

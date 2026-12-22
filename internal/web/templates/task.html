@@ -59,6 +59,16 @@
       <div class="main">
         <div class="title">{{.Name}} · {{.Status}}</div>
         <div class="meta">Round {{.Round}} · Try {{.Try}}{{if .Attempts}} · {{.Attempts}} {{if eq .Attempts 1}}attempt{{else}}attempts{{end}}{{end}}</div>
+        {{with stepUsage .Usage}}
+        <details id="step-{{$step.ID}}-usage" data-preserve-attr="open">
+          <summary>Reported usage{{with stageCost .CostUSD}} · estimated ${{.}}{{end}}</summary>
+          {{with .Breakdown}}
+          <p>{{.ReportedAttempts}} of {{.AttemptCount}} attempts with model data</p>
+          {{range .Models}}<p><code>{{scrub .Model}}</code> · {{.InputTokens}} input · {{.OutputTokens}} output · {{.CacheReadTokens}} cache read · {{.CacheWriteTokens}} cache written · estimated ${{printf "%.4f" .CostUSD}}</p>{{end}}
+          {{else}}<p>Model breakdown unavailable.</p>{{end}}
+          <p>Reported estimates only. Not a bill or remaining allowance.</p>
+        </details>
+        {{end}}
         {{with index $.StepFields $step.ID}}
         <dl class="step-fields">
           <dt>Status</dt><dd>{{$step.Status}}</dd>

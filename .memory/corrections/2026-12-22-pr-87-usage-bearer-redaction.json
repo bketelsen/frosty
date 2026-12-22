@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-22",
+  "scope": "internal/stageflow usage receipts",
+  "correction": "Check model names in a usage breakdown against the client's exact bearer on every run read, get_run and wait_run. A bare hex token matches no generic credential format, so redact.Scrub alone let it reach the saved receipt. Drop the whole breakdown and keep the stage cost.",
+  "evidence": "PR #87, final independent review of de9e025 at internal/stageflow/client.go:69. TestStageUsageRejectsClientBearer failed for the exact and embedded synthetic bearer on both tools before the fix and passed with it.",
+  "promoted_to": "internal/stageflow/usage_test.go"
+}

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -103,6 +104,8 @@ type Step struct {
 	// Excerpt is the end of a failing acceptance check's output, scrubbed. It
 	// is for the task page only, so agents never see it.
 	Excerpt string `json:"-"`
+	// Usage is the adapter's sanitized receipt for RunID, not proof of work.
+	Usage json.RawMessage `json:"usage,omitempty"`
 }
 
 // Commit the audit event with the state change, then wake subscribers.
@@ -388,14 +391,26 @@ func (s *Store) UpdateTask(ctx context.Context, t Task) error {
 	})
 }
 
-const stepCols = "id,task_id,name,round,try,stageflow_task_id,run_id,checkout,status,attempts,started_at,finished_at,outcome,excerpt"
+const stepCols = "id,task_id,name,round,try,stageflow_task_id,run_id,checkout,status,attempts,started_at,finished_at,outcome,excerpt,usage"
 
 func scanStep(row scanner) (Step, error) {
 	var st Step
 	var end timestamp
-	err := row.Scan(&st.ID, &st.TaskID, &st.Name, &st.Round, &st.Try, &st.StageflowTaskID, &st.RunID, &st.Checkout, &st.Status, &st.Attempts, (*timestamp)(&st.StartedAt), &end, &st.Outcome, &st.Excerpt)
+	err := row.Scan(&st.ID, &st.TaskID, &st.Name, &st.Round, &st.Try, &st.StageflowTaskID, &st.RunID, &st.Checkout, &st.Status, &st.Attempts, (*timestamp)(&st.StartedAt), &end, &st.Outcome, &st.Excerpt, (*[]byte)(&st.Usage))
 	st.FinishedAt = optionalTime(end)
 	return st, err
+}
+
+// A malformed or credential-bearing receipt must not block saving a step.
+func stepUsage(st Step) any {
+	raw := bytes.TrimSpace(st.Usage)
+	if st.RunID == "" || len(raw) == 0 || raw[0] != '{' || !json.Valid(raw) {
+		return nil
+	}
+	if clean, changed, err := redact.ScrubJSON(raw); err != nil || changed || clean == "{}" {
+		return nil
+	}
+	return string(raw)
 }
 
 func (s *Store) SaveStep(ctx context.Context, st Step) (Step, error) {
@@ -407,10 +422,11 @@ func (s *Store) SaveStep(ctx context.Context, st Step) (Step, error) {
 	}
 	err := s.deliveryWrite(ctx, st.Status+" "+st.Name+" for task", func(tx *sql.Tx) (string, error) {
 		var err error
-		st, err = scanStep(tx.QueryRowContext(ctx, `INSERT INTO steps(task_id,name,round,try,stageflow_task_id,run_id,checkout,status,attempts,started_at,finished_at,outcome,excerpt)
- VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(task_id,round,name,try) DO UPDATE SET
- run_id=excluded.run_id,status=excluded.status,attempts=excluded.attempts,finished_at=excluded.finished_at,outcome=excluded.outcome,excerpt=excluded.excerpt
- RETURNING `+stepCols, st.TaskID, st.Name, st.Round, st.Try, st.StageflowTaskID, st.RunID, st.Checkout, st.Status, st.Attempts, stamp(st.StartedAt), optionalStamp(st.FinishedAt), st.Outcome, st.Excerpt))
+		st, err = scanStep(tx.QueryRowContext(ctx, `INSERT INTO steps(task_id,name,round,try,stageflow_task_id,run_id,checkout,status,attempts,started_at,finished_at,outcome,excerpt,usage)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(task_id,round,name,try) DO UPDATE SET
+ run_id=excluded.run_id,status=excluded.status,attempts=excluded.attempts,finished_at=excluded.finished_at,outcome=excluded.outcome,excerpt=excluded.excerpt,
+ usage=CASE WHEN steps.run_id=excluded.run_id THEN coalesce(excluded.usage,steps.usage) ELSE NULL END
+ RETURNING `+stepCols, st.TaskID, st.Name, st.Round, st.Try, st.StageflowTaskID, st.RunID, st.Checkout, st.Status, st.Attempts, stamp(st.StartedAt), optionalStamp(st.FinishedAt), st.Outcome, st.Excerpt, stepUsage(st)))
 		subject := fmt.Sprint(st.TaskID)
 		if st.Status == "withdrawn" && st.Outcome != "" {
 			subject += " — " + st.Outcome
@@ -522,7 +538,7 @@ func (s *Store) RetryTask(ctx context.Context, id int64) error {
 // MarkRunCancelled keeps the try open for Retry to read its verification
 // history. A concurrent Retry owns the step once the task leaves error.
 func (s *Store) MarkRunCancelled(ctx context.Context, step Step) error {
-	return s.change(ctx, `UPDATE steps SET status='cancelled',run_id=?
+	return s.change(ctx, `UPDATE steps SET status='cancelled',run_id=?1,usage=CASE WHEN run_id=?1 THEN usage END
  WHERE id=? AND finished_at='' AND EXISTS (SELECT 1 FROM tasks WHERE id=steps.task_id AND status='error')`, step.RunID, step.ID)
 }
 

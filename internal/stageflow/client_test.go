@@ -438,3 +438,32 @@ func TestClientDeletesSessions(t *testing.T) {
 		t.Errorf("session DELETEs after close = %v", ids)
 	}
 }
+
+func TestReportedStageCost(t *testing.T) {
+	c, h, req := setup(t, nil)
+	id := start(t, c, req)
+	zero, estimate := 0.0, 0.0125
+	for _, tc := range []struct {
+		wire any
+		want *float64
+	}{
+		{nil, nil}, {estimate, &estimate}, {0, &zero},
+		{(*float64)(nil), nil}, {"0", nil}, {-1, nil}, {map[string]any{}, nil},
+	} {
+		h.SetStageCost(id, tc.wire)
+		wait, err := c.WaitRun(t.Context(), id, "terminal")
+		if err != nil {
+			t.Fatal(err)
+		}
+		run, err := c.GetRun(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for tool, got := range map[string]sf.Run{"wait_run": wait.Run, "get_run": run} {
+			if got.Status != "succeeded" || len(got.Stages) != 1 || got.Stages[0].Envelope == nil ||
+				!reflect.DeepEqual(got.Stages[0].CostUSD, tc.want) {
+				t.Errorf("%s cost_usd=%#v: status=%s stages=%+v", tool, tc.wire, got.Status, got.Stages)
+			}
+		}
+	}
+}

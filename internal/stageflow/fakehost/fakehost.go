@@ -71,6 +71,8 @@ type run struct {
 	created     string
 	stage       stage
 	stageStatus string
+	stageCost   any
+	stageUsage  any
 	stopped     chan struct{}
 	cancel      context.CancelFunc
 	done        chan struct{}
@@ -412,9 +414,30 @@ func (h *Host) call(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToo
 	return fail("unsupported view", 400)
 }
 
+// SetStageCost supplies the raw cost_usd field on subsequent run reads.
+func (h *Host) SetStageCost(runID string, value any) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.runs[runID].stageCost = value
+}
+
+// SetStageUsage supplies the raw usage field on subsequent run reads.
+func (h *Host) SetStageUsage(runID string, value any) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.runs[runID].stageUsage = value
+}
+
 func (r *run) projection() object {
+	st := object{"stage_id": r.step.StageID, "status": r.stageStatus, "envelope": r.envelope}
+	if r.stageUsage != nil {
+		st["usage"] = r.stageUsage
+	}
+	if r.stageCost != nil {
+		st["cost_usd"] = r.stageCost
+	}
 	return object{"run_id": r.step.RunID, "project_root": r.step.Request.ProjectRoot, "task_id": r.step.Request.Task.ID, "status": r.status,
-		"stages": []object{{"stage_id": r.step.StageID, "status": r.stageStatus, "envelope": r.envelope}}}
+		"stages": []object{st}}
 }
 
 func (r *run) finish(status string) {
