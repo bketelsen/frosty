@@ -53,6 +53,9 @@ func wrapWorkText(task *agentapi.WorkTask) {
 }
 
 func deliveryTools(s *mcp.Server, a *agentapi.API) {
+	add(s, "bridge_queue", "Observe Frosty's scheduler slots and delivery counts as one JSON object: effective limits, occupied and free slots (overall and per repository), nonterminal owned task counts by status and live advisory review counts by status. Read-only; it is not authority to schedule. Slots are Frosty's admission budget, not Stageflow Host availability. Without a scheduler it returns scheduler_configured:false and no capacity.", func(ctx context.Context, _ struct{}) (string, error) {
+		return jsonResult(1)(a.Capacity(ctx))
+	})
 	add(s, "request_rerun", "Ask the owner to rerun failed jobs on a watched repository or tracked Frosty PR head.", func(ctx context.Context, in struct {
 		Repo   string `json:"repo"`
 		RunID  int64  `json:"run_id"`
