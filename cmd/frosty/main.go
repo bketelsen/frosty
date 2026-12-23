@@ -17,6 +17,7 @@ var commands = map[string]func(ctx context.Context, args []string, stdout, stder
 	"caddy-ips":   newCaddyIPsCommand(nil, reloadCaddy),
 	"app-setup":   runAppSetup,
 	"backup":      runBackup,
+	"delegate":    runDelegate,
 	"stagehelper": stagehelper,
 	"version": func(_ context.Context, args []string, stdout, _ io.Writer) error {
 		if len(args) != 0 {
@@ -36,7 +37,7 @@ func main() {
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: frosty <command> [options]\ncommands: serve, webhook, caddy-ips, app-setup, backup, stagehelper, version")
+		fmt.Fprintln(stderr, "usage: frosty <command> [options]\ncommands: serve, webhook, caddy-ips, app-setup, backup, delegate, stagehelper, version")
 		return 2
 	}
 	cmd, ok := commands[args[0]]

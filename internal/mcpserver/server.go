@@ -24,23 +24,35 @@ import (
 func New(api *agentapi.API, version string, log *slog.Logger) *mcp.Server {
 	// Keep protocol diagnostics (which may contain arguments) out of service logs.
 	srv := mcp.NewServer(&mcp.Implementation{Name: "frosty", Version: version}, &mcp.ServerOptions{Instructions: instructions})
-	srv.AddReceivingMiddleware(checkArguments)
+	srv.AddReceivingMiddleware(checkArguments(api))
 	memoryTools(srv, api)
 	githubTools(srv, api)
 	deliveryTools(srv, api)
 	prTools(srv, api)
 	bridgeUsageTools(srv, api)
+	sendBackTool(srv, api)
 	prompts(srv)
 	return srv
 }
 
 // Schema validation may quote the offending value in an error. Reject
 // credentials before the SDK formats a diagnostic or dispatches a write.
-func checkArguments(next mcp.MethodHandler) mcp.MethodHandler {
+func checkArguments(api *agentapi.API) func(mcp.MethodHandler) mcp.MethodHandler {
+	return func(next mcp.MethodHandler) mcp.MethodHandler { return checkArgumentsWith(api, next) }
+}
+
+func checkArgumentsWith(api *agentapi.API, next mcp.MethodHandler) mcp.MethodHandler {
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 		if call, ok := req.(*mcp.CallToolRequest); ok {
 			name := call.Params.Name
-			if unsafeArguments(call.Params.Arguments) {
+			var header http.Header
+			if call.Extra != nil {
+				header = call.Extra.Header
+			}
+			if unsafeArguments(call.Params.Arguments, bearer(header)) {
+				if name == "send_back" {
+					auditCredentialRefusal(ctx, api, call)
+				}
 				return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: "Invalid arguments. Remove credentials before calling a tool."}}}, nil
 			}
 			if redact.ContainsCredential(name) {
@@ -63,7 +75,8 @@ func checkArguments(next mcp.MethodHandler) mcp.MethodHandler {
 }
 
 // Scan decoded keys and values so JSON escapes cannot hide a credential.
-func unsafeArguments(args json.RawMessage) bool {
+// The request's own bearer credential is refused wherever it occurs.
+func unsafeArguments(args json.RawMessage, active string) bool {
 	dec := json.NewDecoder(bytes.NewReader(args))
 	dec.UseNumber()
 	for {
@@ -71,7 +84,7 @@ func unsafeArguments(args json.RawMessage) bool {
 		if err != nil {
 			return err != io.EOF
 		}
-		if s, ok := token.(string); ok && redact.ContainsCredential(s) {
+		if s, ok := token.(string); ok && (redact.ContainsCredential(s) || active != "" && strings.Contains(s, active)) {
 			return true
 		}
 	}
@@ -87,7 +100,7 @@ func Handler(srv *mcp.Server, log *slog.Logger) http.Handler {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
-		h.ServeHTTP(w, r)
+		h.ServeHTTP(w, attestRequest(r))
 	})
 }
 

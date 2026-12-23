@@ -44,6 +44,7 @@ Docs are split by the question they answer:
 - [0029 — Count reported snosi pull request workflows](adr/0029-count-reported-snosi-pull-request-workflows.md)
 - [0030 — Set the draft CI wait per repository](adr/0030-set-the-draft-ci-wait-per-repository.md)
 - [0031 — Withdraw stale ready-for-human labels](adr/0031-withdraw-stale-ready-for-human-labels.md)
+- [0032 — Let one delegated Office agent send a Frosty PR back](adr/0032-let-one-delegated-office-agent-send-a-frosty-pr-back.md)
 
 ### Org-wide decisions
 
@@ -52,6 +53,7 @@ Docs are split by the question they answer:
 ### Guides
 
 - [Deploy Frosty](deploy.md) — the Stageflow machine, the Caddy machine, the GitHub Apps, first start and backups
+- [Delegate send-back to one Office agent](delegation.md) — one-time setup, revocation and smoke check for the `send_back` MCP tool
 - [Verify a deployment](verification.md) — the checks that need a real tailnet, GitHub and Stageflow Host, with results
 - [Develop Frosty](develop.md) — tools, the gate, building and running locally
 - [After you create a repository from this template](new-repository.md) — GitHub settings

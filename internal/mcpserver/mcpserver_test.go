@@ -83,7 +83,7 @@ func names(t *testing.T) []string {
 }
 
 func TestToolListExact(t *testing.T) {
-	want := strings.Fields("status bridge_queue search_memory get_memory get_repository list_findings list_plans list_watches get_snapshot gh_runs gh_jobs gh_job_log gh_issue gh_discussion gh_pr_files gh_file gh_compare save_finding defer_finding resolve_finding set_finding_scopes save_initiative save_milestone save_memory supersede_memory retire_memory promote_memory set_memory_scopes list_groups save_group set_group_members save_watch pause_watch save_draft delete_draft list_drafts save_target list_targets submit_batch list_work get_work list_prs get_pr withdraw retry prioritize request_rerun request_pr_review get_pr_review cancel_pr_review list_pr_reviews list_reruns bridge_usage")
+	want := strings.Fields("status bridge_queue search_memory get_memory get_repository list_findings list_plans list_watches get_snapshot gh_runs gh_jobs gh_job_log gh_issue gh_discussion gh_pr_files gh_file gh_compare save_finding defer_finding resolve_finding set_finding_scopes save_initiative save_milestone save_memory supersede_memory retire_memory promote_memory set_memory_scopes list_groups save_group set_group_members save_watch pause_watch save_draft delete_draft list_drafts save_target list_targets submit_batch list_work get_work list_prs get_pr withdraw retry prioritize request_rerun request_pr_review get_pr_review cancel_pr_review list_pr_reviews list_reruns bridge_usage send_back")
 	slices.Sort(want)
 	if got := names(t); !slices.Equal(got, want) {
 		t.Fatal(got)
@@ -92,8 +92,9 @@ func TestToolListExact(t *testing.T) {
 
 func TestNoHumanOnlyTools(t *testing.T) {
 	for _, name := range names(t) {
+		// send_back is the one delegated exception (ADR-0032).
 		for _, s := range strings.Fields("approve deny merge answer send_back setting") {
-			if strings.Contains(name, s) {
+			if name != "send_back" && strings.Contains(name, s) {
 				t.Error(name)
 			}
 		}

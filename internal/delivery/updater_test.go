@@ -263,6 +263,34 @@ func TestSendBackRunsCorrectionAndUpdates(t *testing.T) {
 	}
 }
 
+// A delegated correction reaches the stages as delegated_feedback, never as
+// the owner's own request (ADR-0032).
+func TestDelegatedSendBackIsNotOwnerFeedback(t *testing.T) {
+	f := newUpdate(t, 3, successful)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	s := &Scheduler{Store: f.Store, Runner: f.Runner, Updater: f.u}
+	go func() { defer close(done); s.Loop(ctx) }()
+	defer func() { cancel(); <-done }()
+	requireOK(t, f.Store.BeginUpdate(ctx, f.pr.TaskID, store.Replay{Kind: "send_back", Old: f.pr.HeadSHA, Commit: f.pr.HeadSHA, Feedback: "agent text", Delegated: true}))
+	waitFor(t, func() bool { task, _ := f.Store.Task(ctx, f.pr.TaskID); return task.Status == "ci" })
+	starts := f.host.Starts()
+	if len(starts) != 4 {
+		t.Fatal(len(starts))
+	}
+	for _, start := range starts[2:] {
+		if _, ok := start.Task.Input["owner_feedback"]; ok {
+			t.Fatal("agent text delivered as owner_feedback", start.Task.Input)
+		}
+		if start.Task.Input["delegated_feedback"] != "agent text" {
+			t.Fatal("delegated_feedback missing", start.Task.Input)
+		}
+	}
+	if starts[2].Task.Input["feedback"] != "agent text" {
+		t.Fatal("coder does not get the correction")
+	}
+}
+
 func TestSendBackWithoutBudget(t *testing.T) {
 	f := newUpdate(t, 1, successful)
 	requireOK(t, f.Store.SendBack(t.Context(), f.pr.TaskID, f.pr.HeadSHA, "no budget"))

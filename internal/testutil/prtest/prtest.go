@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -45,11 +46,15 @@ type Fixture struct {
 	Changed  []string
 	Compared bool
 	*store.Store
-	Client                                           *github.Client
-	Users                                            *github.UserTokens
-	PR                                               store.PR
-	Mu                                               sync.Mutex
-	Head, Review, Method                             string
+	// URL is the base URL of the fake GitHub API.
+	URL                  string
+	Client               *github.Client
+	Users                *github.UserTokens
+	PR                   store.PR
+	Mu                   sync.Mutex
+	Head, Review, Method string
+	// ReviewsRaw, when set, is the whole body of the review list.
+	ReviewsRaw                                       string
 	Ready, Blocked, Auto, Green, Closed, MoveOnReady bool
 	Writes                                           []string
 	// MergeMessage holds commitHeadline and commitBody from the merge
@@ -101,7 +106,21 @@ func NewWithStatus(t *testing.T, owner string, linked bool, status string) *Fixt
 // NewRepo is like NewWithStatus but lets tests exercise repo-specific rules.
 func NewRepo(t *testing.T, owner, name string, linked bool, status string) *Fixture {
 	t.Helper()
-	return build(t, owner, name, linked, status, false)
+	return build(t, owner, name, linked, status, false, 0)
+}
+
+// NewUsed is like NewWithStatus for a task that has already used attempts of
+// its budget.
+func NewUsed(t *testing.T, owner string, status string, attempts int) *Fixture {
+	t.Helper()
+	return build(t, owner, "sled", false, status, false, attempts)
+}
+
+// NewPinned is NewUsed with a task whose approved plan is pinned to the given
+// pipelines version.
+func NewPinned(t *testing.T, owner, status string, attempts, version int) *Fixture {
+	t.Helper()
+	return buildPlan(t, owner, "sled", false, status, false, attempts, version)
 }
 
 // ExternalNumber is the PR number NewExternal serves.
@@ -113,7 +132,7 @@ const ExternalNumber = 43
 // approved.
 func NewExternal(t *testing.T, owner string, linked bool) *Fixture {
 	t.Helper()
-	return build(t, owner, "sled", linked, "", true)
+	return build(t, owner, "sled", linked, "", true, 0)
 }
 
 // AddReview records a finished advisory review of the external PR.
@@ -130,7 +149,11 @@ func (f *Fixture) AddReview(ctx context.Context, verdict, head string) (int64, e
 	return id, f.FinishPRReview(ctx, r, "done")
 }
 
-func build(t *testing.T, owner, name string, linked bool, status string, external bool) *Fixture {
+func build(t *testing.T, owner, name string, linked bool, status string, external bool, attempts int) *Fixture {
+	return buildPlan(t, owner, name, linked, status, external, attempts, 5)
+}
+
+func buildPlan(t *testing.T, owner, name string, linked bool, status string, external bool, attempts int, version int) *Fixture {
 	t.Helper()
 	ctx := t.Context()
 	must := func(err error) {
@@ -149,12 +172,12 @@ func build(t *testing.T, owner, name string, linked bool, status string, externa
 		f.PR.Number, f.PR.Branch, f.PR.URL = ExternalNumber, f.Branch, "https://github.com/"+repo+"/pull/43"
 		must(st.SaveTarget(ctx, store.Target{Repo: repo, BaseBranch: "main"}))
 	} else {
-		b, err := st.CreateBatch(ctx, "digest", []store.Task{{Name: "work", Title: "feat: sled", Repo: repo, PlanJSON: `{"base_sha":"` + MergeBase + `"}`}})
+		b, err := st.CreateBatch(ctx, "digest", []store.Task{{Name: "work", Title: "feat: sled", Repo: repo, PlanJSON: `{"base_sha":"` + MergeBase + `","pipelines":` + strconv.Itoa(version) + `}`}})
 		must(err)
 		must(st.DecideBatch(ctx, b.ID, b.Digest, "approved", "owner"))
 		task, _, err := st.NextQueued(ctx, 1, 1)
 		must(err)
-		task.Status, task.Candidate, task.Verdict, task.Summary = status, Head, "approve", "<script>notes()</script>"
+		task.Status, task.Candidate, task.Verdict, task.Summary, task.AttemptsUsed = status, Head, "approve", "<script>notes()</script>", attempts
 		must(st.UpdateTask(ctx, task))
 		f.PR.TaskID = task.ID
 		must(st.SavePR(ctx, f.PR))
@@ -242,6 +265,10 @@ func build(t *testing.T, owner, name string, linked bool, status string, externa
 			fmt.Fprintf(w, `{"number":%d,"title":"Sled","state":%q,"draft":%t,"merged":%t,"node_id":"node","head":{"sha":%q,"ref":%q,"repo":{"full_name":%q}},"base":{"sha":%q,"ref":%q,"repo":{"full_name":%q}},"labels":%s}`, f.Number, state, !f.Ready, f.Merged, f.Head, f.Branch, headRepo, f.Base, f.BaseRef, repo, rawLabels)
 		case pr + "/reviews":
 			if r.Method == "GET" {
+				if f.ReviewsRaw != "" {
+					fmt.Fprint(w, f.ReviewsRaw)
+					return
+				}
 				fmt.Fprint(w, "["+f.Review+"]")
 				return
 			}
@@ -433,6 +460,7 @@ func build(t *testing.T, owner, name string, linked bool, status string, externa
 		}
 	}))
 	t.Cleanup(srv.Close)
+	f.URL = srv.URL
 	f.Client = github.NewClient(apps, github.Options{APIURL: srv.URL, WebURL: srv.URL})
 	f.Users = github.NewUserTokens(f.Client, st, "bketelsen")
 	return f

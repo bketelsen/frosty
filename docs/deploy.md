@@ -97,7 +97,7 @@ Each command prints an `[[apps]]` block for step 6 and writes the App's private 
 Copy [`docs/frosty.example.toml`](frosty.example.toml) to `/etc/frosty/frosty.toml` (mode `0640`, group `frosty`) and fill it in:
 
 - `owner_login`: your Tailscale login.
-- `[mcp].allowed_nodes`: the machine names of the devices where Claude or Codex run.
+- `[mcp].allowed_nodes`: the machine names of the devices where Claude or Codex run. To let one agent connection send Frosty PRs back without you copying its comments, see [Delegate send-back](delegation.md); it is off until you run `frosty delegate enable`.
 - `[webhook].allowed_tags = ["tag:caddy"]`, and `allowed_nodes = []` once the Caddy VM is tagged.
 - `[stageflow].mcp_url = "http://127.0.0.1:<port>/mcp"`, `project_root`, `stage_account`.
 - One `[[apps]]` block per App, printed by `frosty app-setup`.
@@ -241,6 +241,7 @@ Work through [`docs/verification.md`](verification.md) after the first start. It
 
 - **The dashboard refuses you.** You are on a tagged device, or `owner_login` does not match your Tailscale login exactly.
 - **`/mcp` refuses Claude.** The device's machine name is not in `[mcp].allowed_nodes`, or the request carries an `Origin` header (browsers are refused on purpose).
+- **`send_back` says it is not available to this connection.** Delegation is off or revoked, the credential is missing or wrong, or the request came from a node other than the pinned one. See [Delegate send-back](delegation.md).
 - **Checkouts fail with a sudo error.** Run `sudo -u frosty sudo -n -l` to see the rule; check the binary path in the sudoers file. If sudo reports a read-only file system, add its state directory (for example `/run/sudo`) to `ReadWritePaths` in `frosty-serve.service`. Do not add `NoNewPrivileges` or seccomp-based options to that unit: they block sudo.
 - **`private_key_file ... must not be readable`.** A key given by path must have mode `0600` or `0400`. Keys given as systemd credential names are accepted as systemd delivers them (`0440` with an ACL).
 - **A new repository is missing from Settings or `save_target`.** Frosty syncs each App's installed repositories at startup, every hour, and when an `installation` or `installation_repositories` webhook arrives. Before webhooks work, restart `frosty-serve` to sync at once.

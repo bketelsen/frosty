@@ -52,3 +52,4 @@ an approval, start or merge only when a tool result confirms it.
 - Shapes: [design: Frosty](../design/frosty.md), [spec: Stageflow integration](../specs/stageflow-integration.md)
 - Builds on: [ADR-0005](0005-drive-stageflow-as-a-black-box-delivery-engine.md), [ADR-0006](0006-authenticate-with-tailscale-identity-on-tagged-nodes.md), [ADR-0007](0007-require-a-passkey-for-every-owner-action.md), [ADR-0008](0008-use-one-github-app-per-account-and-the-owners-token-to-approve.md), [ADR-0009](0009-store-state-in-one-sqlite-database.md), [ADR-0010](0010-render-the-dashboard-on-the-server-with-datastar.md)
 - Extended by: [ADR-0019](0019-merge-other-pull-requests-after-an-approving-advisory-review.md)
+- Amended by: [ADR-0032](0032-let-one-delegated-office-agent-send-a-frosty-pr-back.md) (send back only)

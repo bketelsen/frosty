@@ -66,6 +66,16 @@ Status: **partly run, 2026-12-20**, on the first deployment (Debian 13, systemd 
 | R5 | Ask Claude to review a PR from a fork | Review appears under Advisory reviews; nothing is written to GitHub; Stop cancels it | |
 | R6 | A stage asks a free-text question | It appears under Needs you; answering with a passkey resumes the run; Claude can read but not answer it | |
 
+## Delegated send-back
+
+Follow the operator smoke check in [Delegate send-back](delegation.md#operator-smoke-check) on a sandbox repository after enabling a delegation, and record the date and outcome of each step here.
+
+| # | Check | Expected | Result |
+|---|---|---|---|
+| D1 | `send_back` before `frosty delegate enable`, then from another client on the delegate's node | Refused; task unchanged | |
+| D2 | `send_back` from the delegate with the current head | `queued` and the task link; no approval or merge | |
+| D3 | The same head again; then after `frosty delegate disable` in the same session | Both refused | |
+
 ## Updates
 
 `deploy/update/frosty_update_test.go` runs the update script against fakes: it refuses unverified builds, never moves to an older commit, and restores a build that does not start. These checks cover the parts only the server has: the release job, GitHub's attestation service and the unit's sandbox.

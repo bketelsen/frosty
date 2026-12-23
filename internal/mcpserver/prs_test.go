@@ -88,7 +88,7 @@ func TestGetWorkQuestionsAreReadOnly(t *testing.T) {
 	if !strings.Contains(out, "subquestion") || !strings.Contains(out, "untrusted_external_text") || !strings.Contains(out, "stageflow") || strings.Contains(out, "<subquestion>") {
 		t.Fatal("missing or unsafe question")
 	}
-	for _, name := range []string{"answer_question", "answer_gate", "approve_rerun", "send_back"} {
+	for _, name := range []string{"answer_question", "answer_gate", "approve_rerun"} {
 		result, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: map[string]any{"id": 1, "answer": "yes"}})
 		if err == nil && !result.IsError {
 			t.Fatal("human action available", name)

@@ -42,6 +42,15 @@ them rather than improvising, whichever agent you are:
   drafting, memory and read-only GitHub. Never add an MCP tool that approves,
   merges, answers a stage question or changes settings
   ([ADR-0011](docs/adr/0011-give-agents-drafting-memory-and-read-only-github-over-mcp.md)).
+  The one exception is `send_back`, for the single connection the owner
+  enabled with `frosty delegate enable`: it proves the pinned node and a
+  per-request credential, shares `internal/correction` with the dashboard,
+  and never approves or merges
+  ([ADR-0032](docs/adr/0032-let-one-delegated-office-agent-send-a-frosty-pr-back.md),
+  [docs/delegation.md](docs/delegation.md)). `internal/mcpserver`,
+  `internal/agentapi` and `internal/correction` never import `web`,
+  `humanapi` or `passkey`; never put a credential, token or comment text in a
+  log, an audit row or a tool result.
 - **Fingerprints.** Approved plans and batches are hashed with
   `digest.Of` over `digest.Canonical` JSON. A field added to `proof.Plan` uses
   `omitempty` so existing fingerprints stay valid.

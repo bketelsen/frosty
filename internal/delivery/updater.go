@@ -195,7 +195,14 @@ func (u *Updater) resume(ctx context.Context, t store.Task, pr store.PR, p Plan)
 		update["conflict_paths"] = rec.Paths
 		update["conflict_paths_omitted"] = rec.PathsOmitted
 	case "send_back":
-		update["owner_feedback"] = rec.Feedback
+		if rec.Delegated {
+			// The owner's agent wrote this, not the owner (ADR-0032). It
+			// reaches the stages under its own name so their prompts can treat
+			// it as untrusted and in scope only.
+			update["delegated_feedback"] = rec.Feedback
+		} else {
+			update["owner_feedback"] = rec.Feedback
+		}
 		if from != rec.Old {
 			return proof.ErrEvidence
 		}
