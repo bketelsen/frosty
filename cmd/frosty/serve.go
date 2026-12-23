@@ -21,6 +21,7 @@ import (
 	"github.com/bketelsen/frosty/internal/ci"
 	"github.com/bketelsen/frosty/internal/config"
 	"github.com/bketelsen/frosty/internal/delivery"
+	"github.com/bketelsen/frosty/internal/extprs"
 	"github.com/bketelsen/frosty/internal/ghread"
 	"github.com/bketelsen/frosty/internal/github"
 	"github.com/bketelsen/frosty/internal/gitops"
@@ -336,7 +337,7 @@ func newMemoryAPI(st *store.Store, client *github.Client, apiURL string, log *sl
 	if client != nil {
 		reader = ghread.App{Anonymous: anonymous, Client: client}
 	}
-	collector := &memory.Collector{Store: st, Reader: reader, Log: log}
+	collector := &memory.Collector{Store: st, Reader: reader, Log: log, External: &extprs.Scanner{Store: st, Reader: reader, Log: log}}
 	return collector, agentapi.New(st, reader, collector, version, log)
 }
 

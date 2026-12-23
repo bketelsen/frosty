@@ -447,3 +447,17 @@ func TestReviewedPRWorkflowChangeWithRedChecksKeepsNotice(t *testing.T) {
 		t.Fatal(offer)
 	}
 }
+
+// An advisory approval read one base; a retargeted base changes the diff, so
+// the approval cannot unlock the owner's decision even with an unchanged head.
+func TestReviewedPRRefusesWhenBaseDiffersFromAdvisory(t *testing.T) {
+	f, id := reviewedFixture(t)
+	f.Mu.Lock()
+	f.Base = "dddddddddddddddddddddddddddddddddddddddd"
+	f.Mu.Unlock()
+	err := actions(f).ApproveReviewed(t.Context(), id, prtest.Head, brian)
+	if err == nil || !strings.Contains(err.Error(), "base branch changed") {
+		t.Fatal(err)
+	}
+	untracked(t, f)
+}

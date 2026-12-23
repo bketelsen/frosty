@@ -293,7 +293,7 @@ func (s *Store) Watches(ctx context.Context) ([]Watch, error) {
 }
 
 func (s *Store) DueWatches(ctx context.Context, now time.Time) ([]Watch, error) {
-	return collect(ctx, s, scanWatch, "SELECT "+watchFields+" FROM watches WHERE enabled AND next_due<=? ORDER BY repo", stamp(now))
+	return collect(ctx, s, scanWatch, "SELECT "+watchFields+" FROM watches WHERE enabled AND next_due<=? ORDER BY coalesce((SELECT max(v.queued_at) FROM dependabot_vets v WHERE v.repo=watches.repo),''), repo", stamp(now))
 }
 
 func (s *Store) UpdateWatchResult(ctx context.Context, repo string, lastSuccess, nextDue time.Time, attention, errText string) error {
