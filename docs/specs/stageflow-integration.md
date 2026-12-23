@@ -182,6 +182,36 @@ optional `cost_usd`, optional `breakdown`). No backfill, live polling sum,
 standalone PR review coverage or accounting for runs without verified steps.
 Never use this as a subscription balance or a complete bill.
 
+**`bridge_usage` (MCP, read-only, no arguments).** Returns one bounded JSON
+text result summarizing those saved receipts over `[end-24h, end)`, where
+`end` is read once per call and a step belongs to the window by the time Frosty
+created it (`steps.started_at`), not when the Host ran it. Fields: `schema` (1),
+`window_start`, `window_end` (UTC RFC3339), `starts` and `hourly_starts` (24
+bins, oldest first), `receipt_runs`, `breakdown_runs`, `attempt_count`,
+`reported_attempts`, `stage_cost_runs`, `stage_estimated_cost_usd` (null when
+no run has a valid stage cost) and `models` keyed `claude`, `gpt`, `deepseek`,
+`other` (null when absent, otherwise token sums and `estimated_cost_usd`).
+Raw model IDs, run and task IDs, prompts, repository names and errors are never
+returned.
+
+- A start is one distinct non-empty `run_id` on an `implement`, `review` or
+  `replay_review` step, counted at its earliest step. Acceptance copies,
+  repeated polls and duplicate linked receipts add nothing; a retry with a new
+  run ID is a new start.
+- Each receipt must carry the stage ID expected for its step. A malformed
+  stage cost or breakdown (the strict Host usage validation) is dropped without
+  counting toward coverage; a valid stage cost is kept without a breakdown and
+  is never added to the model costs. Attempts count valid breakdowns only.
+  An absent cost is `null`, a reported zero is `0`.
+- The read fails, with no partial totals, on a database error, cancellation,
+  more than 20000 steps or a receipt over 64 KiB, on arithmetic overflow, and
+  on conflicting receipts or stages for one run ID.
+- Limitations: figures cover only records Frosty still holds. A replaced run
+  loses its saved usage, runs with no linked step, standalone PR reviews and
+  receipts the Host did not report are missing, so coverage can be partial and
+  `starts` can exceed `receipt_runs`. These are estimates, neither charges nor
+  quota, and not complete Host history.
+
 ### `wait_run` (E:src/mcp/tools.ts:107-177, E:src/runread/waitRun.ts)
 - Input: `{runId, timeout_ms?, until?: "any"|"waiting"|"terminal"}`.
   - `timeout_ms` defaults to 60000. The maximum is **240000**, and a value outside `(0, 240000]` returns an error `{error, status:400}`; it is **not clamped** (E:src/runread/waitRun.ts:15-16, 54-70).

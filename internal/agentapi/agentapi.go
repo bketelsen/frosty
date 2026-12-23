@@ -26,6 +26,7 @@ type API struct {
 	version     string
 	log         *slog.Logger
 	capacity    func(context.Context) (delivery.CapacityObservation, error)
+	now         func() time.Time // tests only
 }
 
 func New(st *store.Store, gh ghread.Reader, col *memory.Collector, version string, log *slog.Logger) *API {
