@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/bketelsen/frosty/internal/config"
+	"github.com/bketelsen/frosty/internal/delivery"
 	"github.com/bketelsen/frosty/internal/ghread"
 	"github.com/bketelsen/frosty/internal/memory"
 	"github.com/bketelsen/frosty/internal/redact"
@@ -24,6 +25,7 @@ type API struct {
 	col         *memory.Collector
 	version     string
 	log         *slog.Logger
+	capacity    func(context.Context) (delivery.CapacityObservation, error)
 }
 
 func New(st *store.Store, gh ghread.Reader, col *memory.Collector, version string, log *slog.Logger) *API {

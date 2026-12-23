@@ -1,6 +1,9 @@
 package delivery
 
-import "sync"
+import (
+	"context"
+	"sync"
+)
 
 // admissionLock is a mutex built on a one-slot channel. The scheduler holds it
 // while it writes to the store, and a write can wait in SQLite's busy handler,
@@ -25,5 +28,16 @@ func (l *admissionLock) Unlock() {
 	case <-l.slot():
 	default:
 		panic("delivery: unlock of unlocked admission lock")
+	}
+}
+
+// LockContext takes the lock unless ctx ends first, so a reader never waits
+// on admission indefinitely.
+func (l *admissionLock) LockContext(ctx context.Context) error {
+	select {
+	case l.slot() <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }

@@ -186,6 +186,9 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	dashboard.WithReader(collector.Reader)
 	dashboard.WithRefresh(collector.Refresh)
 	api.WithLimits(cfg.Limits)
+	if scheduler != nil {
+		api.WithCapacity(scheduler.ObserveCapacity)
+	}
 	api.WithGitHubLogin(cfg.GitHub.UserLogin)
 	mcp := mcpserver.Handler(mcpserver.New(api, version, log), log)
 	workerCtx, stopWorker := context.WithCancel(ctx)

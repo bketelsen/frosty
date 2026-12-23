@@ -83,7 +83,7 @@ func names(t *testing.T) []string {
 }
 
 func TestToolListExact(t *testing.T) {
-	want := strings.Fields("status search_memory get_memory get_repository list_findings list_plans list_watches get_snapshot gh_runs gh_jobs gh_job_log gh_issue gh_discussion gh_pr_files gh_file gh_compare save_finding defer_finding resolve_finding set_finding_scopes save_initiative save_milestone save_memory supersede_memory retire_memory promote_memory set_memory_scopes list_groups save_group set_group_members save_watch pause_watch save_draft delete_draft list_drafts save_target list_targets submit_batch list_work get_work list_prs get_pr withdraw retry prioritize request_rerun request_pr_review get_pr_review cancel_pr_review list_pr_reviews list_reruns")
+	want := strings.Fields("status bridge_queue search_memory get_memory get_repository list_findings list_plans list_watches get_snapshot gh_runs gh_jobs gh_job_log gh_issue gh_discussion gh_pr_files gh_file gh_compare save_finding defer_finding resolve_finding set_finding_scopes save_initiative save_milestone save_memory supersede_memory retire_memory promote_memory set_memory_scopes list_groups save_group set_group_members save_watch pause_watch save_draft delete_draft list_drafts save_target list_targets submit_batch list_work get_work list_prs get_pr withdraw retry prioritize request_rerun request_pr_review get_pr_review cancel_pr_review list_pr_reviews list_reruns")
 	slices.Sort(want)
 	if got := names(t); !slices.Equal(got, want) {
 		t.Fatal(got)
@@ -613,5 +613,17 @@ func TestListWorkPagesAcrossBoundary(t *testing.T) {
 	}
 	if len(names) != 15 || names[0] != "task0" || names[14] != "task14" {
 		t.Errorf("paged rows = %v", names)
+	}
+}
+
+func TestBridgeQueueTool(t *testing.T) {
+	var got struct {
+		Schema              int  `json:"schema"`
+		SchedulerConfigured bool `json:"scheduler_configured"`
+		Occupied            *int `json:"occupied"`
+	}
+	text := call(t, connect(t), "bridge_queue", nil, false)
+	if err := json.Unmarshal([]byte(text), &got); err != nil || got.Schema != 1 || got.SchedulerConfigured || got.Occupied != nil {
+		t.Fatal(text, err)
 	}
 }
