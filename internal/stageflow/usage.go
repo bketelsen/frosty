@@ -26,6 +26,21 @@ type ModelUsage struct {
 
 var modelID = regexp.MustCompile(`^[A-Za-z0-9._:/+-]{1,128}$`)
 
+// DecodeUsage applies the strict wire validation to a stored breakdown.
+func DecodeUsage(raw json.RawMessage) *Usage { return decodeUsage(raw) }
+
+// DecodeCost applies the strict wire validation to a stored stage cost.
+func DecodeCost(raw json.RawMessage) (float64, bool) {
+	var v float64
+	if !readNonnegative(raw, &v) {
+		return 0, false
+	}
+	if v == 0 {
+		v = 0 // never negative zero
+	}
+	return v, true
+}
+
 // Decode exact wire keys and reject the whole breakdown rather than show
 // partial totals when any one model is malformed.
 func decodeUsage(raw json.RawMessage) *Usage {
