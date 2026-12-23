@@ -23,6 +23,7 @@ var secrets = []struct {
 	{false, "?&", regexp.MustCompile(`(?i)[?&](?:token|key|api_?key|access_token|auth|signature|sig)=[^\s&"']+`)},
 	{true, "gh", regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9_]{20,}\b`)},
 	{true, "github_pat_", regexp.MustCompile(`\bgithub_pat_[A-Za-z0-9_]{20,}\b`)},
+	{true, "frd_", regexp.MustCompile(`frd_[A-Za-z0-9_-]{20,}`)},
 	{true, "sk-", regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{16,}\b`)},
 	{false, "bearer", regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9\-._~+/]{8,}=*`)},
 	{false, ":=", regexp.MustCompile(`(?i)\b[A-Za-z_]*KEY[A-Za-z_]*\s*[:=]\s*['"]?[A-Za-z0-9+/_-]{16,}['"]?`)},

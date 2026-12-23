@@ -2,35 +2,23 @@ package humanapi
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
-	"fmt"
-	"strings"
 
-	"github.com/bketelsen/frosty/internal/redact"
+	"github.com/bketelsen/frosty/internal/correction"
 	"github.com/bketelsen/frosty/internal/store"
 )
 
 func CanSendBack(task store.Task, pr store.PR, head string) bool {
-	switch task.Status {
-	case "your_review", "approved", "ci_failed":
-		// Frosty never pushes to a branch it did not create.
-		return !task.External && task.ID == pr.TaskID && task.Repo == pr.Repo && task.Candidate == head &&
-			head != "" && pr.HeadSHA == head && pr.State == "open" && strings.HasPrefix(pr.Branch, "frosty/")
-	}
-	return false
+	return correction.Eligible(task, pr, head, "your_review", "approved", "ci_failed")
 }
 
 func SendBackBinding(head, comments string) string {
-	return fmt.Sprintf("%s:%x", head, sha256.Sum256([]byte(comments)))
+	return correction.Binding(head, comments)
 }
 
 func (h *API) checkSendBack(ctx context.Context, id int64, head, comments string) (store.PR, error) {
-	if strings.TrimSpace(comments) == "" {
-		return store.PR{}, refusal("enter comments for Frosty")
-	}
-	if redact.Scrub(comments) != comments {
-		return store.PR{}, refusal("remove credentials from comments")
+	if err := correction.CheckComments(comments); err != nil {
+		return store.PR{}, refusal(err.Error())
 	}
 	p, err := h.readPR(ctx, id, head, CanSendBack)
 	return p.PR, err

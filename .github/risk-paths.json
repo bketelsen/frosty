@@ -103,6 +103,11 @@
       "why": "auth: the refusal to run on a tailnet node owned by a person"
     },
     {
+      "glob": "{internal/correction/**,internal/store/delegation.go,internal/store/migrations/0024_delegation.sql,internal/agentapi/sendback.go,cmd/frosty/delegate.go}",
+      "level": "L1",
+      "why": "auth: the delegated send-back credential, its verification and its audit"
+    },
+    {
       "glob": "internal/mcpserver/**",
       "level": "L2",
       "why": "auth: what an agent can do over MCP"

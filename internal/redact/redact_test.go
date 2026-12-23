@@ -11,13 +11,16 @@ func TestScrubPatterns(t *testing.T) {
 	for i, s := range []string{
 		"-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----",
 		"-----BEGIN PRIVATE KEY-----\nabc",
-		"ghp_" + long, "github_pat_" + long, "sk-" + long, "Bearer " + long + "==",
+		"ghp_" + long, "frd_" + long, "github_pat_" + long, "sk-" + long, "Bearer " + long + "==",
 		"MY_KEY='" + long + "'", "password=example", "Set-Cookie: example=foo",
 		"eyJ" + long + "." + long + "." + long, "AKIA" + strings.Repeat("A", 16), "xoxb-" + long, "?access_token=example",
 	} {
 		if Scrub(s) != "[redacted]" {
 			t.Errorf("pattern %d", i)
 		}
+	}
+	if !ContainsCredential("word"+"frd_"+long) || Scrub("word"+"frd_"+long) != "word[redacted]" {
+		t.Error("frd_ credential next to word text")
 	}
 	if Scrub("the build failed") != "the build failed" {
 		t.Error("changed ordinary text")

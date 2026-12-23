@@ -372,8 +372,8 @@ func TestVersionThreeBoundsAgentStages(t *testing.T) {
 // Version 4 changes only what the updater does with a same-patch replay
 // (ADR-0026); it renders exactly the version 3 pipelines.
 func TestVersionFourRendersVersionThree(t *testing.T) {
-	if Current != 4 {
-		t.Fatal("new plans should use version 4")
+	if Current < 4 {
+		t.Fatal("new plans should use at least version 4")
 	}
 	p := Params{Coder: "one/coder", Reviewer: "two/reviewer", Check: "make verify", BaseSHA: strings.Repeat("a", 40), Title: "feat: x", MaxAttempts: 2, Version: 3}
 	for _, fn := range []func(Params) (map[string]any, error){Implement, Review, ReplayReview} {
@@ -389,6 +389,35 @@ func TestVersionFourRendersVersionThree(t *testing.T) {
 		}
 		if !reflect.DeepEqual(three, got) {
 			t.Fatal("version 4 should render the version 3 pipelines", got)
+		}
+	}
+}
+
+// Version 5 adds the delegated_feedback rules (ADR-0032) to the implement and
+// review prompts and changes nothing else; earlier versions never mention it.
+func TestVersionFiveNamesDelegatedFeedbackAsUntrusted(t *testing.T) {
+	if Current != 5 {
+		t.Fatal("new plans should use version 5")
+	}
+	p := Params{Coder: "one/coder", Reviewer: "two/reviewer", Check: "make verify", BaseSHA: strings.Repeat("a", 40), Title: "feat: x", MaxAttempts: 2, UpdatePR: true, Version: 4}
+	for name, fn := range map[string]func(Params) (map[string]any, error){"implement": Implement, "review": Review} {
+		old, err := fn(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.Version = 5
+		cur, err := fn(p)
+		p.Version = 4
+		if err != nil {
+			t.Fatal(err)
+		}
+		oldJSON, _ := json.Marshal(old)
+		curJSON, _ := json.Marshal(cur)
+		if strings.Contains(string(oldJSON), "delegated_feedback") {
+			t.Fatalf("%s: version 4 changed", name)
+		}
+		if !strings.Contains(string(curJSON), "delegated_feedback") || !strings.Contains(string(curJSON), "untrusted") {
+			t.Fatalf("%s: version 5 does not treat delegated_feedback as untrusted", name)
 		}
 	}
 }

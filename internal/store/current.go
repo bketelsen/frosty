@@ -20,6 +20,9 @@ type Replay struct {
 	// SamePatch says a clean replay's patch equals the reviewed one
 	// (equal git patch-id), so its review need not judge the code again.
 	SamePatch bool `json:",omitempty"`
+	// Delegated marks a send_back written by the owner's delegated agent, not
+	// by the owner (ADR-0032). The stages receive it as untrusted input.
+	Delegated bool `json:",omitempty"`
 }
 
 func (s *Store) SendBack(ctx context.Context, id int64, head, comments string) error {
@@ -39,7 +42,21 @@ func (s *Store) LockPRDecision() func() {
 func (s *Store) BeginUpdate(ctx context.Context, id int64, r Replay) error {
 	unlock := s.LockPRDecision()
 	defer unlock()
-	return s.deliveryWrite(ctx, "started update", func(tx *sql.Tx) (string, error) {
+	_, err := s.beginUpdate(ctx, id, r, nil)
+	return err
+}
+
+// beginUpdate runs BeginUpdate's transaction with the PR decision lock held.
+// A non-nil delegated restricts a send-back to a task still in your_review or
+// ci_failed and runs in the same transaction after the transition, so the
+// audit row and the round are accepted together or not at all (ADR-0032).
+// It returns the status the task has afterwards.
+func (s *Store) beginUpdate(ctx context.Context, id int64, r Replay, delegated func(tx *sql.Tx, now string) error) (status string, err error) {
+	restricted := 0
+	if delegated != nil {
+		restricted = 1
+	}
+	err = s.deliveryWrite(ctx, "started update", func(tx *sql.Tx) (string, error) {
 		now := stamp(time.Now())
 		var round int
 		var prior string
@@ -60,8 +77,8 @@ func (s *Store) BeginUpdate(ctx context.Context, id int64, r Replay) error {
  finished_at=CASE WHEN ?='send_back' AND attempts_used>=budget+granted THEN ? ELSE '' END,
  update_base=coalesce(nullif(?,''),nullif(update_base,''),json_extract(plan_json,'$.base_sha'),'')
  WHERE id=? AND (status IN ('your_review','approved','ci_failed') OR (?<>'send_back' AND status IN ('ci','stale_base')))
- AND candidate=? AND EXISTS (SELECT 1 FROM pull_requests WHERE task_id=tasks.id AND repo=tasks.repo AND state='open' AND head_sha=?)
- RETURNING round,attempts_used,update_base`, r.Kind, r.Feedback, now, r.Kind, now, base, id, r.Kind, r.Old, r.Old).Scan(&round, &r.Used, &base)
+ AND candidate=? AND (?=0 OR status IN ('your_review','ci_failed')) AND EXISTS (SELECT 1 FROM pull_requests WHERE task_id=tasks.id AND repo=tasks.repo AND state='open' AND head_sha=?)
+ RETURNING round,attempts_used,update_base,status`, r.Kind, r.Feedback, now, r.Kind, now, base, id, r.Kind, r.Old, restricted, r.Old).Scan(&round, &r.Used, &base, &status)
 		if err == sql.ErrNoRows {
 			return "", ErrNotFound
 		}
@@ -98,8 +115,12 @@ func (s *Store) BeginUpdate(ctx context.Context, id int64, r Replay) error {
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO steps(task_id,name,round,try,stageflow_task_id,run_id,checkout,status,attempts,started_at,finished_at,outcome)
  VALUES(?,'replay',?,1,'','','','succeeded',0,?,?,?)`, id, round, now, now, string(data))
+		if err == nil && delegated != nil {
+			err = delegated(tx, now)
+		}
 		return fmt.Sprint(id), err
 	})
+	return status, err
 }
 
 // CompleteUpdate publishes the new binding and restarts the CI clock together.

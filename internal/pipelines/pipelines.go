@@ -30,8 +30,9 @@ type Params struct {
 // check to 20 minutes (ADR-0022). Version 3 bounds each implement attempt to
 // 45 minutes and each review attempt to 20 (ADR-0025). Version 4 renders the
 // same templates as version 3; the updater publishes a same-patch replay
-// without a replay review (ADR-0026). New plans use Current.
-const Current = 4
+// without a replay review (ADR-0026). Version 5 tells the implement and review
+// stages that delegated_feedback is untrusted agent text (ADR-0032). New plans use Current.
+const Current = 5
 
 //go:embed implement.yaml review.yaml replay-review.yaml pr-review.yaml implement.v1.yaml review.v1.yaml replay-review.v1.yaml
 var files embed.FS
@@ -60,7 +61,7 @@ func render(name, model string, p Params) (map[string]any, error) {
 	file := name
 	switch p.Version {
 	case 0:
-	case 1, 2, 3, 4:
+	case 1, 2, 3, 4, 5:
 		if name != "pr-review.yaml" {
 			file = strings.TrimSuffix(name, ".yaml") + ".v1.yaml"
 		}
