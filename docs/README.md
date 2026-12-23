@@ -45,6 +45,7 @@ Docs are split by the question they answer:
 - [0030 — Set the draft CI wait per repository](adr/0030-set-the-draft-ci-wait-per-repository.md)
 - [0031 — Withdraw stale ready-for-human labels](adr/0031-withdraw-stale-ready-for-human-labels.md)
 - [0032 — Let one delegated Office agent send a Frosty PR back](adr/0032-let-one-delegated-office-agent-send-a-frosty-pr-back.md)
+- [0033 — Surface outside pull requests and vet Dependabot updates](adr/0033-surface-outside-pull-requests-and-vet-dependabot-updates.md)
 
 ### Org-wide decisions
 

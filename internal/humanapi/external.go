@@ -99,6 +99,11 @@ func (h *API) assess(ctx context.Context, reviewID int64, head string) (reviewed
 	if !CanApproveReviewed(rv, live, saved, head) {
 		return a, refusal("PR unavailable for review")
 	}
+	// The advisory read a diff against the base it recorded. A retargeted or
+	// moved base changes that diff, so the opinion no longer covers this PR.
+	if rv.BaseSHA == "" || rv.BaseSHA != live.BaseSHA {
+		return a, refusal("the base branch changed since the advisory review; request a new review")
+	}
 	if live.BaseRepo != "" && !strings.EqualFold(live.BaseRepo, rv.Repo) || live.HeadRef == "" || live.BaseRef == "" || live.BaseSHA == "" || live.NodeID == "" {
 		return a, refusal("pull request unavailable for review")
 	}

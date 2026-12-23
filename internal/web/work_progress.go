@@ -25,6 +25,13 @@ type workPage struct {
 	Running                            []runningRow
 	Events                             []store.Event
 	ActiveRuns                         map[int64]bool
+	// Outside counts open pull requests from outside Frosty (ADR-0033).
+	OutsideContributors, OutsideAutomation, OutsideDependabot int
+}
+
+// OutsideTotal is every open pull request from outside Frosty.
+func (p workPage) OutsideTotal() int {
+	return p.OutsideContributors + p.OutsideAutomation + p.OutsideDependabot
 }
 
 func (workPage) CanRetry(task store.Task) bool {
@@ -146,7 +153,15 @@ func (s *Server) readWork(ctx context.Context) (workPage, error) {
 			p.Finished = append(p.Finished, task)
 		}
 	}
+	counts, err := s.st.ExternalPRCounts(ctx)
+	if err != nil {
+		return p, err
+	}
+	p.OutsideContributors, p.OutsideAutomation, p.OutsideDependabot = counts[store.ClassContributor], counts[store.ClassAutomation], counts[store.ClassDependabot]
 	p.NeedCount = len(p.Batches) + len(p.Needs) + len(p.Reruns) + len(p.Questions)
+	if p.OutsideContributors > 0 {
+		p.NeedCount++
+	}
 	slices.SortStableFunc(p.Finished, func(a, b store.Task) int { return b.UpdatedAt.Compare(a.UpdatedAt) })
 	p.Finished = p.Finished[:min(10, len(p.Finished))]
 	// Show the queue in the order it runs (ADR-0023).

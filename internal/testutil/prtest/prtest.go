@@ -137,7 +137,7 @@ func NewExternal(t *testing.T, owner string, linked bool) *Fixture {
 
 // AddReview records a finished advisory review of the external PR.
 func (f *Fixture) AddReview(ctx context.Context, verdict, head string) (int64, error) {
-	id, err := f.QueuePRReview(ctx, store.PRReview{Repo: f.PR.Repo, Number: f.PR.Number, Title: "Bump x", Branch: f.PR.Branch, HeadSHA: head})
+	id, err := f.QueuePRReview(ctx, store.PRReview{Repo: f.PR.Repo, Number: f.PR.Number, Title: "Bump x", Branch: f.PR.Branch, HeadSHA: head, BaseSHA: f.Base})
 	if err != nil {
 		return 0, err
 	}

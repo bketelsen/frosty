@@ -19,6 +19,7 @@
     <a class="counter" href="#running"><div class="n">{{len .Running}}</div><div class="t">Running</div></a>
     <a class="counter" href="#queued"><div class="n">{{len .Queued}}</div><div class="t">Queued</div></a>
     <a class="counter" href="/prs"><div class="n">{{.OpenPRs}}</div><div class="t">Open PRs</div></a>
+    <a class="counter" href="/prs#outside-prs"><div class="n">{{.OutsideTotal}}</div><div class="t">Outside PRs</div></a>
     <a class="counter" href="#finished"><div class="n">{{.MergedThisWeek}}</div><div class="t">Merged this week</div></a>
   </div>
   <section id="needs-you">
@@ -49,6 +50,13 @@
       <button class="btn you" data-kind="approve_rerun" data-target="{{.ID}}" data-binding="{{.Binding}}">Approve 🔑</button>
       {{end}}
       <button class="btn" data-action="/reruns/{{.ID}}/dismiss" data-confirm="Dismiss this rerun request?">Dismiss</button>
+    </div>
+    {{end}}
+    {{if .OutsideContributors}}
+    <div class="row you" id="outside-needs">
+      <div class="main"><div class="title">{{.OutsideContributors}} pull request{{if ne .OutsideContributors 1}}s{{end}} from contributors</div>
+        <div class="meta">Not made by Frosty{{if .OutsideDependabot}} · {{.OutsideDependabot}} dependency update{{if ne .OutsideDependabot 1}}s{{end}}{{end}}</div></div>
+      <a class="btn you" href="/prs#outside-prs">Review outside PRs</a>
     </div>
     {{end}}
     {{range .Needs}}

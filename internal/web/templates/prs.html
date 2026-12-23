@@ -16,9 +16,46 @@
   </div>
 {{end}}
 
+{{define "outside-row"}}
+  <tr>
+    <td><a href="{{.GitHubURL}}" rel="noopener noreferrer">{{.Repo}}#{{.Number}}</a><br>{{scrub .Title}}</td>
+    <td data-label="Author">{{.Author}}</td>
+    <td data-label="Draft">{{if .Draft}}Draft{{else}}Ready{{end}}</td>
+    <td data-label="Head"><code class="sha">{{.Head}}</code></td>
+    <td data-label="Age">{{.Age}}<br><span class="meta{{if .Stale}} b-warn{{end}}">{{.Freshness}}</span></td>
+    <td data-label="Checks">{{.Checks}}</td>
+    <td data-label="Review">{{.ReviewState}}</td>
+    <td data-label="Advisory">{{if .AdvisoryID}}<a href="/pr-reviews/{{.AdvisoryID}}">{{.Advisory}}</a>{{else}}{{.Advisory}}{{end}}
+      {{if .CanRequest}}<button class="btn" data-memory-action="review" data-repo="{{.Repo}}" data-number="{{.Number}}">Request review</button>{{end}}</td>
+  </tr>
+{{end}}
+
+{{define "outside-table"}}
+  <div class="table-wrap">
+    <table class="pr-table">
+      <thead><tr><th>Pull request</th><th>Author</th><th>Draft</th><th>Head</th><th>Age</th><th>Checks</th><th>Review</th><th>Advisory</th></tr></thead>
+      <tbody>{{range .}}{{template "outside-row" .}}{{end}}</tbody>
+    </table>
+  </div>
+{{end}}
+
 {{define "prs"}}
 <main class="body">
   <h1>Pull requests</h1>
+  <section id="outside-prs">
+    <h2>Outside pull requests <span class="count">{{.Outside.Total}}</span></h2>
+    <p class="meta">Open pull requests in watched repositories that Frosty did not create. Checks and reviews are not read here and show as unknown. An advisory review is an opinion; you decide on its review page with your passkey.</p>
+    <p id="memory-notice" role="status"></p>
+    {{range .Outside.Notes}}<p class="row b-warn" role="status">{{.}}</p>{{end}}
+    <h3>Contributors <span class="count">{{len .Outside.Contributors}}</span></h3>
+    {{if .Outside.Contributors}}{{template "outside-table" .Outside.Contributors}}{{else}}<p class="empty">{{if .Outside.Incomplete}}None seen; coverage is incomplete, so this is not a confirmed empty list.{{else}}No contributor pull requests.{{end}}</p>{{end}}
+    {{if .Outside.Automation}}<h3>Other automation <span class="count">{{len .Outside.Automation}}</span></h3>{{template "outside-table" .Outside.Automation}}{{end}}
+    <h3>Dependency updates (Dependabot)</h3>
+    {{range .Outside.Dependabot}}
+    <h4>{{.Repo}} <span class="count">{{len .Rows}}</span></h4>
+    {{template "outside-table" .Rows}}
+    {{else}}<p class="empty">{{if .Outside.Incomplete}}None seen; coverage is incomplete, so this is not a confirmed empty list.{{else}}No Dependabot pull requests.{{end}}</p>{{end}}
+  </section>
   <section id="open-prs">
     <h2>Open</h2>
     {{template "pr-table" .OpenTable}}

@@ -43,7 +43,7 @@ func scanPRReview(row scanner) (PRReview, error) {
 func (s *Store) QueuePRReview(ctx context.Context, r PRReview) (int64, error) {
 	// SQLite serializes writers. Check both limits in the INSERT so
 	// concurrent requests cannot all observe the last free slot.
-	const duplicate = `SELECT id FROM pr_reviews WHERE repo=? AND number=? AND head_sha=?
+	const duplicate = `SELECT id FROM pr_reviews WHERE repo=? AND number=? AND head_sha=? AND base_sha=?
  AND (status IN ('queued','running','cancelling') OR (status='done' AND finished_at>=?)) ORDER BY id DESC LIMIT 1`
 	cutoff := stamp(time.Now().Add(-24 * time.Hour))
 	var id int64
@@ -53,13 +53,13 @@ func (s *Store) QueuePRReview(ctx context.Context, r PRReview) (int64, error) {
 	err := s.db.QueryRowContext(ctx, `INSERT INTO pr_reviews(repo,number,focus,reviewer,title,body,branch,head_sha,base_sha,status)
  SELECT ?,?,?,?,?,?,?,?,?,'queued' WHERE NOT EXISTS (`+duplicate+`)
  AND (SELECT count(*) FROM pr_reviews WHERE status IN ('queued','running','cancelling')) < 5 RETURNING id`,
-		r.Repo, r.Number, r.Focus, r.Reviewer, r.Title, r.Body, r.Branch, r.HeadSHA, r.BaseSHA, r.Repo, r.Number, r.HeadSHA, cutoff).Scan(&id)
+		r.Repo, r.Number, r.Focus, r.Reviewer, r.Title, r.Body, r.Branch, r.HeadSHA, r.BaseSHA, r.Repo, r.Number, r.HeadSHA, r.BaseSHA, cutoff).Scan(&id)
 	if err == nil {
 		s.notify()
 		return id, nil
 	}
 	if errors.Is(err, sql.ErrNoRows) {
-		err = s.db.QueryRowContext(ctx, duplicate, r.Repo, r.Number, r.HeadSHA, cutoff).Scan(&id)
+		err = s.db.QueryRowContext(ctx, duplicate, r.Repo, r.Number, r.HeadSHA, r.BaseSHA, cutoff).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return 0, errors.New("at most 5 advisory reviews may be queued or running at once")
 		}

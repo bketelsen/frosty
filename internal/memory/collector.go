@@ -13,6 +13,7 @@ import (
 
 	"golang.org/x/sync/singleflight"
 
+	"github.com/bketelsen/frosty/internal/extprs"
 	"github.com/bketelsen/frosty/internal/ghread"
 	"github.com/bketelsen/frosty/internal/redact"
 	"github.com/bketelsen/frosty/internal/store"
@@ -23,7 +24,10 @@ type Collector struct {
 	Reader ghread.Reader
 	Now    func() time.Time
 	Log    *slog.Logger
-	active singleflight.Group
+	// External, when set, reads outside pull requests on every watch pass
+	// (ADR-0033). It shares the watch schedule; there is no second poller.
+	External *extprs.Scanner
+	active   singleflight.Group
 }
 
 func (c *Collector) now() time.Time {
@@ -68,6 +72,17 @@ func (c *Collector) observe(ctx context.Context, w store.Watch) (store.Snapshot,
 	snap, items, err := c.fetch(ctx, w.Repo)
 	var next time.Time
 	last, attention, errText := w.LastSuccess, w.Attention, ""
+	var outside extprs.Result
+	if c.External != nil {
+		// Pull discovery does not depend on the legacy snapshot endpoints.
+		var outsideErr error
+		outside, outsideErr = c.External.Run(ctx, w.Repo)
+		// The failure is stored with the scan and shown on /prs, where its
+		// rows are marked stale; the watch itself is not failed by it.
+		if outsideErr != nil && c.Log != nil {
+			c.Log.Warn("outside pull request read failed", "repo", w.Repo)
+		}
+	}
 	if err != nil {
 		next = c.now().Add(15 * time.Minute)
 		errText = "Collection failed: " + err.Error() + retryPrefix + next.Local().Format("15:04") + "."
@@ -83,6 +98,9 @@ func (c *Collector) observe(ctx context.Context, w store.Watch) (store.Snapshot,
 		}
 		if w.MinFailures > 0 && snap.FailedWorkflows >= w.MinFailures {
 			flags = append(flags, "Failing workflows: "+strconv.Itoa(snap.FailedWorkflows))
+		}
+		if outside.Open > 0 {
+			flags = append(flags, "Outside PRs: "+strconv.Itoa(outside.Open))
 		}
 		if snap.State == "archived" {
 			flags = append(flags, "Archived")

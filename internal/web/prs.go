@@ -50,6 +50,7 @@ type prsPage struct {
 	Settled []prRow
 	Reviews []store.PRReview
 	Login   string
+	Outside outsideSection
 }
 
 func (prsPage) Title() string    { return "Pull requests" }
@@ -69,6 +70,17 @@ func (s *Server) prs(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Could not read advisory reviews", 500)
 		return
 	}
+	external, err := s.st.ExternalPRs(ctx)
+	if err != nil {
+		http.Error(w, "Could not read outside pull requests", 500)
+		return
+	}
+	scans, err := s.st.ExternalScans(ctx)
+	if err != nil {
+		http.Error(w, "Could not read outside pull request scans", 500)
+		return
+	}
+	page.Outside = s.outsidePRs(external, scans, time.Now())
 	slices.SortStableFunc(prs, func(a, b store.PRDetails) int {
 		if (a.State == "open") != (b.State == "open") {
 			if a.State == "open" {

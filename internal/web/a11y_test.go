@@ -201,7 +201,7 @@ func TestWorkApproveLinksAreNavigationAndCountersLink(t *testing.T) {
 			targets[strings.TrimSpace(text(a))] = attr(a, "href")
 		}
 	}
-	if len(targets) != 5 || targets["1Need you"] != "#needs-you" || targets["0Running"] != "#running" || targets["0Queued"] != "#queued" || targets["1Open PRs"] != "/prs" || targets["0Merged this week"] != "#finished" {
+	if len(targets) != 6 || targets["0Outside PRs"] != "/prs#outside-prs" || targets["1Need you"] != "#needs-you" || targets["0Running"] != "#running" || targets["0Queued"] != "#queued" || targets["1Open PRs"] != "/prs" || targets["0Merged this week"] != "#finished" {
 		t.Errorf("counters %v", targets)
 	}
 }
